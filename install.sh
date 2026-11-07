@@ -1,0 +1,79 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# --skip-remote is accepted and ignored (install is local only; VMs are set up by vibe-jump --sync)
+
+APP="$HOME/Applications/VibeJump.app"
+PLIST="$APP/Contents/Info.plist"
+PB=/usr/libexec/PlistBuddy
+
+mkdir -p "$HOME/.local/bin" "$HOME/Library/Logs" "$HOME/Applications"
+install -m 755 vibe-jump "$HOME/.local/bin/vibe-jump"
+echo "installed ~/.local/bin/vibe-jump"
+
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+build_applet_fallback() {
+  rm -rf "$APP"
+  osacompile -o "$APP" VibeJump.applescript
+  pset() { # key type value
+    "$PB" -c "Set :$1 $3" "$PLIST" 2>/dev/null || "$PB" -c "Add :$1 $2 $3" "$PLIST"
+  }
+  pset CFBundleIdentifier string local.vibejump
+  "$PB" -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+  "$PB" -c "Add :CFBundleURLTypes array" "$PLIST"
+  "$PB" -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+  "$PB" -c "Add :CFBundleURLTypes:0:CFBundleURLName string VibeJump" "$PLIST"
+  "$PB" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+  "$PB" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibejump" "$PLIST"
+  pset LSUIElement bool true
+  pset NSAppleEventsUsageDescription string "VibeJump focuses iTerm2 tabs when you click a session in Vibe Island."
+  codesign --force --deep -s - "$APP"
+  "$LSREGISTER" -f "$APP"
+  echo "built and registered $APP (AppleScript fallback)"
+}
+
+build_native_app() {
+  command -v swift >/dev/null 2>&1 || { echo "swift not found"; return 1; }
+  ./app/build.sh || return 1
+  if osascript -e 'application id "local.vibejump" is running' 2>/dev/null | grep -q true; then
+    osascript -e 'tell application id "local.vibejump" to quit' >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6; do pgrep -x VibeJump >/dev/null || pgrep -x applet >/dev/null || break; sleep 0.5; done
+    pkill -x VibeJump 2>/dev/null || true
+  fi
+  rm -rf "$APP"
+  ditto app/build/VibeJump.app "$APP" || return 1
+  "$LSREGISTER" -f "$APP"
+  "$LSREGISTER" -u "$PWD/app/build/VibeJump.app" 2>/dev/null || true
+  rm -rf "$PWD/app/build/VibeJump.app"
+  echo "built and registered $APP (native menu bar app)"
+}
+
+if build_native_app; then
+  open "$APP"
+else
+  echo "native app build failed or swift is missing; falling back to the AppleScript applet (no menu bar panel, no hotkey)"
+  build_applet_fallback
+fi
+
+mkdir -p "$HOME/.vibe-island/integrations"
+cp iterm2.json "$HOME/.vibe-island/integrations/iterm2.json"
+mkdir -p "$HOME/.config/vibe-jump" "$HOME/.local/share/vibe-jump"
+# optional manual host list (hosts are normally discovered from Vibe Island itself)
+[ -e "$HOME/.config/vibe-jump/hosts" ] || cp hosts.example "$HOME/.config/vibe-jump/hosts"
+install -m 644 remote-setup.sh "$HOME/.local/share/vibe-jump/remote-setup.sh"
+echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSION=' remote-setup.sh | cut -d= -f2))"
+
+# push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
+LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
+before=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+echo "syncing remote hosts ..."
+"$HOME/.local/bin/vibe-jump" --sync --force || true
+echo "sync log lines (from $LOG):"
+if [ -r "$LOG" ]; then tail -n +"$((before + 1))" "$LOG" | grep -E 'sync' || echo "  (no sync lines; check $LOG)"
+else echo "  check $LOG"; fi
+
+echo
+echo "Done. Hosts are discovered from Vibe Island; no per-VM install is needed."
+echo "Restart Vibe Island so it loads ~/.vibe-island/integrations/iterm2.json"

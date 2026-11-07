@@ -1,0 +1,8 @@
+{
+  "displayName": "iTerm2 (vibe-jump)",
+  "bundleIdentifier": "com.googlecode.iterm2",
+  "jumpRule": {
+    "method": "urlScheme",
+    "template": "vibejump://focus?session={session_id}&raw={raw_session_id}&tty={tty}&pid={pid}&cwd={cwd}&pane={tmux_pane}&bundle={bundle_id}"
+  }
+}

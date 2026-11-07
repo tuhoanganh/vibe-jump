@@ -1,0 +1,6 @@
+.DS_Store
+app/.build/
+app/build/
+dev/in-progress/
+dev/backlog/
+dev/completed/

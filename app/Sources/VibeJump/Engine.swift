@@ -1,0 +1,170 @@
+import Foundation
+
+enum EngineError: Error, LocalizedError, Equatable {
+    case engineMissing(path: String)
+    case nonZeroExit(code: Int32, stderr: String)
+    case badOutput(String)
+    case timedOut(seconds: Int)
+    case rejected(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .engineMissing(let path): return "Engine not found at \(path)."
+        case .nonZeroExit(let code, let stderr):
+            return stderr.isEmpty ? "Engine exited with status \(code)." : "Engine exited with status \(code): \(stderr)"
+        case .badOutput(let detail): return "Engine returned unreadable output (\(detail))."
+        case .timedOut(let seconds): return "Engine did not answer within \(seconds)s."
+        case .rejected(let reason): return reason
+        }
+    }
+}
+
+enum AppLog {
+    static var path: String {
+        ProcessInfo.processInfo.environment["VIBE_JUMP_LOG"]
+            ?? NSString(string: "~/Library/Logs/vibe-jump.log").expandingTildeInPath
+    }
+
+    static func write(_ message: String) {
+        let line = "[app \(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+}
+
+private final class OutputBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    func append(_ chunk: Data) { lock.lock(); data.append(chunk); lock.unlock() }
+    func snapshot() -> Data { lock.lock(); defer { lock.unlock() }; return data }
+}
+
+private final class FlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+struct Engine {
+    let path: String
+    var timeout: TimeInterval = 15
+
+    static func resolve() -> Engine {
+        let env = ProcessInfo.processInfo.environment
+        if let override = env["VIBE_JUMP_ENGINE"], !override.isEmpty { return Engine(path: override) }
+        if let bundled = Bundle.main.resourcePath.map({ $0 + "/vibe-jump" }),
+           FileManager.default.isReadableFile(atPath: bundled) {
+            return Engine(path: bundled)
+        }
+        return Engine(path: NSString(string: "~/.local/bin/vibe-jump").expandingTildeInPath)
+    }
+
+    func list() async throws -> Snapshot {
+        let out = try await run(["--list", "--json"], requireSuccess: true)
+        do {
+            return try JSONDecoder().decode(Snapshot.self, from: out.stdout)
+        } catch {
+            if let start = out.stdout.firstIndex(of: UInt8(ascii: "{")),
+               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: out.stdout[start...]) {
+                return snapshot
+            }
+            throw EngineError.badOutput(String(describing: error))
+        }
+    }
+
+    func attach(host: String, session: String, pane: String) async throws {
+        _ = try await run(["--attach", host, session, pane], requireSuccess: true)
+    }
+
+    func newSession(host: String, dir: String, kind: NewSessionKind) async throws {
+        _ = try await run([kind.engineCommand, host, kind.directory(chosen: dir)], requireSuccess: true)
+    }
+
+    func kill(host: String, pane: String) async throws {
+        struct Reply: Decodable { let ok: Bool; let error: String? }
+        let out = try await run(["--kill", host, pane], requireSuccess: false)
+        if let reply = try? JSONDecoder().decode(Reply.self, from: out.stdout) {
+            if reply.ok { return }
+            throw EngineError.rejected(reply.error ?? "Could not end the session.")
+        }
+        if out.status != 0 { throw EngineError.nonZeroExit(code: out.status, stderr: out.stderr) }
+        throw EngineError.badOutput("kill reply was not JSON")
+    }
+
+    func open(url: URL) async throws {
+        _ = try await run([url.absoluteString], requireSuccess: true)
+    }
+
+    struct Output {
+        let status: Int32
+        let stdout: Data
+        let stderr: String
+    }
+
+    private func run(_ args: [String], requireSuccess: Bool) async throws -> Output {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try execute(args, requireSuccess: requireSuccess) })
+            }
+        }
+    }
+
+    private func execute(_ args: [String], requireSuccess: Bool) throws -> Output {
+        guard FileManager.default.isReadableFile(atPath: path) else {
+            throw EngineError.engineMissing(path: path)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = [path] + args
+        var env = ProcessInfo.processInfo.environment
+        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+
+        let outPipe = Pipe(), errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+
+        // Chunked reads (not readDataToEndOfFile) so a backgrounded child holding the pipe open cannot swallow output we already got.
+        let outBox = OutputBox(), errBox = OutputBox()
+        let drained = DispatchGroup()
+        for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
+            drained.enter()
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    drained.leave()
+                } else {
+                    box.append(chunk)
+                }
+            }
+        }
+
+        try process.run()
+        let didTimeOut = FlagBox()
+        let watchdog = DispatchWorkItem { didTimeOut.set(); process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        process.waitUntilExit()
+        watchdog.cancel()
+        _ = drained.wait(timeout: .now() + 1)
+        outPipe.fileHandleForReading.readabilityHandler = nil
+        errPipe.fileHandleForReading.readabilityHandler = nil
+
+        if didTimeOut.get() { throw EngineError.timedOut(seconds: Int(timeout)) }
+        let stderr = String(decoding: errBox.snapshot(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let output = Output(status: process.terminationStatus, stdout: outBox.snapshot(), stderr: String(stderr.suffix(400)))
+        if requireSuccess && output.status != 0 {
+            throw EngineError.nonZeroExit(code: output.status, stderr: output.stderr)
+        }
+        return output
+    }
+}
