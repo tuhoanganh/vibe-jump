@@ -58,8 +58,6 @@ final class SessionStore: ObservableObject {
         return filtered.first { $0.id == selection }
     }
 
-    var workingCount: Int { snapshot?.sessions.filter { $0.status == .working }.count ?? 0 }
-
     func cwdSuggestions(for host: String) -> [String] {
         var seen = Set<String>()
         return (snapshot?.sessions ?? [])
@@ -180,9 +178,12 @@ final class SessionStore: ObservableObject {
     }
 
     func openNewSession() {
-        let preferred = selectedSession?.host
         let hosts = reachableHosts
-        draft.host = hosts.contains { $0.key == preferred } ? preferred! : (hosts.first?.key ?? "")
+        if let preferred = selectedSession?.host, hosts.contains(where: { $0.key == preferred }) {
+            draft.host = preferred
+        } else {
+            draft.host = hosts.first?.key ?? ""
+        }
         draft.dir = "~"
         draft.kind = .claude
         banner = nil

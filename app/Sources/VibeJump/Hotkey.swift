@@ -65,8 +65,9 @@ final class HotkeyManager: ObservableObject {
         if status == noErr {
             error = nil
         } else {
-            error = "\(preset.label) could not be registered (error \(status)). Another app may already use it."
-            AppLog.write(error ?? "")
+            let message = "\(preset.label) could not be registered (error \(status)). Another app may already use it."
+            error = message
+            AppLog.write(message)
         }
     }
 

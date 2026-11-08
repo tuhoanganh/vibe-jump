@@ -3,7 +3,7 @@
 #   vibe-jump '<url>'                      focus local iTerm2 tab / attach to remote tmux session
 #   vibe-jump --list                       table of Claude tmux sessions on all hosts
 #   vibe-jump --pick                       choose one in a dialog and attach (what launching VibeJump.app does)
-#   vibe-jump --exec-attach <host> <sess> <pane> / --exec-shell <host> [cwd | --home <rest>]   (run inside the new iTerm2 tab)
+#   vibe-jump --exec-attach <host> <sess> <pane> / --exec-new <host> <dir | --home <rest>> / --exec-shell <host> [cwd | --home <rest>]   (run inside the new iTerm2 tab)
 #   vibe-jump --hosts                      print resolved host list with ssh options (debug)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
@@ -145,7 +145,7 @@ add_plain_host() {   # entry src   (tunnel sshTarget / hosts-file line: user@hos
 resolve_hosts() {
   hosts=(); hopts=(); hsrc=(); hseen=()
   local raw json i u h o dep f l
-  # (1) Vibe Island prefs: sshRemoteHosts is base64(JSON array); parse with plutil only (no python)
+  # Vibe Island prefs: sshRemoteHosts is base64(JSON array); parse with plutil only (no python)
   if ensure_tmpd; then
     raw="$(defaults export app.vibeisland.macos - 2>/dev/null | plutil -extract sshRemoteHosts raw -o - - 2>/dev/null)"
     if [[ -n "$raw" ]]; then
@@ -166,11 +166,9 @@ resolve_hosts() {
       fi
     fi
   fi
-  # (2) Vibe Island tunnel files
   for f in $HOME/.vibe-island/ssh/tunnels/*.json(N); do
     add_plain_host "$(plutil -extract sshTarget raw -o - "$f" 2>/dev/null)" tunnel
   done
-  # (3) optional manual extras
   f="$HOME/.config/vibe-jump/hosts"
   if [[ -r "$f" ]]; then
     for l in ${(f)"$(<$f)"}; do
@@ -188,7 +186,6 @@ vj_ssh_args() {
 typeset -a sshopts
 sshopts=(-o BatchMode=yes -o ConnectTimeout=3 -o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-vibejump-%C" -o ControlPersist=10m)
 
-# ---- modes ---------------------------------------------------------------------------------
 if [[ "${1:-}" == --hosts ]]; then
   resolve_hosts
   if (( ${#hosts} == 0 )); then print "(no hosts)"; else
@@ -198,7 +195,7 @@ if [[ "${1:-}" == --hosts ]]; then
 fi
 
 sync_one() {   # <key> <force 0|1>
-  local k="$1" force="$2" san stamp st a b c ver out now=$EPOCHSECONDS
+  local k="$1" force="$2" san stamp a b c ver out now=$EPOCHSECONDS
   local -a sa vl
   san="${k//[^A-Za-z0-9_.@-]/_}"; stamp="$CACHE/sync-$san"
   if (( ! force )) && [[ -r "$stamp" ]]; then
@@ -210,7 +207,7 @@ sync_one() {   # <key> <force 0|1>
       log "sync $k: skip (failed $(( now - b ))s ago)"; return 0
     fi
   fi
-  sshopts[4]="ConnectTimeout=8"   # we are in a background subshell; safe to override
+  sshopts[4]="ConnectTimeout=8"   # sync may wait longer than a click can
   vj_ssh_args "$k"; sa=("${reply[@]}")
   ver="$(ssh -n "${sa[@]}" "$k" 'cat ~/.config/vibe-jump/version 2>/dev/null; echo VJ_END' 2>/dev/null)"
   if [[ "$ver" != *VJ_END* ]]; then
@@ -383,6 +380,12 @@ vj_label() {
   REPLY="$h — $s"
 }
 
+# vj_shell_label <host> <safe cwd or empty> -> $REPLY
+vj_shell_label() {
+  local b="${2:t}"
+  REPLY="${1##*@} — ${b:-shell}"
+}
+
 # vj_host_ok <host>: same character rules as host resolution, and the host must be a known one
 vj_host_ok() {
   [[ "$1" =~ '^[A-Za-z0-9_.@-]+$' && "$1" != -* && -n "${hseen[$1]-}" ]]
@@ -436,8 +439,8 @@ open_helper_tab() {
 typeset -a hsess htr hver
 PICK=0
 probe_hosts() {
-  local mode="$1" rcmd i n=${#hosts} line pk parsed_all deadline
-  local -a pids parsed both sessonly
+  local mode="$1" rcmd i n=${#hosts} line parsed_all deadline
+  local -a pids parsed sessonly
   PICK=0; hsess=(); htr=(); hver=()
   rcmd=""
   [[ "$mode" == pane ]] && rcmd+="tmux display -p -t '$pane' 'SESS #{session_name}' 2>/dev/null; "
@@ -482,7 +485,6 @@ probe_hosts() {
     if (( EPOCHREALTIME >= deadline )); then log "probe deadline reached"; break; fi
     zselect -t 5
   done
-  # stop remaining probes
   for (( i = 1; i <= n; i++ )); do
     if (( ! parsed[i] )); then
       pkill -P "${pids[i]}" 2>/dev/null
@@ -531,14 +533,11 @@ bg_sync() {
 # host $1 (and select pane $3 remotely), or open a new tab that attaches. Re-validates its inputs.
 attach_remote() {
   local host="$1" sess="$2" pane="$3" hopt
-  if [[ ! "$host" =~ '^[A-Za-z0-9_.@-]+$' || "$host" == -* || -z "${hseen[$host]-}" ]]; then
-    log "REJECT attach host ${(q)host}"; return 1
-  fi
+  vj_host_ok "$host" || { log "REJECT attach host ${(q)host}"; return 1; }
   if [[ ! "$sess" =~ '^[A-Za-z0-9_.:-]+$' ]]; then log "REJECT attach session ${(q)sess}"; return 1; fi
   if [[ ! "$pane" =~ '^%[0-9]+$' ]]; then log "REJECT attach pane ${(q)pane}"; return 1; fi
   hopt="${hopts[$host]-}"
 
-  # ---- existing tab?
   local t found="" ps_out pl
   for t in ${(f)"$(list_iterm_ttys)"}; do
     [[ "$t" =~ '^/dev/[A-Za-z0-9/]+$' && "$t" != *..* ]] || continue
@@ -570,7 +569,6 @@ attach_remote() {
 
 handle_remote() {
   resolve_hosts
-  local i k
   local not_tmux_msg="This remote session isn't running in tmux. New claude sessions on the VM start in tmux automatically."
 
   if [[ -z "$pane" ]]; then
@@ -589,15 +587,14 @@ handle_remote() {
     local nhost="${hosts[PICK]}" nopts="${hopts[${hosts[PICK]}]-}"
     log "not-in-tmux session found on ${(q)nhost}"
     local ncmd="echo 'VibeJump: this session was not started in tmux, so it cannot be attached. New claude sessions on this VM start in tmux automatically.'; ssh -t${nopts:+ $nopts} $nhost"
+    local nsafe=""
     if [[ "$cwd" =~ '^/[A-Za-z0-9_./@:,+-]+$' ]]; then
+      nsafe="$cwd"
       ncmd+=' "cd '"'$cwd'"' && exec \$SHELL -l"'
     else
       log "cwd not safe to type, omitting cd: ${(q)cwd}"
     fi
-    local nsafe=""
-    [[ "$cwd" =~ '^/[A-Za-z0-9_./@:,+-]+$' ]] && nsafe="$cwd"
-    local nlabel="${nhost##*@} — ${nsafe:t}"
-    [[ -n "${nsafe:t}" ]] || nlabel="${nhost##*@} — shell"
+    vj_shell_label "$nhost" "$nsafe"; local nlabel="$REPLY"
     if vj_host_ok "$nhost"; then
       open_helper_tab "$nlabel" "$ncmd" --exec-shell "$nhost" ${nsafe:+"$nsafe"}
     else
@@ -622,7 +619,7 @@ handle_remote() {
     notify "Couldn't find tmux pane $pane on any configured host"
     return 0
   fi
-  local host="${hosts[PICK]}" sess="${hsess[PICK]}" hopt="${hopts[${hosts[PICK]}]-}"
+  local host="${hosts[PICK]}" sess="${hsess[PICK]}"
   log "chosen host=${(q)host} sess=${(q)sess} transcript=${htr[PICK]} ver=${(q)hver[PICK]}"
   note_ver $PICK
   if [[ ! "$sess" =~ '^[A-Za-z0-9_.:-]+$' ]]; then
@@ -704,7 +701,7 @@ vj_status() {
 # <text> = list-panes rows (path is the last field, so it may contain |), then a VJ_TITLES_MARK line,
 # then "<pane_id>|<title>" rows (title is the remainder, so it may contain |).
 parse_panes() {
-  local host="$1" text="$2" line rest sn pid cmd att act pth n=0 main="$2" tl="" full title
+  local host="$1" text="$2" line rest sn pid cmd att act pth main="$2" tl="" full title
   local -A ttl
   if [[ "$text" == *"$VJ_TITLES_MARK"* ]]; then
     main="${text%%"$VJ_TITLES_MARK"*}"; tl="${text#*"$VJ_TITLES_MARK"}"
@@ -833,7 +830,6 @@ do_list() {
 # do_list_json: the contract consumed by the VibeJump app; one JSON object on stdout, nothing else
 do_list_json() {
   local i k out="" first=1 reach lbl src
-  local -a unr
   SORT_WORKING=1
   resolve_hosts
   query_all_hosts
@@ -1015,8 +1011,7 @@ do_exec_shell() {   # <host> [<cwd> | --home <rest-or-.>]
     return
   fi
   if [[ -n "$cwd" && ! "$cwd" =~ '^/[A-Za-z0-9_./@:,+-]+$' ]]; then log "exec-shell: cwd not safe, dropped ${(q)cwd}"; cwd=""; fi
-  label="${host##*@} — ${cwd:t}"
-  [[ -n "${cwd:t}" ]] || label="${host##*@} — shell"
+  vj_shell_label "$host" "$cwd"; label="$REPLY"
   set_title "$label"
   print -r -- "VibeJump: this session was not started in tmux, so it cannot be attached. New claude sessions on this VM start in tmux automatically."
   [[ -n "$cwd" ]] && rargs=("cd '$cwd' && exec \$SHELL -l")
@@ -1082,6 +1077,16 @@ vj_shell_argv() {
   reply=(ssh -t ${=hopts[$host]-} "$host" "cd $REPLY && exec \$SHELL -l")
 }
 
+# open_dir_tab <label> <fallback> <exec mode> <host> <validated dir>: "~" forms go as --home (no quoting needed)
+open_dir_tab() {
+  local label="$1" fallback="$2" mode="$3" host="$4" dir="$5" rest
+  if [[ "$dir" == '~' ]]; then open_helper_tab "$label" "$fallback" "$mode" "$host" --home .
+  elif [[ "$dir" == '~/'* ]]; then
+    rest="${dir#\~/}"
+    open_helper_tab "$label" "$fallback" "$mode" "$host" --home "${rest:-.}"
+  else open_helper_tab "$label" "$fallback" "$mode" "$host" "$dir"; fi
+}
+
 do_new() {   # <host> <dir>
   local host="${1-}" dir="${2-}" label fallback
   resolve_hosts
@@ -1095,11 +1100,7 @@ do_new() {   # <host> <dir>
   vj_new_argv "$host" "$dir"
   fallback="${(j: :)${(q)reply[@]}}"
   [[ "$DRYRUN" == 1 ]] && log "DRYRUN new: ssh argv: ${(j: :)${(q)reply[@]}}"
-  if [[ "$dir" == '~' ]]; then open_helper_tab "$label" "$fallback" --exec-new "$host" --home .
-  elif [[ "$dir" == '~/'* ]]; then
-    local rest="${dir#\~/}"
-    open_helper_tab "$label" "$fallback" --exec-new "$host" --home "${rest:-.}"
-  else open_helper_tab "$label" "$fallback" --exec-new "$host" "$dir"; fi
+  open_dir_tab "$label" "$fallback" --exec-new "$host" "$dir"
 }
 
 # --shell <host> <dir>: plain login shell on the VM (no Claude, no remote setup sync)
@@ -1112,11 +1113,7 @@ do_shell() {
   vj_shell_argv "$host" "$dir"
   local fallback="${(j: :)${(q)reply[@]}}"
   [[ "$DRYRUN" == 1 ]] && log "DRYRUN shell: ssh argv: $fallback"
-  if [[ "$dir" == '~' ]]; then open_helper_tab "$label" "$fallback" --exec-shell "$host" --home .
-  elif [[ "$dir" == '~/'* ]]; then
-    local rest="${dir#\~/}"
-    open_helper_tab "$label" "$fallback" --exec-shell "$host" --home "${rest:-.}"
-  else open_helper_tab "$label" "$fallback" --exec-shell "$host" "$dir"; fi
+  open_dir_tab "$label" "$fallback" --exec-shell "$host" "$dir"
 }
 
 # --exec-new <host> --home <rest-or-.> | <host> </abs>: quote-free forms for the tab command line
@@ -1178,7 +1175,6 @@ case "${1:-}" in
   --exec-shell) shift; do_exec_shell "$@"; exit $? ;;
 esac
 
-# ---- click handling ------------------------------------------------------------------------
 url="${1:-}"
 log "URL ${(q)url}"
 
@@ -1237,7 +1233,6 @@ reject() { log "REJECT $1=${(q)F[$1]}"; exit 1; }
 session=${F[session]} raw=${F[raw]} tty=${F[tty]} pid=${F[pid]} cwd=${F[cwd]} pane=${F[pane]} bundle=${F[bundle]}
 log "FIELDS session=${(q)session} raw=${(q)raw} tty=${(q)tty} pid=${(q)pid} cwd=${(q)cwd} pane=${(q)pane} bundle=${(q)bundle}"
 
-# classification
 kind=REMOTE
 local_tr=()
 if [[ -n "$session" ]]; then

@@ -23,7 +23,6 @@ vj_nl() {
   if [ -s "$1" ] && [ -n "$(tail -c1 "$1" 2>/dev/null)" ]; then echo >> "$1"; fi
 }
 
-# ---- 1. shell rc files ----------------------------------------------------------------
 BASHRC="$HOME/.bashrc"
 [ -e "$BASHRC" ] || : > "$BASHRC"
 [ -e "$BASHRC.vibe-jump.bak" ] || cp "$BASHRC" "$BASHRC.vibe-jump.bak"
@@ -112,7 +111,6 @@ vj_install_rc() {
 vj_install_rc "$BASHRC"
 [ -f "$HOME/.zshrc" ] && vj_install_rc "$HOME/.zshrc"
 
-# ---- 2. tmux.conf ---------------------------------------------------------------------
 TMUXCONF="$HOME/.tmux.conf"
 if [ -f "$TMUXCONF" ]; then
   # back up the user's original only (never a file we already modified)
@@ -135,7 +133,6 @@ if command -v tmux >/dev/null 2>&1 && tmux ls >/dev/null 2>&1; then
   tmux source-file "$TMUXCONF" >/dev/null 2>&1 || true
 fi
 
-# ---- 3. version stamp -----------------------------------------------------------------
 mkdir -p "$HOME/.config/vibe-jump"
 echo "$VJ_VERSION" > "$HOME/.config/vibe-jump/version"
 
