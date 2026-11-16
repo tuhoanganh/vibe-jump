@@ -1,0 +1,47 @@
+{
+  "seq": 3,
+  "received_at": "2026-11-08T23:15:10.501+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "657",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "1b65a2db-5674-42fa-a28d-7e5bbc9f1268",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/1b65a2db-5674-42fa-a28d-7e5bbc9f1268.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "bbf375e4-dcdb-408c-aea7-da852697617a",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch s03-allow.txt",
+      "description": "Create empty file s03-allow.txt"
+    },
+    "permission_suggestions": [
+      {
+        "type": "addDirectories",
+        "directories": [
+          "/private/tmp/vj-s01-scratch"
+        ],
+        "destination": "session"
+      },
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  }
+}

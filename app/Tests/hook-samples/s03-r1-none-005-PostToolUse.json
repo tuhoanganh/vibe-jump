@@ -1,0 +1,42 @@
+{
+  "seq": 5,
+  "received_at": "2026-11-08T23:18:01.506+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "629",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "1b077041-75c3-4e24-aec3-c37171631d74",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/1b077041-75c3-4e24-aec3-c37171631d74.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "6f4a0f12-2a3f-4351-9bd9-a2b2aa04679f",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch s03-none.txt",
+      "description": "Create empty file s03-none.txt"
+    },
+    "tool_response": {
+      "stdout": "",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": true
+    },
+    "tool_use_id": "toolu_01X35fJts7uuAqzbUGC9eDBp",
+    "duration_ms": 599
+  }
+}

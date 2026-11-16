@@ -4,7 +4,7 @@ import Foundation
 enum SelfTest {
     private static var failures = 0
 
-    private static func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    static func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
         print("\(ok ? "PASS" : "FAIL")  \(name)\(ok ? "" : "  " + detail())")
         if !ok { failures += 1 }
     }
@@ -91,6 +91,10 @@ enum SelfTest {
         catch { check("engineMissing for absent path", (error as? EngineError) == .engineMissing(path: "/nonexistent/engine"), "\(error)") }
 
         await checkNewSessionKinds(engine)
+        let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
+        await checkSessions(engine, samplesDir: samplesDir)
+        await checkHooks(samplesDir: samplesDir)
+        await checkHookInstaller()
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1

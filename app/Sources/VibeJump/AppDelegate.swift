@@ -14,6 +14,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
     private var anchorWindow: NSWindow?
+    private let eventLog = HookEventLog()
+    private var hookServer: HookServer?
+    private var hookConfig: HookServerConfig?
+    private var wroteCurlConfig = false
+    private let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("VibeJump")
+    private var eventLogWindow: EventLogWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -43,6 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         hotkey.register()
         store.start()
+        startHookServer()
+
+        let args = CommandLine.arguments
+        let snapshotPath = args.firstIndex(of: "--event-log-snapshot").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        eventLogWindow = EventLogWindow(log: eventLog, snapshotPath: snapshotPath)
+        if snapshotPath != nil || args.contains("--open-event-log-on-launch") { eventLogWindow?.show() }
 
         if CommandLine.arguments.contains("--open-panel-on-launch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showPanel() }
@@ -173,16 +186,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case "n": store.openNewSession()
         case "r": store.refresh()
         case ",": showSettings()
+        case "l": showEventLog()
         default: return false
         }
         return true
+    }
+
+    private func startHookServer() {
+        do { launchHookServer(try HookServerConfig.loadOrCreate(in: supportDir)) } catch {
+            AppLog.write("hook server config failed: \(error)")
+            eventLog.serverState = .failed("\(error)")
+        }
+    }
+
+    private func launchHookServer(_ config: HookServerConfig) {
+        let log = eventLog
+        let store = store
+        hookConfig = config
+        let server = HookServer(
+            config: config,
+            handler: { request in
+                await MainActor.run {
+                    log.record(request)
+                    store.apply(request)
+                }
+                return .empty
+            },
+            onReject: { rejection, method, path in
+                Task { @MainActor in log.record(rejection: rejection, method: method, path: path) }
+            },
+            onState: { [weak self] state in
+                Task { @MainActor in
+                    log.serverState = state
+                    if case .listening = state { self?.publishCurlConfig(config) }
+                }
+            })
+        hookServer = server
+        server.start()
+    }
+
+    private func publishCurlConfig(_ config: HookServerConfig) {
+        guard config == hookConfig else { return }
+        do {
+            try HookInstaller.writeCurlConfig(config, in: supportDir)
+            wroteCurlConfig = true
+        } catch {
+            AppLog.write("hook.curlrc write failed: \(error)")
+        }
+    }
+
+    private func useNewHookPort() {
+        do {
+            let current = try hookConfig ?? HookServerConfig.loadOrCreate(in: supportDir)
+            let next = try current.replacingPort(in: supportDir)
+            hookServer?.stop()
+            launchHookServer(next)
+        } catch {
+            AppLog.write("new hook port failed: \(error)")
+            eventLog.serverState = .failed("\(error)")
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hookServer?.stop()
+        if wroteCurlConfig { HookInstaller.removeCurlConfig(in: supportDir) }
+    }
+
+    private func showEventLog() {
+        closePanel()
+        eventLogWindow?.show()
     }
 
     private func showSettings() {
         closePanel()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path)))
+                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog,
+                                       useNewPort: { [weak self] in self?.useNewHookPort() },
+                                       settingsFile: HookInstaller.userSettingsFile)))
             window.title = "VibeJump Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

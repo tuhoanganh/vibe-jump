@@ -1,0 +1,34 @@
+{
+  "seq": 2,
+  "received_at": "2026-11-08T22:43:49.952+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "498",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "rtk pwd",
+      "description": "Print current working directory"
+    },
+    "tool_use_id": "toolu_01FG1uRV1cRuWCLtDG83XaqK"
+  }
+}

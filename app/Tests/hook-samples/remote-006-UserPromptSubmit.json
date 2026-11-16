@@ -1,0 +1,28 @@
+{
+  "seq": 6,
+  "received_at": "2026-11-08T22:56:32.156+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "%2",
+    "x-vj-iterm": "",
+    "x-vj-host": "user@192.0.2.10",
+    "user-agent": "axios/1.15.2",
+    "content-length": "512",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "556d5810-2dcf-4c16-a8a8-0a579aa04317",
+    "transcript_path": "/home/user/.claude/projects/-tmp-vj-s02-scratch/556d5810-2dcf-4c16-a8a8-0a579aa04317.jsonl",
+    "cwd": "/tmp/vj-s02-scratch",
+    "scratchpad_dir": "/tmp/claude-1000/-tmp-vj-s02-scratch/556d5810-2dcf-4c16-a8a8-0a579aa04317/scratchpad",
+    "prompt_id": "6dce8a4f-479e-48a7-ba5b-574549f87e09",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Use the Write tool to create probe.txt containing hi, then reply with exactly PONG-B."
+  }
+}

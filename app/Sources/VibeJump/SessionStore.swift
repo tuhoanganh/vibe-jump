@@ -24,6 +24,7 @@ final class SessionStore: ObservableObject {
     @Published var route: Route = .list
     @Published var pendingKill: Session?
     @Published var draft = NewSessionDraft()
+    @Published private(set) var live = SessionTable()
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     private(set) var refreshTask: Task<Void, Never>?
@@ -38,6 +39,13 @@ final class SessionStore: ObservableObject {
     }
 
     var snapshot: Snapshot? { state.snapshot }
+
+    var rows: [SessionRow] { live.rows(snapshot: snapshot) }
+
+    func apply(_ request: HookRequest) {
+        guard let change = live.apply(request) else { return }
+        AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
+    }
 
     var groups: [HostGroup] {
         guard let snapshot else { return [] }
@@ -93,8 +101,10 @@ final class SessionStore: ObservableObject {
         state = .loading(previous: snapshot)
         refreshTask = Task {
             let previous = snapshot
+            let polledAt = Date()
             do {
                 let fresh = try await engine.list()
+                live.prune(snapshot: fresh, polledAt: polledAt)
                 state = .loaded(fresh)
             } catch {
                 let message = error.localizedDescription

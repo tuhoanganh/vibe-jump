@@ -1,0 +1,42 @@
+{
+  "seq": 14,
+  "received_at": "2026-11-08T22:57:27.671+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "%2",
+    "x-vj-iterm": "",
+    "x-vj-host": "user@192.0.2.10",
+    "user-agent": "axios/1.15.2",
+    "content-length": "630",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "93487679-9e1c-431a-bed2-716dc4699d33",
+    "transcript_path": "/home/user/.claude/projects/-tmp-vj-s02-scratch/93487679-9e1c-431a-bed2-716dc4699d33.jsonl",
+    "cwd": "/tmp/vj-s02-scratch",
+    "scratchpad_dir": "/tmp/claude-1000/-tmp-vj-s02-scratch/93487679-9e1c-431a-bed2-716dc4699d33/scratchpad",
+    "prompt_id": "402cc2e4-c3eb-46a7-8ccb-dfae5db2f566",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Write",
+    "tool_input": {
+      "file_path": "/tmp/vj-s02-scratch/probe2.txt",
+      "content": "hi"
+    },
+    "permission_suggestions": [
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  }
+}

@@ -1,5 +1,9 @@
 import AppKit
 
+if let flag = CommandLine.arguments.firstIndex(of: "--hooks") {
+    exit(HookInstaller.runCommandLine(Array(CommandLine.arguments[(flag + 1)...])))
+}
+
 if CommandLine.arguments.contains("--selftest") {
     Task { @MainActor in exit(await SelfTest.run()) }
     dispatchMain()

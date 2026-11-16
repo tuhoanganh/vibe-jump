@@ -1,0 +1,25 @@
+{
+  "seq": 5,
+  "received_at": "2026-11-08T23:22:10.493+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "323",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "dcebb84e-2eb0-4fe3-812c-b7d84491b950",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/dcebb84e-2eb0-4fe3-812c-b7d84491b950.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "494f4098-a6d7-4027-8c7c-4ddfae879c0a",
+    "hook_event_name": "SessionEnd",
+    "reason": "prompt_input_exit"
+  }
+}

@@ -1,0 +1,170 @@
+import Foundation
+
+enum JSONValue: Codable, Equatable, Sendable {
+    case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+}
+
+struct HookSource: Equatable, Sendable {
+    let pane: String?
+    let iterm: String?
+    let host: String?
+
+    init(pane: String? = nil, iterm: String? = nil, host: String? = nil) {
+        self.pane = pane; self.iterm = iterm; self.host = host
+    }
+
+    /// `headers` keys are lowercased. An empty header value means "not set".
+    init(headers: [String: String]) {
+        func value(_ key: String) -> String? { headers[key].flatMap { $0.isEmpty ? nil : $0 } }
+        self.init(pane: value("x-vj-pane"), iterm: value("x-vj-iterm"), host: value("x-vj-host"))
+    }
+
+    var label: String { pane ?? iterm ?? host ?? "" }
+}
+
+struct ToolCall: Equatable, Sendable {
+    let name: String
+    let input: JSONValue
+    let useId: String?
+}
+
+enum HookEventKind: Equatable, Sendable {
+    case sessionStart(source: String?)
+    case userPromptSubmit(prompt: String)
+    case preToolUse(ToolCall)
+    case permissionRequest(ToolCall, suggestions: [JSONValue])
+    case postToolUse(ToolCall, response: JSONValue)
+    case notification(message: String, type: String)
+    case stop(lastAssistantMessage: String?)
+    case sessionEnd(reason: String)
+    case unrecognized(name: String)
+
+    var name: String {
+        switch self {
+        case .sessionStart: "SessionStart"
+        case .userPromptSubmit: "UserPromptSubmit"
+        case .preToolUse: "PreToolUse"
+        case .permissionRequest: "PermissionRequest"
+        case .postToolUse: "PostToolUse"
+        case .notification: "Notification"
+        case .stop: "Stop"
+        case .sessionEnd: "SessionEnd"
+        case .unrecognized(let name): name
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .sessionStart(let source): source ?? ""
+        case .userPromptSubmit(let prompt): prompt
+        case .preToolUse(let call), .permissionRequest(let call, _), .postToolUse(let call, _): call.name
+        case .notification(let message, _): message
+        case .stop(let message): message ?? ""
+        case .sessionEnd(let reason): reason
+        case .unrecognized: ""
+        }
+    }
+}
+
+struct HookEvent: Equatable, Sendable {
+    let sessionId: String
+    let cwd: String
+    let transcriptPath: String
+    let permissionMode: String?
+    let kind: HookEventKind
+}
+
+struct HookRequest: Sendable {
+    let source: HookSource
+    let event: HookEvent
+    let receivedAt: Date
+}
+
+enum HookDecodeError: Error, Equatable {
+    case notJSON
+    case notObject
+    case missing(String)
+    case wrongType(String)
+
+    var reason: String {
+        switch self {
+        case .notJSON: "body is not valid JSON"
+        case .notObject: "body is not a JSON object"
+        case .missing(let field): "missing field \(field)"
+        case .wrongType(let field): "field \(field) has the wrong type"
+        }
+    }
+}
+
+private struct HookBody {
+    let fields: [String: JSONValue]
+
+    func value(_ key: String) throws -> JSONValue {
+        guard let v = fields[key] else { throw HookDecodeError.missing(key) }
+        return v
+    }
+
+    func string(_ key: String) throws -> String {
+        guard case .string(let s) = try value(key) else { throw HookDecodeError.wrongType(key) }
+        return s
+    }
+
+    func optString(_ key: String) -> String? {
+        if case .string(let s)? = fields[key] { return s }
+        return nil
+    }
+
+    func toolCall() throws -> ToolCall {
+        ToolCall(name: try string("tool_name"), input: try value("tool_input"), useId: optString("tool_use_id"))
+    }
+}
+
+extension HookEvent {
+    private static let kinds: [String: (HookBody) throws -> HookEventKind] = [
+        "SessionStart": { .sessionStart(source: $0.optString("source")) },
+        "UserPromptSubmit": { try .userPromptSubmit(prompt: $0.string("prompt")) },
+        "PreToolUse": { try .preToolUse($0.toolCall()) },
+        "PermissionRequest": { body in
+            var suggestions: [JSONValue] = []
+            if case .array(let items)? = body.fields["permission_suggestions"] { suggestions = items }
+            return try .permissionRequest(body.toolCall(), suggestions: suggestions)
+        },
+        "PostToolUse": { try .postToolUse($0.toolCall(), response: $0.value("tool_response")) },
+        "Notification": { try .notification(message: $0.string("message"), type: $0.string("notification_type")) },
+        "Stop": { .stop(lastAssistantMessage: $0.optString("last_assistant_message")) },
+        "SessionEnd": { try .sessionEnd(reason: $0.string("reason")) },
+    ]
+
+    static func decode(from data: Data) throws -> HookEvent {
+        guard let root = try? JSONDecoder().decode(JSONValue.self, from: data) else { throw HookDecodeError.notJSON }
+        guard case .object(let fields) = root else { throw HookDecodeError.notObject }
+        let body = HookBody(fields: fields)
+        let name = try body.string("hook_event_name")
+        let common = (try body.string("session_id"), try body.string("cwd"), try body.string("transcript_path"))
+        let kind = try kinds[name]?(body) ?? .unrecognized(name: name)
+        return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
+                         permissionMode: body.optString("permission_mode"), kind: kind)
+    }
+}

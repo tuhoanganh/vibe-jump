@@ -4,6 +4,12 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var hotkey: HotkeyManager
     let enginePath: String
+    @ObservedObject var eventLog: HookEventLog
+    let useNewPort: () -> Void
+    let settingsFile: URL
+    @State private var hookStatus: HookInstallStatus = .absent
+    @State private var hookBackup: String?
+    @State private var hookError: String?
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -25,6 +31,16 @@ struct SettingsView: View {
                 Text(loginError).font(.caption).foregroundStyle(.red)
             }
 
+            Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
+            Text(hookCaption).font(.caption).foregroundStyle(.secondary)
+            if let hookBackup {
+                Text("Backup saved as \(hookBackup)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let hookError {
+                Text(hookError).font(.caption).foregroundStyle(.red)
+            }
+            hookServerRow
+
             LabeledContent("Log") {
                 Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
             }
@@ -39,7 +55,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { launchAtLogin = SMAppService.mainApp.status == .enabled }
+        .onAppear {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+            refreshHookStatus()
+        }
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -50,5 +69,48 @@ struct SettingsView: View {
             loginError = "Launch at login failed: \(error.localizedDescription)"
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    private var hookCaption: String {
+        switch hookStatus {
+        case .current: "Installed in ~/.claude/settings.json."
+        case .stale: "Installed but out of date. Turn it off and on to update."
+        case .absent: "Not installed."
+        }
+    }
+
+    @ViewBuilder private var hookServerRow: some View {
+        switch eventLog.serverState {
+        case .starting:
+            LabeledContent("Hook server", value: "Starting…")
+        case .listening(let port):
+            LabeledContent("Hook server", value: "127.0.0.1:\(port)")
+        case .failed(let message):
+            LabeledContent("Hook server") {
+                HStack {
+                    Text(message).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing)
+                    Button("Use a new port", action: useNewPort)
+                }
+            }
+        }
+    }
+
+    private func refreshHookStatus() {
+        do {
+            hookStatus = try HookInstaller.status(ofFile: settingsFile)
+        } catch {
+            hookError = "Could not read settings: \(error)"
+        }
+    }
+
+    private func setHooks(_ enabled: Bool) {
+        do {
+            let result = try HookInstaller.apply(enabled ? HookInstaller.installing(into:) : HookInstaller.uninstalling(from:), to: settingsFile)
+            hookBackup = result.backup?.lastPathComponent
+            hookError = nil
+        } catch {
+            hookError = "Hook change failed: \(error)"
+        }
+        refreshHookStatus()
     }
 }

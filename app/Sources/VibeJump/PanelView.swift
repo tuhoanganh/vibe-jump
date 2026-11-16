@@ -117,7 +117,7 @@ private struct SessionListPane: View {
                         ForEach(store.groups) { group in
                             HostHeader(group: group)
                             ForEach(group.sessions) { session in
-                                SessionRow(
+                                SessionRowView(
                                     session: session,
                                     isSelected: store.selection == session.id,
                                     isPending: isPending(session)
@@ -176,7 +176,7 @@ private struct HostHeader: View {
     }
 }
 
-private struct SessionRow: View {
+private struct SessionRowView: View {
     let session: Session
     let isSelected: Bool
     let isPending: Bool
