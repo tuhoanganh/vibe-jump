@@ -19,6 +19,30 @@ enum EngineError: Error, LocalizedError, Equatable {
     }
 }
 
+struct LocalAgent: Decodable, Equatable {
+    let sessionId: String
+    let kind: String
+    let id: String?
+    let name: String?
+
+    private enum Keys: String, CodingKey { case sessionId, kind, id, name }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+    }
+
+    init(sessionId: String, kind: String, id: String? = nil, name: String? = nil) {
+        self.sessionId = sessionId
+        self.kind = kind
+        self.id = id
+        self.name = name
+    }
+}
+
 enum AppLog {
     static var path: String {
         ProcessInfo.processInfo.environment["VIBE_JUMP_LOG"]
@@ -83,6 +107,23 @@ struct Engine {
         _ = try await run(["--attach", host, session, pane], requireSuccess: true)
     }
 
+    func focusITerm(id: String) async throws {
+        _ = try await run(["--focus-iterm", id], requireSuccess: true)
+    }
+
+    func localAgents() async throws -> [LocalAgent] {
+        let out = try await run(["--local-agents"], requireSuccess: true)
+        do {
+            return try JSONDecoder().decode([LocalAgent].self, from: out.stdout)
+        } catch {
+            throw EngineError.badOutput(String(describing: error))
+        }
+    }
+
+    func attachBackground(id: String, name: String?) async throws {
+        _ = try await run(["--attach-bg", id] + (name.map { [$0] } ?? []), requireSuccess: true)
+    }
+
     func newSession(host: String, dir: String, kind: NewSessionKind) async throws {
         _ = try await run([kind.engineCommand, host, kind.directory(chosen: dir)], requireSuccess: true)
     }
@@ -100,6 +141,21 @@ struct Engine {
 
     func open(url: URL) async throws {
         _ = try await run([url.absoluteString], requireSuccess: true)
+    }
+
+    func tunnelProcess(host: String, localPort: UInt16) -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = [path, "--tunnel", host, String(localPort)]
+        process.environment = Self.childEnvironment()
+        return process
+    }
+
+    private static func childEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
+        return env
     }
 
     struct Output {
@@ -123,10 +179,7 @@ struct Engine {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = [path] + args
-        var env = ProcessInfo.processInfo.environment
-        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
-        process.environment = env
+        process.environment = Self.childEnvironment()
         process.standardInput = FileHandle.nullDevice
 
         let outPipe = Pipe(), errPipe = Pipe()

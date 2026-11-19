@@ -30,15 +30,18 @@ struct HookSource: Equatable, Sendable {
     let pane: String?
     let iterm: String?
     let host: String?
+    let pid: Int32?
 
-    init(pane: String? = nil, iterm: String? = nil, host: String? = nil) {
-        self.pane = pane; self.iterm = iterm; self.host = host
+    init(pane: String? = nil, iterm: String? = nil, host: String? = nil, pid: Int32? = nil) {
+        self.pane = pane; self.iterm = iterm; self.host = host; self.pid = pid
     }
 
-    /// `headers` keys are lowercased. An empty header value means "not set".
+    /// `headers` keys are lowercased. An empty header value means "not set". A pid is only meaningful on this Mac.
     init(headers: [String: String]) {
         func value(_ key: String) -> String? { headers[key].flatMap { $0.isEmpty ? nil : $0 } }
-        self.init(pane: value("x-vj-pane"), iterm: value("x-vj-iterm"), host: value("x-vj-host"))
+        let host = value("x-vj-host")
+        let pid = host == nil ? value("x-vj-pid").flatMap(Int32.init).flatMap { $0 > 0 ? $0 : nil } : nil
+        self.init(pane: value("x-vj-pane"), iterm: value("x-vj-iterm"), host: host, pid: pid)
     }
 
     var label: String { pane ?? iterm ?? host ?? "" }
@@ -59,6 +62,9 @@ enum HookEventKind: Equatable, Sendable {
     case notification(message: String, type: String)
     case stop(lastAssistantMessage: String?)
     case sessionEnd(reason: String)
+    case preCompact(trigger: String?)
+    case postCompact(trigger: String?)
+    case stopFailure(error: String?)
     case unrecognized(name: String)
 
     var name: String {
@@ -71,6 +77,9 @@ enum HookEventKind: Equatable, Sendable {
         case .notification: "Notification"
         case .stop: "Stop"
         case .sessionEnd: "SessionEnd"
+        case .preCompact: "PreCompact"
+        case .postCompact: "PostCompact"
+        case .stopFailure: "StopFailure"
         case .unrecognized(let name): name
         }
     }
@@ -83,6 +92,8 @@ enum HookEventKind: Equatable, Sendable {
         case .notification(let message, _): message
         case .stop(let message): message ?? ""
         case .sessionEnd(let reason): reason
+        case .preCompact(let trigger), .postCompact(let trigger): trigger ?? ""
+        case .stopFailure(let error): error ?? ""
         case .unrecognized: ""
         }
     }
@@ -155,6 +166,9 @@ extension HookEvent {
         "Notification": { try .notification(message: $0.string("message"), type: $0.string("notification_type")) },
         "Stop": { .stop(lastAssistantMessage: $0.optString("last_assistant_message")) },
         "SessionEnd": { try .sessionEnd(reason: $0.string("reason")) },
+        "PreCompact": { .preCompact(trigger: $0.optString("trigger")) },
+        "PostCompact": { .postCompact(trigger: $0.optString("trigger")) },
+        "StopFailure": { .stopFailure(error: $0.optString("error")) },
     ]
 
     static func decode(from data: Data) throws -> HookEvent {

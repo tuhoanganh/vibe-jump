@@ -1,8 +1,11 @@
 #!/bin/sh
-VJ_VERSION=3
+VJ_VERSION=6
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
-# (2) a tmux.conf block, (3) ~/.config/vibe-jump/version. Old vibe-jump blocks are replaced.
+# (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
+# they stay silent unless the VibeJump tunnel has written ~/.config/vibe-jump/hook.curlrc),
+# (4) ~/.config/vibe-jump/version. Old vibe-jump blocks are replaced.
+# Remove only the hooks and the curl config:  ssh <host> 'sh -s -- --uninstall-hooks' < remote-setup.sh
 # POSIX sh, no sed -i (works on Linux, macOS, FreeBSD).
 
 # vj_strip <file> <start-marker> <end-marker>: remove the marked block(s); an unterminated
@@ -22,6 +25,216 @@ vj_strip() {
 vj_nl() {
   if [ -s "$1" ] && [ -n "$(tail -c1 "$1" 2>/dev/null)" ]; then echo >> "$1"; fi
 }
+
+# vj_hooks <install|uninstall>: merge or remove the VibeJump hooks in ~/.claude/settings.json.
+# Prints "changed" or "unchanged" and exits 0, or prints a one-line reason and exits 1.
+vj_hooks() {
+python3 -I - "$1" <<'VJ_PY'
+import json, os, sys, time
+
+MARKER = "vibe-jump/hook.curlrc"
+CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 3 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @- -o /dev/null; exit 0"""
+PERMISSION_CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 86400 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @-; exit 0"""
+EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", None), ("PreToolUse", None),
+          ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
+          ("PreCompact", None), ("PostCompact", None), ("StopFailure", None)]
+
+
+class Fail(Exception):
+    pass
+
+
+def ours(h):
+    return isinstance(h, dict) and isinstance(h.get("command"), str) and MARKER in h["command"]
+
+
+def count(g):
+    hs = g.get("hooks") if isinstance(g, dict) else None
+    return sum(1 for h in hs if ours(h)) if isinstance(hs, list) else 0
+
+
+def desired(name, matcher):
+    g = {"matcher": matcher} if matcher else {}
+    held = name == "PermissionRequest"
+    g["hooks"] = [{"type": "command", "command": PERMISSION_CMD if held else CMD, "timeout": 86400 if held else 5}]
+    return g
+
+
+def is_current(s):
+    ev = s.get("hooks")
+    if not isinstance(ev, dict):
+        return False
+    if sum(count(g) for v in ev.values() if isinstance(v, list) for g in v) != len(EVENTS):
+        return False
+    for name, matcher in EVENTS:
+        v = ev.get(name)
+        gs = [g for g in v if count(g) > 0] if isinstance(v, list) else []
+        if len(gs) != 1 or gs[0] != desired(name, matcher):
+            return False
+    return True
+
+
+def uninstalling(s):
+    if "hooks" not in s:
+        return s
+    ev = s["hooks"]
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    removed = False
+    kept = {}
+    for name, groups in ev.items():
+        if not isinstance(groups, list):
+            kept[name] = groups
+            continue
+        keep, touched = [], False
+        for g in groups:
+            hs = g.get("hooks") if isinstance(g, dict) else None
+            if not (isinstance(hs, list) and any(ours(h) for h in hs)):
+                keep.append(g)
+                continue
+            touched = True
+            rest = [h for h in hs if not ours(h)]
+            if rest:
+                keep.append({**g, "hooks": rest})
+        if not touched:
+            kept[name] = groups
+            continue
+        removed = True
+        if keep:
+            kept[name] = keep
+    if not removed:
+        return s
+    out = {k: v for k, v in s.items() if k != "hooks"} if not kept else {**s, "hooks": kept}
+    return out
+
+
+def installing(s):
+    if is_current(s):
+        return s
+    top = uninstalling(s)
+    top = dict(top)
+    ev = top.setdefault("hooks", {})
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    ev = dict(ev)
+    top["hooks"] = ev
+    for name, matcher in EVENTS:
+        if name in ev:
+            if not isinstance(ev[name], list):
+                raise Fail("hooks.%s is not an array" % name)
+            ev[name] = ev[name] + [desired(name, matcher)]
+        else:
+            ev[name] = [desired(name, matcher)]
+    return top
+
+
+def stringify(o):
+    return json.dumps(o, indent=2, ensure_ascii=False) + "\n"
+
+
+def apple(o):
+    return json.dumps(o, indent=2, separators=(",", " : "), sort_keys=True, ensure_ascii=False).replace("/", "\\/") + "\n"
+
+
+def create_excl(path, data, mode):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, mode)
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_backup(data, target, mode):
+    stem = "%s.vibejump-%s" % (target, time.strftime("%Y%m%d-%H%M%S"))
+    for n in range(1000):
+        path = stem + (".bak" if n == 0 else "-%d.bak" % n)
+        try:
+            create_excl(path, data, mode)
+            return
+        except FileExistsError:
+            continue
+    raise Fail("could not pick a free backup name")
+
+
+def write_atomic(data, target, mode):
+    d, b = os.path.split(target)
+    tmp = os.path.join(d, ".%s.vibejump-tmp-%s" % (b, os.urandom(4).hex()))
+    try:
+        create_excl(tmp, data, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read(target):
+    try:
+        with open(target, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def apply(transform):
+    target = os.path.realpath(os.path.join(os.environ["HOME"], ".claude", "settings.json"))
+    for _ in range(3):
+        original = read(target)
+        try:
+            text = original.decode("utf-8") if original is not None else "{}"
+            parsed = json.loads(text)
+        except ValueError:
+            raise Fail("settings.json is not valid JSON")
+        if not isinstance(parsed, dict):
+            raise Fail("settings.json top level is not an object")
+        result = transform(parsed)
+        if result == parsed:
+            return False
+        if read(target) != original:
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        mode = 0o600
+        render = stringify
+        if original is not None:
+            mode = os.stat(target).st_mode & 0o7777
+            if text == apple(parsed):
+                render = apple
+            write_backup(original, target, mode)
+        write_atomic(render(result).encode("utf-8"), target, mode)
+        return True
+    raise Fail("settings.json kept changing, nothing was written")
+
+
+try:
+    changed = apply(installing if sys.argv[1] == "install" else uninstalling)
+    print("changed" if changed else "unchanged")
+except Fail as e:
+    print(e)
+    sys.exit(1)
+except Exception as e:
+    print("%s: %s" % (type(e).__name__, e))
+    sys.exit(1)
+VJ_PY
+}
+
+# --uninstall-hooks: remove only the hooks and the curl config, touch nothing else.
+if [ "${1:-}" = "--uninstall-hooks" ]; then
+  rm -f "$HOME/.config/vibe-jump/hook.curlrc"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "VJ_UNINSTALL_FAIL hooks: python3 not found"
+    exit 1
+  fi
+  if out=$(vj_hooks uninstall); then
+    echo "VJ_UNINSTALL_OK hooks=$out"
+    exit 0
+  fi
+  echo "VJ_UNINSTALL_FAIL hooks: $out"
+  exit 1
+fi
 
 BASHRC="$HOME/.bashrc"
 [ -e "$BASHRC" ] || : > "$BASHRC"
@@ -133,8 +346,17 @@ if command -v tmux >/dev/null 2>&1 && tmux ls >/dev/null 2>&1; then
   tmux source-file "$TMUXCONF" >/dev/null 2>&1 || true
 fi
 
+VJ_HOOKS=skipped-no-python3
+if command -v python3 >/dev/null 2>&1; then
+  if VJ_HOOKS=$(vj_hooks install); then :; else
+    echo "VJ_SETUP_FAIL hooks: $VJ_HOOKS"
+    exit 1
+  fi
+fi
+
 mkdir -p "$HOME/.config/vibe-jump"
 echo "$VJ_VERSION" > "$HOME/.config/vibe-jump/version"
 
 if command -v tmux >/dev/null 2>&1; then VJ_TMUX=yes; else VJ_TMUX=no; fi
-echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX"
+if command -v curl >/dev/null 2>&1; then VJ_CURL=yes; else VJ_CURL=no; fi
+echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS"

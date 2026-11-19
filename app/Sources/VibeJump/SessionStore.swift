@@ -5,6 +5,34 @@ enum PanelCommand {
     case closePanel, openSettings, quit
 }
 
+enum PermissionDecision: Sendable {
+    case allow, deny
+
+    var reply: HookReply {
+        let decision = self == .allow ? #"{"behavior":"allow"}"# : #"{"behavior":"deny","message":"Denied in VibeJump."}"#
+        return .json(Data(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":\#(decision)}}"#.utf8))
+    }
+}
+
+enum HeldPrompt: Equatable {
+    case permission(preview: String)
+    case question(QuestionAsk)
+}
+
+struct HeldAsk {
+    let id: UUID
+    let tool: ToolCall
+    let prompt: HeldPrompt
+    fileprivate let continuation: CheckedContinuation<HookReply, Never>
+}
+
+struct ScrollRequest: Equatable {
+    let id: SessionCard.ID
+    private let token = UUID()
+
+    init(id: SessionCard.ID) { self.id = id }
+}
+
 @MainActor
 final class SessionStore: ObservableObject {
     enum Route { case list, newSession }
@@ -18,21 +46,29 @@ final class SessionStore: ObservableObject {
             selection = filtered.first?.id
         }
     }
-    @Published var selection: Session.ID?
+    @Published var selection: SessionCard.ID?
+    @Published private(set) var scrollRequest: ScrollRequest?
     @Published private(set) var pendingAction: PendingAction?
     @Published var banner: String?
     @Published var route: Route = .list
     @Published var pendingKill: Session?
     @Published var draft = NewSessionDraft()
     @Published private(set) var live = SessionTable()
+    @Published private(set) var held: [SessionKey: HeldAsk] = [:]
+    @Published private(set) var agents: [String: LocalAgent] = [:]
+    @Published var tunnels: [String: TunnelPhase] = [:]
 
     var onCommand: (PanelCommand) -> Void = { _ in }
+    var onAttention: (AttentionEvent) -> Void = { _ in }
     private(set) var refreshTask: Task<Void, Never>?
 
     private let engine: Engine
     private var refreshQueued = false
     private var timer: Timer?
     private var panelVisible = false
+    var answerFieldFocused = false
+    private var answeredAt: [SessionKey: Date] = [:]
+    static let openGrace: TimeInterval = 0.6
 
     init(engine: Engine = .resolve()) {
         self.engine = engine
@@ -40,28 +76,88 @@ final class SessionStore: ObservableObject {
 
     var snapshot: Snapshot? { state.snapshot }
 
-    var rows: [SessionRow] { live.rows(snapshot: snapshot) }
+    var cards: [SessionCard] {
+        let labels = Dictionary(snapshot?.hosts.map { ($0.key, $0.label) } ?? [], uniquingKeysWith: { first, _ in first })
+        return live.rows(snapshot: snapshot).map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held) }
+    }
 
     func apply(_ request: HookRequest) {
-        guard let change = live.apply(request) else { return }
+        let change = live.apply(request)
+        releaseStale()
+        log(change)
+    }
+
+    private func log(_ change: PhaseChange?) {
+        guard let change else { return }
         AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
     }
 
+    func reply(to request: HookRequest) async -> HookReply {
+        guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
+        let key = SessionKey(request)
+        guard let prompt = live.records[key]?.phase.prompt(for: tool) else { return .empty }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                release(key, reason: "replaced")
+                held[key] = HeldAsk(id: id, tool: tool, prompt: prompt, continuation: continuation)
+                AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(tool.name)")
+                onAttention(.held(key))
+            }
+        } onCancel: {
+            Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed) }
+        }
+    }
+
+    func answer(_ key: SessionKey, _ decision: PermissionDecision) {
+        guard case .permission? = held[key]?.prompt else { return }
+        answeredAt[key] = Date()
+        release(key, decision.reply, reason: "answered \(decision == .allow ? "allow" : "deny")", outcome: decision == .allow ? .allowed : .denied)
+    }
+
+    func answer(_ key: SessionKey, choices: [QuestionChoice]) {
+        guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
+        answeredAt[key] = Date()
+        release(key, reply, reason: "answered question", outcome: .allowed)
+    }
+
+    private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil) {
+        guard let ask = held[key], id == nil || ask.id == id else { return }
+        held[key] = nil
+        AppLog.write("ask release \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(reason)")
+        if let outcome { log(live.resolve(key, tool: ask.tool, outcome)) }
+        ask.continuation.resume(returning: reply)
+        if held.isEmpty { onAttention(.emptied) }
+    }
+
+    private func releaseStale() {
+        for (key, ask) in held {
+            switch live.records[key]?.phase {
+            case let phase? where phase.prompt(for: ask.tool) != nil: continue
+            case .needsPermission?, .answeringQuestion?: release(key, reason: "replaced")
+            case nil: release(key, reason: "session gone")
+            default: release(key, reason: "phase changed")
+            }
+        }
+    }
+
+    nonisolated static func processAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
+
     var groups: [HostGroup] {
-        guard let snapshot else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         return HostGroup.build(
-            hosts: snapshot.hosts,
-            sessions: SessionFilter.apply(snapshot.sessions, query: query),
-            includeEmpty: trimmed.isEmpty
+            hosts: snapshot?.hosts ?? [],
+            cards: SessionFilter.apply(cards, query: query),
+            includeEmpty: trimmed.isEmpty,
+            tunnels: tunnels
         )
     }
 
-    var filtered: [Session] { groups.flatMap(\.sessions) }
+    var filtered: [SessionCard] { groups.flatMap(\.cards) }
 
     var reachableHosts: [HostInfo] { snapshot?.hosts.filter(\.reachable) ?? [] }
 
-    var selectedSession: Session? {
+    var selectedCard: SessionCard? {
         guard let selection else { return nil }
         return filtered.first { $0.id == selection }
     }
@@ -85,12 +181,19 @@ final class SessionStore: ObservableObject {
         if visible { refresh() }
     }
 
+    func select(_ key: SessionKey) {
+        guard let id = filtered.first(where: { $0.sessionKey == key })?.id else { return }
+        selection = id
+        scrollRequest = ScrollRequest(id: id)
+    }
+
     func resetForOpen() {
         route = .list
         pendingKill = nil
         banner = nil
         query = ""
         selection = filtered.first?.id
+        scrollRequest = nil
     }
 
     func refresh() {
@@ -102,6 +205,7 @@ final class SessionStore: ObservableObject {
         refreshTask = Task {
             let previous = snapshot
             let polledAt = Date()
+            async let listed = fetchAgents()
             do {
                 let fresh = try await engine.list()
                 live.prune(snapshot: fresh, polledAt: polledAt)
@@ -111,12 +215,27 @@ final class SessionStore: ObservableObject {
                 AppLog.write("list failed: \(message)")
                 state = .failed(message: message, previous: previous)
             }
+            for key in live.dropDead(isAlive: Self.processAlive) {
+                AppLog.write("session \(key.host) \(key.sessionId.prefix(8)) dropped, process gone")
+            }
+            releaseStale()
+            if let fetched = await listed { agents = fetched }
             reconcileSelection()
             refreshTask = nil
             if refreshQueued {
                 refreshQueued = false
                 refresh()
             }
+        }
+    }
+
+    private func fetchAgents() async -> [String: LocalAgent]? {
+        do {
+            let list = try await engine.localAgents()
+            return Dictionary(list.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            AppLog.write("local agents failed: \(error.localizedDescription)")
+            return nil
         }
     }
 
@@ -142,20 +261,32 @@ final class SessionStore: ObservableObject {
     }
 
     func attachSelected() {
-        if let session = selectedSession { attach(session) }
+        if let card = selectedCard { open(card) }
     }
 
-    func attach(_ session: Session) {
+    func open(_ card: SessionCard) {
         guard pendingAction == nil else { return }
+        if let key = card.sessionKey, let answered = answeredAt[key], Date().timeIntervalSince(answered) < Self.openGrace { return }
+        let jump: () async throws -> Void
+        switch card.target {
+        case .pane(let session):
+            jump = { [engine] in try await engine.attach(host: session.host, session: session.session, pane: session.pane) }
+        case .iterm(let id):
+            jump = { [engine] in try await engine.focusITerm(id: id) }
+        case .background(let id, let name):
+            jump = { [engine] in try await engine.attachBackground(id: id, name: name) }
+        case .none:
+            return
+        }
         banner = nil
-        pendingAction = .attach(session.id)
+        pendingAction = .attach(card.id)
         Task {
             defer { pendingAction = nil }
             do {
-                try await engine.attach(host: session.host, session: session.session, pane: session.pane)
+                try await jump()
                 onCommand(.closePanel)
             } catch {
-                report("Couldn't attach \(session.name)", error)
+                report("Couldn't open \(card.name)", error)
             }
         }
     }
@@ -166,7 +297,7 @@ final class SessionStore: ObservableObject {
     }
 
     func requestKillSelected() {
-        if let session = selectedSession { requestKill(session) }
+        if let session = selectedCard?.session { requestKill(session) }
     }
 
     func cancelKill() { pendingKill = nil }
@@ -189,7 +320,7 @@ final class SessionStore: ObservableObject {
 
     func openNewSession() {
         let hosts = reachableHosts
-        if let preferred = selectedSession?.host, hosts.contains(where: { $0.key == preferred }) {
+        if let preferred = selectedCard?.host, hosts.contains(where: { $0.key == preferred }) {
             draft.host = preferred
         } else {
             draft.host = hosts.first?.key ?? ""

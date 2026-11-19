@@ -39,7 +39,7 @@ struct HookServerConfig: Codable, Equatable, Sendable {
         try handle.write(contentsOf: data)
     }
 
-    private static func makeToken() throws -> String {
+    static func makeToken() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw ConfigError.noRandomness }
         return bytes.map { String(format: "%02x", $0) }.joined()

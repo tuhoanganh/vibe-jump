@@ -73,6 +73,16 @@ extension SelfTest {
 
         if case .sessionEnd(let reason)? = request("remote-011-SessionEnd")?.event.kind { check("SessionEnd reason", reason == "prompt_input_exit", reason) }
         else { check("SessionEnd reason", false) }
+
+        let pre = request("doc-s21-001-PreCompact"), post = request("doc-s21-002-PostCompact"), failure = request("doc-s21-003-StopFailure")
+        check("PreCompact parses its trigger", pre?.event.kind == .preCompact(trigger: "manual"), "\(String(describing: pre?.event.kind))")
+        check("PostCompact parses its trigger", post?.event.kind == .postCompact(trigger: "auto"), "\(String(describing: post?.event.kind))")
+        check("StopFailure parses its error", failure?.event.kind == .stopFailure(error: "rate_limit"), "\(String(describing: failure?.event.kind))")
+        let kept = [pre, post, failure].compactMap { $0.map { "\($0)" } }.joined()
+        check("compaction and failure events keep no summary, instructions or message text",
+              kept.count > 0 && !["SECRET-SUMMARY", "SECRET-INSTRUCTIONS", "SECRET-DETAILS", "SECRET-LAST"].contains { kept.contains($0) })
+        check("compaction and failure events log only their trigger or error",
+              [pre, post, failure].map { $0?.event.kind.summary } == ["manual", "auto", "rate_limit"])
     }
 
     private static func checkPureRejections() {
@@ -88,19 +98,48 @@ extension SelfTest {
         else { check("missing session_id is a 400", false) }
         check("chunked body is refused with 411", HookGate.contentLength(headers: ["transfer-encoding": "chunked"]) == .failure(.lengthRequired("chunked bodies are not supported")))
         check("oversized Content-Length is refused with 413", HookGate.contentLength(headers: ["content-length": String(HookGate.maxBody + 1)]) == .failure(.payloadTooLarge))
+        checkGateOrigins()
         check("constant-time compare distinguishes lengths", !HookGate.constantTimeEquals("abc", "abcd") && HookGate.constantTimeEquals("abc", "abc"))
+    }
+
+    private static func checkGateOrigins() {
+        let tunnels = TunnelTokens()
+        func authorize(_ token: String, tunnels: TunnelTokens) -> Result<HookOrigin, HookRejection> {
+            HookGate.authorize(method: "POST", path: "/hook", headers: ["authorization": "Bearer \(token)"], token: "app-token", tunnels: tunnels)
+        }
+        check("with no tunnel tokens, an unknown token is unauthorized", authorize("nope", tunnels: tunnels) == .failure(.unauthorized))
+        check("the app's own token is a local origin", authorize("app-token", tunnels: tunnels) == .success(.local))
+        let issued = tunnels.issue(for: "up@192.0.2.21") ?? ""
+        check("a live tunnel token names its host", authorize(issued, tunnels: tunnels) == .success(.tunnel(host: "up@192.0.2.21")))
+        check("an unknown token is unauthorized while tunnels are live", authorize("nope", tunnels: tunnels) == .failure(.unauthorized))
+        tunnels.revoke("up@192.0.2.21")
+        check("a revoked tunnel token is unauthorized", authorize(issued, tunnels: tunnels) == .failure(.unauthorized))
+        let first = tunnels.issue(for: "a@192.0.2.1") ?? "", second = tunnels.issue(for: "a@192.0.2.1") ?? ""
+        check("reissuing replaces the host's token", first != second && authorize(first, tunnels: tunnels) == .failure(.unauthorized)
+              && authorize(second, tunnels: tunnels) == .success(.tunnel(host: "a@192.0.2.1")))
+        tunnels.revokeAll()
+        check("revokeAll leaves no token accepted", tunnels.isEmpty && authorize(second, tunnels: tunnels) == .failure(.unauthorized))
+        let body = Data("{\"session_id\":\"s\",\"cwd\":\"/\",\"transcript_path\":\"/t\",\"hook_event_name\":\"Stop\"}".utf8)
+        let headers = ["x-vj-host": "someone-else", "x-vj-pane": "%1"]
+        if case .success(let tunneled) = HookGate.decode(headers: headers, body: body, origin: .tunnel(host: "up@192.0.2.21")),
+           case .success(let local) = HookGate.decode(headers: headers, body: body) {
+            check("a tunnel origin overrides X-VJ-Host and keeps the pane", tunneled.source == HookSource(pane: "%1", iterm: nil, host: "up@192.0.2.21"), "\(tunneled.source)")
+            check("a local origin keeps X-VJ-Host", local.source == HookSource(pane: "%1", iterm: nil, host: "someone-else"), "\(local.source)")
+        } else { check("origin-aware decode", false) }
     }
 
     static func tempDir() -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-hooks-\(getpid())-\(UUID().uuidString.prefix(6))")
     }
 
-    private static func send(_ method: String, _ path: String, port: UInt16, token: String?, body: Data?) async -> (status: Int, body: Data, elapsed: TimeInterval)? {
+    static func send(_ method: String, _ path: String, port: UInt16, token: String?, body: Data?,
+                     headers: [String: String] = [:]) async -> (status: Int, body: Data, elapsed: TimeInterval)? {
         guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         let session = URLSession(configuration: config)
@@ -110,17 +149,18 @@ extension SelfTest {
         return (http.statusCode, data, Date().timeIntervalSince(start))
     }
 
-    static func waitFor(_ condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<40 {
+    static func waitFor(seconds: Double = 2, _ condition: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<Int(seconds * 20) {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return condition()
     }
 
-    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, readDeadline: TimeInterval = 10) async -> (HookServer, HookServerConfig)? {
+    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, readDeadline: TimeInterval = 10,
+                            tunnels: TunnelTokens = TunnelTokens()) async -> (HookServer, HookServerConfig)? {
         guard let config = try? HookServerConfig.loadOrCreate(in: dir) else { return nil }
-        let server = HookServer(config: config, handler: handler,
+        let server = HookServer(config: config, tunnels: tunnels, handler: handler,
                                 onReject: { rejection, method, path in Task { @MainActor in log.record(rejection: rejection, method: method, path: path) } },
                                 onState: { state in Task { @MainActor in log.serverState = state } }, readDeadline: readDeadline)
         server.start()

@@ -34,17 +34,31 @@ enum HookRejection: Error, Equatable, Sendable {
     }
 }
 
+/// Who vouched for a request: the app's own token, or the token of a live tunnel to `host`.
+enum HookOrigin: Equatable, Sendable {
+    case local
+    case tunnel(host: String)
+}
+
 enum HookGate {
     static let maxBody = 64 * 1024 * 1024
 
     /// `headers` keys are lowercased. Runs before the body is read, in this order: token, path, method.
-    static func authorize(method: String, path: String, headers: [String: String], token: String) -> HookRejection? {
+    static func authorize(method: String, path: String, headers: [String: String], token: String,
+                          tunnels: TunnelTokens) -> Result<HookOrigin, HookRejection> {
         let header = headers["authorization"] ?? ""
         let presented = header.lowercased().hasPrefix("bearer ") ? String(header.dropFirst(7)) : ""
-        if !constantTimeEquals(presented, token) { return .unauthorized }
-        if path != "/hook" { return .notFound }
-        if method != "POST" { return .methodNotAllowed }
-        return nil
+        let origin: HookOrigin
+        if constantTimeEquals(presented, token) {
+            origin = .local
+        } else if let host = tunnels.host(for: presented) {
+            origin = .tunnel(host: host)
+        } else {
+            return .failure(.unauthorized)
+        }
+        if path != "/hook" { return .failure(.notFound) }
+        if method != "POST" { return .failure(.methodNotAllowed) }
+        return .success(origin)
     }
 
     static func contentLength(headers: [String: String]) -> Result<Int, HookRejection> {
@@ -55,10 +69,14 @@ enum HookGate {
         return length > maxBody ? .failure(.payloadTooLarge) : .success(length)
     }
 
-    static func decode(headers: [String: String], body: Data, receivedAt: Date = Date()) -> Result<HookRequest, HookRejection> {
+    /// A tunnel origin overrides any X-VJ-Host header: the host is the one whose tunnel carried the request.
+    static func decode(headers: [String: String], body: Data, origin: HookOrigin = .local,
+                       receivedAt: Date = Date()) -> Result<HookRequest, HookRejection> {
         do {
             let event = try HookEvent.decode(from: body)
-            return .success(HookRequest(source: HookSource(headers: headers), event: event, receivedAt: receivedAt))
+            var source = HookSource(headers: headers)
+            if case .tunnel(let host) = origin { source = HookSource(pane: source.pane, iterm: source.iterm, host: host) }
+            return .success(HookRequest(source: source, event: event, receivedAt: receivedAt))
         } catch let error as HookDecodeError {
             return .failure(.badRequest(error.reason))
         } catch {
@@ -67,9 +85,11 @@ enum HookGate {
     }
 
     static func parse(method: String, path: String, headers: [String: String], body: Data, token: String,
-                      receivedAt: Date = Date()) -> Result<HookRequest, HookRejection> {
-        if let rejection = authorize(method: method, path: path, headers: headers, token: token) { return .failure(rejection) }
-        return decode(headers: headers, body: body, receivedAt: receivedAt)
+                      tunnels: TunnelTokens = TunnelTokens(), receivedAt: Date = Date()) -> Result<HookRequest, HookRejection> {
+        switch authorize(method: method, path: path, headers: headers, token: token, tunnels: tunnels) {
+        case .failure(let rejection): return .failure(rejection)
+        case .success(let origin): return decode(headers: headers, body: body, origin: origin, receivedAt: receivedAt)
+        }
     }
 
     static func constantTimeEquals(_ a: String, _ b: String) -> Bool {

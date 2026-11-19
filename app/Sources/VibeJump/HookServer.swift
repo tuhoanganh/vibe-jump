@@ -22,6 +22,7 @@ private let statusText = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 40
 
 final class HookServer: @unchecked Sendable {
     private let config: HookServerConfig
+    private let tunnels: TunnelTokens
     private let handler: HookHandler
     private let onReject: HookRejectHandler
     private let onState: @Sendable (HookServerState) -> Void
@@ -31,10 +32,11 @@ final class HookServer: @unchecked Sendable {
     private var listener: NWListener?
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    init(config: HookServerConfig, handler: @escaping HookHandler, onReject: @escaping HookRejectHandler,
+    init(config: HookServerConfig, tunnels: TunnelTokens, handler: @escaping HookHandler, onReject: @escaping HookRejectHandler,
          onState: @escaping @Sendable (HookServerState) -> Void, readDeadline: TimeInterval = 10) {
         self.readDeadline = readDeadline
         self.config = config
+        self.tunnels = tunnels
         self.handler = handler
         self.onReject = onReject
         self.onState = onState
@@ -80,27 +82,31 @@ final class HookServer: @unchecked Sendable {
         let id = UUID()
         lock.withLock {
             tasks[id] = Task { [self] in
-                await serve(connection)
+                await serve(connection, id: id)
                 lock.withLock { _ = tasks.removeValue(forKey: id) }
             }
         }
     }
 
-    private func serve(_ connection: NWConnection) async {
+    private func serve(_ connection: NWConnection, id: UUID) async {
         connection.start(queue: queue)
         let deadline = RequestDeadline(seconds: readDeadline) { connection.cancel() }
         var method = "?", path = "?"
         do {
             let head = try await readHead(connection)
             (method, path) = (head.method, head.path)
-            if let rejection = HookGate.authorize(method: method, path: path, headers: head.headers, token: config.token) {
-                throw rejection
-            }
+            let origin = try HookGate.authorize(method: method, path: path, headers: head.headers,
+                                                token: config.token, tunnels: tunnels).get()
             let length = try HookGate.contentLength(headers: head.headers).get()
             let body = try await readBody(connection, already: head.body, length: length)
             deadline.cancel()
-            let request = try HookGate.decode(headers: head.headers, body: body).get()
+            let request = try HookGate.decode(headers: head.headers, body: body, origin: origin).get()
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, _, _ in
+                guard let self else { return }
+                lock.withLock { self.tasks[id] }?.cancel()
+            }
             let reply = await handler(request)
+            if Task.isCancelled { connection.cancel(); return }
             switch reply {
             case .empty: await respond(connection, status: 200, body: Data())
             case .json(let data): await respond(connection, status: 200, body: data, contentType: "application/json")

@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var keyMonitor: Any?
+    private var panelAutoOpened = false
+    private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
     private var anchorWindow: NSWindow?
@@ -18,9 +20,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hookServer: HookServer?
     private var hookConfig: HookServerConfig?
     private var wroteCurlConfig = false
-    private let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("VibeJump")
+    private static let supportDirOverride = ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+    static let supportDir = AppDelegate.supportDirOverride.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("VibeJump")
+    private let supportDir = AppDelegate.supportDir
+    private var panelSnapshotter: PanelSnapshotter?
     private var eventLogWindow: EventLogWindow?
+    private let tunnelTokens = TunnelTokens()
+    private lazy var tunnelManager = TunnelManager(engine: engine, tokens: tunnelTokens)
+    private var tunnelObserver: AnyCancellable?
+    private var lookObserver: AnyCancellable?
+    private var appliedLook: MenuBarLook?
+    private let pulseView = NSImageView()
+    private var blankIcon: NSImage?
+    private var buttonFrameObserver: NSObjectProtocol?
+    private var panelFrameObservers: [NSObjectProtocol] = []
+    private weak var panelAnchorView: NSView?
+    private var anchorBottomEdge: CGFloat? { panelAnchorView?.window?.frame.minY }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -33,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
+        store.onAttention = { [weak self] event in self?.attend(event) }
+
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
@@ -43,19 +61,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.imagePosition = .imageLeading
         statusItem = item
 
-        stateObserver = store.$state.sink { [weak self] state in self?.updateStatusItem(state) }
+        Glyph.shared = Glyph.load(from: supportDir)
+        if let glyph = Glyph.shared {
+            installPulseView(on: item.button!)
+            lookObserver = Publishers.MergeMany(
+                store.$state.map { _ in () }.eraseToAnyPublisher(),
+                store.$live.map { _ in () }.eraseToAnyPublisher(),
+                store.$agents.map { _ in () }.eraseToAnyPublisher())
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateGlyphItem(glyph) } }
+        }
+
+        stateObserver = store.$state.sink { [weak self] state in
+            if Glyph.shared == nil { self?.updateStatusItem(state) }
+            if case .loaded(let snapshot) = state { self?.tunnelManager.setHosts(snapshot.hosts.map(\.key)) }
+        }
+        tunnelObserver = tunnelManager.$phases.sink { [weak self] phases in
+            self?.store.tunnels = phases
+            self?.eventLog.tunnels = phases
+        }
 
         hotkey.onTrigger = { [weak self] in
             MainActor.assumeIsolated { self?.togglePanel() }
         }
-        hotkey.register()
+        // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkey.
+        if Self.supportDirOverride == nil { hotkey.register() }
         store.start()
         startHookServer()
+        HookInstaller.upgradeIfStale(isTestInstance: Self.supportDirOverride != nil)
 
         let args = CommandLine.arguments
         let snapshotPath = args.firstIndex(of: "--event-log-snapshot").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
         eventLogWindow = EventLogWindow(log: eventLog, snapshotPath: snapshotPath)
         if snapshotPath != nil || args.contains("--open-event-log-on-launch") { eventLogWindow?.show() }
+
+        if let flag = args.firstIndex(of: "--panel-snapshot"), args.indices.contains(flag + 1) {
+            panelSnapshotter = PanelSnapshotter(store: store, path: args[flag + 1])
+        }
 
         if CommandLine.arguments.contains("--open-panel-on-launch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showPanel() }
@@ -89,18 +131,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown { closePanel() } else { showPanel() }
     }
 
-    private func showPanel() {
+    private func showPanel(attention: SessionKey? = nil) {
         guard let button = statusItem?.button, !popover.isShown else { return }
+        panelAutoOpened = attention != nil
         store.resetForOpen()
-        let host = NSHostingController(rootView: PanelView(store: store))
-        host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
+        if let attention { store.select(attention) }
+        let controller = FirstMouseHostingController(rootView: PanelView(store: store))
+        controller.sizingOptions = .preferredContentSize
+        popover.contentViewController = controller
         let (anchorView, anchorRect) = popoverAnchor(for: button)
         popover.show(relativeTo: anchorRect, of: anchorView, preferredEdge: .minY)
-        NSApp.activate()
-        popover.contentViewController?.view.window?.makeKey()
+        observePanelFrame(anchorView: anchorView)
+        if let attention {
+            AppLog.write("panel auto-open \(attention.host) \(attention.sessionId.prefix(8))")
+        } else {
+            NSApp.activate()
+            popover.contentViewController?.view.window?.makeKey()
+        }
         store.setPanelVisible(true)
         installKeyMonitor()
+    }
+
+    // Cocoa coordinates. top above anchorBottom means the panel overlaps the menu bar.
+    private func observePanelFrame(anchorView: NSView) {
+        panelFrameObservers.forEach(NotificationCenter.default.removeObserver)
+        panelFrameObservers = []
+        panelAnchorView = anchorView
+        guard let window = popover.contentViewController?.view.window else { return }
+        let log = { [weak self] (why: String) in
+            MainActor.assumeIsolated { self?.logPanelFrame(why) }
+        }
+        log("show")
+        keepPanelBelowAnchor()
+        log("placed")
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            panelFrameObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepPanelBelowAnchor() }
+                log("change")
+            })
+        }
+    }
+
+    // The popover is placed for its first, short height, and AppKit keeps the bottom edge when the content grows, so the panel can end up above the menu bar, or detached below its anchor. Move it back so its top meets the anchor; setting positioningRect again does not re-place a shown popover.
+    private func keepPanelBelowAnchor() {
+        guard popover.isShown, let window = popover.contentViewController?.view.window,
+              let anchor = anchorBottomEdge, abs(window.frame.maxY - anchor) > 1 else { return }
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: anchor - window.frame.height))
+        logPanelFrame("moved")
+    }
+
+    private func logPanelFrame(_ why: String) {
+        guard let frame = popover.contentViewController?.view.window?.frame else { return }
+        let anchorBottom = anchorBottomEdge.map { String(Int($0)) } ?? "?"
+        let screenTop = (panelAnchorView?.window?.screen?.frame.maxY).map { String(Int($0)) } ?? "?"
+        AppLog.write("panel frame \(why) top=\(Int(frame.maxY)) bottom=\(Int(frame.minY)) h=\(Int(frame.height)) anchorBottom=\(anchorBottom) screenTop=\(screenTop)")
+    }
+
+    private func attend(_ event: AttentionEvent) {
+        switch AttentionPolicy(defaults: defaults).decide(event, shown: popover.isShown, auto: panelAutoOpened) {
+        case .open(let key): showPanel(attention: key)
+        case .select(let key): store.select(key)
+        case .close:
+            // A replaced ask empties the store for a moment before the new one is held.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                MainActor.assumeIsolated { self?.autoClose() }
+            }
+        case .none:
+            if event == .emptied { AppLog.write("panel stays shown=\(popover.isShown) auto=\(panelAutoOpened)") }
+        }
+    }
+
+    private func autoClose() {
+        guard store.held.isEmpty, popover.isShown, panelAutoOpened else {
+            AppLog.write("panel auto-close skipped held=\(store.held.count) shown=\(popover.isShown) auto=\(panelAutoOpened)")
+            return
+        }
+        let hide = NSApp.isActive
+        closePanel()
+        if hide { NSApp.hide(nil) }
+        AppLog.write("panel auto-close hide=\(hide)")
     }
 
     // Menu bar managers (Bartender) and a full notch bar can push the status item offscreen. The hotkey must still open the panel, so anchor it to a 1pt window at the top right instead.
@@ -130,10 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         lastClose = Date()
+        AppLog.write("panel closed auto=\(panelAutoOpened)")
+        panelAutoOpened = false
         store.setPanelVisible(false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         popover.contentViewController = nil
+        panelFrameObservers.forEach(NotificationCenter.default.removeObserver)
+        panelFrameObservers = []
         anchorWindow?.orderOut(nil)
     }
 
@@ -173,6 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
+        if AnswerKeys.fieldOwns(keyCode: keyCode, typing: store.answerFieldFocused && plain) { return false }
+
         switch keyCode {
         case 126 where plain: store.moveSelection(-1); return true
         case 125 where plain: store.moveSelection(1); return true
@@ -203,14 +318,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let log = eventLog
         let store = store
         hookConfig = config
+        tunnelManager.setLocalPort(config.port)
         let server = HookServer(
             config: config,
+            tunnels: tunnelTokens,
             handler: { request in
                 await MainActor.run {
                     log.record(request)
                     store.apply(request)
                 }
-                return .empty
+                return await store.reply(to: request)
             },
             onReject: { rejection, method, path in
                 Task { @MainActor in log.record(rejection: rejection, method: method, path: path) }
@@ -248,6 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        tunnelManager.stopAll()
         hookServer?.stop()
         if wroteCurlConfig { HookInstaller.removeCurlConfig(in: supportDir) }
     }
@@ -261,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         closePanel()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog,
+                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog, defaults: defaults,
                                        useNewPort: { [weak self] in self?.useNewHookPort() },
                                        settingsFile: HookInstaller.userSettingsFile)))
             window.title = "VibeJump Settings"
@@ -272,6 +390,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateGlyphItem(_ glyph: NSImage) {
+        guard let button = statusItem?.button else { return }
+        let look = MenuBarLook.make(cards: store.cards, state: store.state)
+        guard look != appliedLook else { return }
+        appliedLook = look
+        button.attributedTitle = look.attributedTitle()
+        guard look.pulses else {
+            pulseView.layer?.removeAnimation(forKey: "pulse")
+            pulseView.isHidden = true
+            button.image = look.icon(glyph)
+            return
+        }
+        let blank = blankIcon ?? NSImage(size: glyph.size, flipped: false) { _ in true }
+        blankIcon = blank
+        button.image = blank
+        pulseView.image = look.icon(glyph)
+        pulseView.isHidden = false
+        placePulseView()
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = Pulse.low
+        fade.duration = Pulse.period
+        fade.autoreverses = true
+        fade.repeatCount = .infinity
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulseView.layer?.add(fade, forKey: "pulse")
+    }
+
+    private func installPulseView(on button: NSStatusBarButton) {
+        pulseView.wantsLayer = true
+        pulseView.isHidden = true
+        button.addSubview(pulseView)
+        button.postsFrameChangedNotifications = true
+        buttonFrameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.placePulseView() }
+        }
+    }
+
+    private func placePulseView() {
+        guard let button = statusItem?.button, let cell = button.cell as? NSButtonCell else { return }
+        pulseView.frame = cell.imageRect(forBounds: button.bounds)
     }
 
     private func updateStatusItem(_ state: LoadState) {

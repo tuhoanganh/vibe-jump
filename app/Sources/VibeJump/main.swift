@@ -5,8 +5,12 @@ if let flag = CommandLine.arguments.firstIndex(of: "--hooks") {
 }
 
 if CommandLine.arguments.contains("--selftest") {
-    Task { @MainActor in exit(await SelfTest.run()) }
-    dispatchMain()
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in exit(await SelfTest.run()) }
+        app.run()
+    }
 }
 
 if let flag = CommandLine.arguments.firstIndex(of: "--render-panel"), CommandLine.arguments.count > flag + 1 {

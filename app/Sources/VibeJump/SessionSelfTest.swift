@@ -1,7 +1,7 @@
 import Foundation
 
 extension SelfTest {
-    private nonisolated static let vm = "user@192.0.2.10"
+    nonisolated static let vm = "user@192.0.2.10"
 
     static func checkSessions(_ engine: Engine, samplesDir: URL) async {
         checkReducer()
@@ -13,16 +13,16 @@ extension SelfTest {
         else { check("idle over two hours stays listed while its pane exists", false, "engine list failed") }
     }
 
-    private static func hook(_ kind: HookEventKind, session: String = "s1", host: String? = vm, pane: String? = "%3",
-                             iterm: String? = nil, at: Date = Date()) -> HookRequest {
-        HookRequest(source: HookSource(pane: pane, iterm: iterm, host: host),
-                    event: HookEvent(sessionId: session, cwd: "/work", transcriptPath: "/t", permissionMode: nil, kind: kind),
+    static func hook(_ kind: HookEventKind, session: String = "s1", host: String? = vm, pane: String? = "%3",
+                     iterm: String? = nil, cwd: String = "/work", at: Date = Date(), pid: Int32? = nil) -> HookRequest {
+        HookRequest(source: HookSource(pane: pane, iterm: iterm, host: host, pid: pid),
+                    event: HookEvent(sessionId: session, cwd: cwd, transcriptPath: "/t", permissionMode: nil, kind: kind),
                     receivedAt: at)
     }
 
-    private static func tool(_ name: String, input: JSONValue = .object([:])) -> ToolCall { ToolCall(name: name, input: input, useId: nil) }
+    static func tool(_ name: String, input: JSONValue = .object([:])) -> ToolCall { ToolCall(name: name, input: input, useId: nil) }
 
-    private static func ask(_ question: String) -> JSONValue {
+    static func ask(_ question: String) -> JSONValue {
         .object(["questions": .array([.object(["question": .string(question), "options": .array([.object(["label": .string("Yes")])])])])])
     }
 
@@ -63,7 +63,7 @@ extension SelfTest {
         check("late Stop and UserPromptSubmit after SessionEnd stay ended", afterEnd.dropFirst().allSatisfy { $0 == .ended(reason: "prompt_input_exit") }, "\(afterEnd)")
 
         check("first event applies to starting", phases([idle]) == [.waitingInput])
-        check("UserPromptSubmit clears a pending ask", phases([permBash, .userPromptSubmit(prompt: "p")]).last == .working)
+        check("UserPromptSubmit clears a pending ask", phases([permBash, .userPromptSubmit(prompt: "p")]).last == .thinking)
         check("PreToolUse gives working", phases([.preToolUse(bash)]) == [.working])
         let pending = phases([permBash, .preToolUse(write)]).last
         check("PreToolUse keeps a pending permission", pending == .needsPermission(PermissionAsk(tool: bash, suggestions: [])), "\(String(describing: pending))")
@@ -73,15 +73,16 @@ extension SelfTest {
         check("PermissionRequest for a bad AskUserQuestion is a permission", phases([.permissionRequest(tool("AskUserQuestion", input: .object(["questions": .string("x")])), suggestions: [])]).last?.label == "needsPermission(AskUserQuestion)")
         check("newer PermissionRequest replaces the older one", phases([permBash, .permissionRequest(write, suggestions: [])]).last?.label == "needsPermission(Write)")
         check("PostToolUse for another tool keeps the ask", phases([permBash, post(write)]).last?.label == "needsPermission(Bash)")
-        check("PostToolUse for the same tool clears the ask", phases([permBash, post(bash)]).last == .working)
+        check("PostToolUse for the same tool clears the ask", phases([permBash, post(bash)]).last == .thinking)
         check("PostToolUse keeps a question for another tool", phases([.permissionRequest(question, suggestions: []), post(bash)]).last == questionPhase)
-        check("PostToolUse clears a question for the same tool", phases([.permissionRequest(question, suggestions: []), post(question)]).last == .working)
+        check("PostToolUse clears a question for the same tool", phases([.permissionRequest(question, suggestions: []), post(question)]).last == .thinking)
         check("idle_prompt from working gives waitingInput", phases([.userPromptSubmit(prompt: "p"), idle]).last == .waitingInput)
         check("idle_prompt leaves done unchanged", phases([.stop(lastAssistantMessage: "x"), idle]).last == .done(lastMessage: "x"))
         check("idle_prompt leaves a pending ask unchanged", phases([permBash, idle]).last?.label == "needsPermission(Bash)")
-        check("other notification types change nothing", phases([.userPromptSubmit(prompt: "p"), .notification(message: "m", type: "permission_prompt")]).last == .working)
+        check("other notification types change nothing", phases([.userPromptSubmit(prompt: "p"), .notification(message: "m", type: "permission_prompt")]).last == .thinking)
         check("Stop clears a pending ask", phases([permBash, .stop(lastAssistantMessage: nil)]).last == .done(lastMessage: nil))
         check("SessionEnd gives ended", phases([.sessionEnd(reason: "clear")]) == [.ended(reason: "clear")])
+        checkThinkingAndCompacting(bash: bash, idle: idle, post: post)
 
         var bound = SessionTable()
         bound.apply(hook(.userPromptSubmit(prompt: "p"), pane: "%3"))
@@ -98,7 +99,29 @@ extension SelfTest {
         check("applied event stamps lastEventAt", stamped.records.values.first?.lastEventAt == stamp)
     }
 
-    private static func loadReplay(_ dir: URL, prefix: String, count: Int) -> [HookRequest] {
+    private static func checkThinkingAndCompacting(bash: ToolCall, idle: HookEventKind, post: (ToolCall) -> HookEventKind) {
+        let prompt = HookEventKind.userPromptSubmit(prompt: "p")
+        let done = SessionPhase.done(lastMessage: "x")
+        check("a prompt gives thinking, PreToolUse working, PostToolUse thinking",
+              phases([prompt, .preToolUse(bash), post(bash)]) == [.thinking, .working, .thinking])
+        check("idle_prompt from thinking gives waitingInput", phases([prompt, idle]).last == .waitingInput)
+        check("a manual compact from done goes compacting and back to done",
+              phases([.stop(lastAssistantMessage: "x"), .preCompact(trigger: "manual"), .postCompact(trigger: "manual")]) == [done, .compacting(resume: done), done])
+        check("an auto compact mid-turn goes from working to compacting and back to working",
+              phases([.preToolUse(bash), .preCompact(trigger: "auto"), .postCompact(trigger: "auto")]) == [.working, .compacting(resume: .working), .working])
+        check("a nested PreCompact keeps the first resume",
+              phases([.preToolUse(bash), .preCompact(trigger: "auto"), .preCompact(trigger: "auto"), .postCompact(trigger: "auto")]).suffix(2) == [.compacting(resume: .working), .working])
+        check("PostCompact outside compacting changes nothing", phases([prompt, .postCompact(trigger: "auto")]) == [.thinking, .thinking])
+        check("SessionEnd during compacting gives ended",
+              phases([prompt, .preCompact(trigger: "auto"), .sessionEnd(reason: "other")]).last == .ended(reason: "other"))
+        check("PreCompact after SessionEnd stays ended",
+              phases([.sessionEnd(reason: "other"), .preCompact(trigger: "auto")]).last == .ended(reason: "other"))
+        check("StopFailure gives failed with its error and unknown when missing",
+              phases([prompt, .stopFailure(error: "server_error"), .stopFailure(error: nil)]).suffix(2) == [.failed(error: "server_error"), .failed(error: "unknown")])
+        check("a prompt after a failure gives thinking", phases([.stopFailure(error: "rate_limit"), prompt]).last == .thinking)
+    }
+
+    static func loadReplay(_ dir: URL, prefix: String, count: Int) -> [HookRequest] {
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }.sorted().prefix(count)
         return files.compactMap { file in
@@ -126,8 +149,8 @@ extension SelfTest {
         let (table, sequence) = replay(local)
         print("local replay phases: \(sequence.map(\.label).joined(separator: ", ")) done=\(sequence.compactMap { if case .done(let m) = $0 { m } else { nil } })")
         let expected: [SessionPhase] = [
-            .working, .working, .needsPermission(PermissionAsk(tool: tool("Bash"), suggestions: [])), .working,
-            .done(lastMessage: "PONG-A"), .working, .working, .needsPermission(PermissionAsk(tool: tool("Write"), suggestions: [])), .working,
+            .thinking, .working, .needsPermission(PermissionAsk(tool: tool("Bash"), suggestions: [])), .thinking,
+            .done(lastMessage: "PONG-A"), .thinking, .working, .needsPermission(PermissionAsk(tool: tool("Write"), suggestions: [])), .thinking,
             .done(lastMessage: "PONG-B"), .ended(reason: "prompt_input_exit"),
         ]
         check("local-001..011 replay one record", local.count == 11 && table.records.count == 1)

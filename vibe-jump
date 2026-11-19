@@ -5,8 +5,13 @@
 #   vibe-jump --pick                       choose one in a dialog and attach (what launching VibeJump.app does)
 #   vibe-jump --exec-attach <host> <sess> <pane> / --exec-new <host> <dir | --home <rest>> / --exec-shell <host> [cwd | --home <rest>]   (run inside the new iTerm2 tab)
 #   vibe-jump --hosts                      print resolved host list with ssh options (debug)
+#   vibe-jump --tunnel <host> <localPort>  exec a reverse-tunnel ssh to a resolved host (used by the VibeJump app; the app then writes "<vmPort> <token>" on stdin)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
+#   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
+#   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
+#   vibe-jump --attach-bg <id> [name] / --exec-attach-bg <id>   focus the iTerm2 tab showing a Claude background session (8 hex chars), else open one via `claude attach`
+#   vibe-jump --find-bg-tab <id> <name>    print the unique ID of the iTerm2 session showing that background session (read-only; exit 1 if none)
 #   vibe-jump --attach <host> <sess> <pane> / --new <host> <dir> / --shell <host> <dir> / --kill <host> <pane>   (VibeJump app actions)
 # Security model: every value is regex-validated before use, values reach osascript only as argv,
 # and nothing from the URL is ever evaluated by a shell (the only text typed into a shell is built
@@ -194,6 +199,27 @@ if [[ "${1:-}" == --hosts ]]; then
   exit 0
 fi
 
+# --tunnel <host> <localPort>: reverse tunnel for the app; the VM sshd picks the port (-R ...:0:...) and
+# ssh prints "Allocated port N ..." when it is up. The VM-side script reads "<vm port> <token>" from the app on stdin,
+# writes the VM hook curl config at 0600, holds the session open until the app closes stdin, then removes the
+# config only if it is still its own (a newer tunnel may have replaced it).
+if [[ "${1:-}" == --tunnel ]]; then
+  th="${2-}"; tport="${3-}"
+  if [[ ! "$tport" =~ '^[0-9]{1,5}$' ]] || (( 10#$tport < 1 || 10#$tport > 65535 )); then
+    log "REJECT tunnel port ${(q)tport}"; print -u2 "VibeJump: invalid tunnel port"; exit 2
+  fi
+  resolve_hosts
+  if (( ! ${hosts[(Ie)$th]} )); then log "REJECT tunnel host ${(q)th}"; print -u2 "VibeJump: unknown or invalid host"; exit 2; fi
+  vm_script='umask 077; d="$HOME/.config/vibe-jump"; f="$d/hook.curlrc"; read -r p t || exit 0; case "$p" in ""|*[!0-9]*) exit 2;; esac; case "$t" in ""|*[!0-9a-f]*) exit 2;; esac; c=$(printf "url = \"http://127.0.0.1:%s/hook\"\nheader = \"Authorization: Bearer %s\"\nheader = \"Content-Type: application/json\"" "$p" "$t"); mkdir -p "$d" && printf "%s\n" "$c" > "$f.$$" && mv -f "$f.$$" "$f" || exit 2; cat >/dev/null; [ "$(cat "$f" 2>/dev/null)" = "$c" ] && rm -f "$f"; exit 0'
+  tunnel_argv=(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=no -o ControlPath=none
+               -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+               ${=hopts[$th]-} -R "127.0.0.1:0:127.0.0.1:$(( 10#$tport ))" "$th" "exec sh -c ${(qq)vm_script}")
+  log "tunnel ${(q)th} local port $(( 10#$tport )): ssh argv: ${(j: :)${(q)tunnel_argv[@]}}"
+  if [[ "$DRYRUN" == 1 ]]; then print -r -- "${(j: :)${(q)tunnel_argv[@]}}"; exit 0; fi
+  [[ -n "$tmpd" && -d "$tmpd" ]] && rm -rf "$tmpd"
+  exec "${tunnel_argv[@]}"
+fi
+
 sync_one() {   # <key> <force 0|1>
   local k="$1" force="$2" san stamp a b c ver out now=$EPOCHSECONDS
   local -a sa vl
@@ -300,6 +326,37 @@ on run argv
 			repeat with t in tabs of w
 				repeat with s in sessions of t
 					if (tty of s) is targetTTY then
+						select w
+						tell t to select
+						tell s to select
+						activate
+						return "found"
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return "notfound"
+end run
+OSA
+}
+
+# focus the iTerm2 session whose unique ID is $1; prints found/notfound
+focus_iterm_id() {
+  local id="$1"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN osascript - ${(q)id} (script=iterm-focus-id)"
+    print -r -- found
+    return 0
+  fi
+  osascript - "$id" <<'OSA'
+on run argv
+	set targetID to item 1 of argv
+	tell application "iTerm2"
+		repeat with w in windows
+			repeat with t in tabs of w
+				repeat with s in sessions of t
+					if (unique ID of s) is targetID then
 						select w
 						tell t to select
 						tell s to select
@@ -1024,6 +1081,114 @@ do_attach_cli() {   # <host> <sess> <pane>
   attach_remote "${1-}" "${2-}" "${3-}"
 }
 
+vj_uuid_ok() { [[ "$1" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]]; }
+
+do_focus_iterm() {   # <session-uuid>
+  local id="${1-}" r
+  if ! vj_uuid_ok "$id"; then
+    log "REJECT iterm id=${(q)id}"
+    return 2
+  fi
+  if [[ "$DRYRUN" != 1 ]] && ! pgrep -x iTerm2 >/dev/null 2>&1; then
+    log "iterm focus id=$id -> iTerm2 not running"
+    print -u2 "iTerm2 is not running"
+    return 1
+  fi
+  r="$(focus_iterm_id "$id")"
+  log "iterm focus id=$id -> ${r:-error}"
+  [[ "$r" == found ]] && return 0
+  print -u2 "iTerm2 tab not found"
+  return 1
+}
+
+vj_claude_bin() {
+  REPLY="$(command -v claude 2>/dev/null)"
+  [[ -x "$REPLY" ]] || REPLY="$HOME/.local/bin/claude"
+  [[ -x "$REPLY" ]]
+}
+
+do_local_agents() {
+  local bin pid wd rc
+  vj_claude_bin || { print -u2 "claude not found"; return 1; }
+  bin="$REPLY"
+  ensure_tmpd || return 1
+  "$bin" agents --json >"$tmpd/agents" 2>/dev/null </dev/null &
+  pid=$!
+  { sleep 5; kill $pid; } >/dev/null 2>&1 &
+  wd=$!
+  wait $pid; rc=$?
+  kill $wd >/dev/null 2>&1
+  if (( rc != 0 )); then print -u2 "claude agents failed (exit $rc)"; return 1; fi
+  cat "$tmpd/agents"
+}
+
+vj_bg_id_ok() { [[ "$1" =~ '^[0-9a-f]{8}$' ]]; }
+
+vj_bg_name_ok() { (( ${#1} >= 1 && ${#1} <= 200 )) && [[ "$1" != *[[:cntrl:]]* ]]; }
+
+# vj_bg_match <id> <name>: stdin lines "<unique ID><TAB><session name>"; prints the first matching unique ID
+vj_bg_match() {
+  local id="$1" name="$2" uid sname base prefix
+  while IFS=$'\t' read -r uid sname; do
+    vj_uuid_ok "$uid" || continue
+    base="$sname"
+    [[ "$sname" =~ '^(.*) \([^()]*\)$' ]] && base="${match[1]}"
+    if [[ "$base" == "$name" || "$base" == "$id" ]]; then print -r -- "$uid"; return 0; fi
+    if [[ "$base" == *" $name" ]]; then
+      prefix="${base%" $name"}"
+      if [[ -n "$prefix" && ${#prefix} -le 4 && "$prefix" != *[[:alnum:][:space:]]* ]]; then print -r -- "$uid"; return 0; fi
+    fi
+  done
+  return 1
+}
+
+do_find_bg_tab() {   # <id> <name>
+  local id="${1-}" name="${2-}"
+  if ! vj_bg_id_ok "$id" || ! vj_bg_name_ok "$name"; then
+    log "REJECT bg find id=${(q)id}"
+    return 2
+  fi
+  pgrep -x iTerm2 >/dev/null 2>&1 || return 1
+  osascript <<'OSA' 2>/dev/null | vj_bg_match "$id" "$name"
+set sep to character id 9
+tell application "iTerm2"
+	set out to ""
+	repeat with w in windows
+		repeat with t in tabs of w
+			repeat with s in sessions of t
+				set out to out & (unique ID of s) & sep & (name of s) & linefeed
+			end repeat
+		end repeat
+	end repeat
+	return out
+end tell
+OSA
+}
+
+do_attach_bg() {   # <id> [name]
+  local id="${1-}" name="${2-}" uid r
+  if ! vj_bg_id_ok "$id"; then
+    log "REJECT bg id=${(q)id}"
+    return 2
+  fi
+  vj_bg_name_ok "$name" || name=""
+  if [[ -n "$name" ]] && uid="$(do_find_bg_tab "$id" "$name")" && [[ -n "$uid" ]]; then
+    r="$(focus_iterm_id "$uid")"
+    log "bg tab reuse id=$id -> ${r:-notfound}"
+    [[ "$r" == found ]] && return 0
+  fi
+  open_helper_tab "${name:-$id}" "claude attach $id" --exec-attach-bg "$id"
+}
+
+do_exec_attach_bg() {   # <id>
+  local id="${1-}"
+  vj_bg_id_ok "$id" || exec_fail "invalid background session id. Press Enter to close."
+  set_title "$id"
+  if [[ "$DRYRUN" == 1 ]]; then log "DRYRUN exec claude attach $id"; return 0; fi
+  vj_claude_bin || exec_fail "claude not found. Press Enter to close."
+  exec "$REPLY" attach "$id"
+}
+
 # vj_dir_ok <dir>: absolute path, "~", or "~/rest"; no ".." segment
 vj_dir_ok() {
   local d="$1"
@@ -1170,6 +1335,12 @@ case "${1:-}" in
   --new) shift; do_new "$@"; exit $? ;;
   --shell) shift; do_shell "$@"; exit $? ;;
   --kill) shift; do_kill "$@"; exit $? ;;
+  --focus-iterm) shift; do_focus_iterm "$@"; exit $? ;;
+  --local-agents) do_local_agents; exit $? ;;
+  --attach-bg) shift; do_attach_bg "$@"; exit $? ;;
+  --find-bg-tab) shift; do_find_bg_tab "$@"; exit $? ;;
+  --match-bg-tab) shift; vj_bg_match "${1-}" "${2-}"; exit $? ;;
+  --exec-attach-bg) shift; do_exec_attach_bg "$@"; exit $? ;;
   --exec-new) shift; do_exec_new "$@"; exit $? ;;
   --exec-attach) shift; do_exec_attach "$@"; exit $? ;;
   --exec-shell) shift; do_exec_shell "$@"; exit $? ;;

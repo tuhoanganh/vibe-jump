@@ -31,6 +31,7 @@ enum SelfTest {
             check("activity is a Date from seconds", abs(snapshot.sessions[0].activity.timeIntervalSinceNow) < 5)
             check("shortAge formats", shortAge(since: snapshot.sessions[1].activity) == "2h" && shortAge(since: snapshot.sessions[2].activity) == "2d")
 
+            let cards = snapshot.sessions.map { SessionCard(row: .polled($0, live: nil), hostLabels: [:]) }
             let cases: [(String, [String])] = [
                 ("", ["my-project", "infra-2", "a-very-long-session-name-that-should-truncate-in-the-middle-of-the-row"]),
                 ("my-pro", ["my-project"]),
@@ -42,13 +43,13 @@ enum SelfTest {
                 ("nomatch", []),
             ]
             for (query, expected) in cases {
-                let got = SessionFilter.apply(snapshot.sessions, query: query).map(\.name)
+                let got = SessionFilter.apply(cards, query: query).map(\.name)
                 check("filter \"\(query)\"", got == expected, "got \(got)")
             }
 
-            let groups = HostGroup.build(hosts: snapshot.hosts, sessions: snapshot.sessions, includeEmpty: true)
+            let groups = HostGroup.build(hosts: snapshot.hosts, cards: cards, includeEmpty: true)
             check("groups keep unreachable host header", groups.map(\.label) == ["192.0.2.10", "192.0.2.11", "192.0.2.12"] && !groups[2].reachable)
-            let filteredGroups = HostGroup.build(hosts: snapshot.hosts, sessions: SessionFilter.apply(snapshot.sessions, query: "infra"), includeEmpty: false)
+            let filteredGroups = HostGroup.build(hosts: snapshot.hosts, cards: SessionFilter.apply(cards, query: "infra"), includeEmpty: false)
             check("groups hide empty hosts while filtering", filteredGroups.map(\.label) == ["192.0.2.10"])
 
             let store = SessionStore(engine: engine)
@@ -95,6 +96,13 @@ enum SelfTest {
         await checkSessions(engine, samplesDir: samplesDir)
         await checkHooks(samplesDir: samplesDir)
         await checkHookInstaller()
+        await checkTunnels()
+        await checkCards(engine)
+        await checkPermissions(engine)
+        await checkQuestions(engine, samplesDir: samplesDir)
+        await checkAttention()
+        await checkGlyph(engine)
+        checkIndicator()
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -126,32 +134,21 @@ import SwiftUI
 
 extension SelfTest {
     static func renderPanels(prefix: String) async -> Int32 {
+        renderMenuBar(prefix: prefix)
+        renderIndicators(prefix: prefix)
         let store = SessionStore(engine: .resolve())
+        store.tunnels = [
+            "user@192.0.2.10": .up(remotePort: 42421),
+            "dev@192.0.2.11": .connecting,
+            "old@192.0.2.12": .down(reason: "ssh: connect to host 192.0.2.12 port 22: Operation timed out", retryAt: Date().addingTimeInterval(8)),
+        ]
         store.refresh()
         while let task = store.refreshTask { await task.value }
         store.resetForOpen()
 
         func snap(_ name: String, dark: Bool = false) async {
-            let scheme: ColorScheme = dark ? .dark : .light
-            let hosting = NSHostingView(rootView: PanelView(store: store)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, scheme))
-            hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 100),
-                                  styleMask: .borderless, backing: .buffered, defer: false)
-            window.contentView = hosting
-            for _ in 0..<3 {
-                hosting.layoutSubtreeIfNeeded()
-                try? await Task.sleep(for: .milliseconds(150))
-            }
-            let size = hosting.fittingSize
-            window.setContentSize(size)
-            hosting.frame = NSRect(origin: .zero, size: size)
-            hosting.layoutSubtreeIfNeeded()
-            try? await Task.sleep(for: .milliseconds(150))
-            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+            guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { return }
+            try? data.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
             print("wrote \(prefix)-\(name).png \(Int(size.width))x\(Int(size.height))")
         }
 
@@ -166,8 +163,9 @@ extension SelfTest {
             await snap("new-\(kind.rawValue)")
         }
         store.closeNewSession()
-        store.requestKill(store.filtered[0])
+        store.requestKill(store.filtered[0].session!)
         await snap("kill")
+        await renderCards(prefix: prefix, engine: .resolve())
         return 0
     }
 }

@@ -1,8 +1,19 @@
 import Foundation
 
 struct SessionKey: Hashable {
+    static let local = "local"
+    static let localLabel = "This Mac"
+
     let host: String
     let sessionId: String
+
+    init(host: String, sessionId: String) {
+        self.host = host; self.sessionId = sessionId
+    }
+
+    init(_ request: HookRequest) {
+        self.init(host: request.source.host ?? Self.local, sessionId: request.event.sessionId)
+    }
 }
 
 enum SessionPlace: Hashable {
@@ -65,9 +76,16 @@ struct QuestionAsk: Equatable {
     }
 }
 
+enum AskOutcome {
+    case allowed, denied, dismissed
+}
+
 enum SessionPhase: Equatable {
     case starting
     case working
+    case thinking
+    indirect case compacting(resume: SessionPhase)
+    case failed(error: String)
     case waitingInput
     case needsPermission(PermissionAsk)
     case answeringQuestion(QuestionAsk)
@@ -78,6 +96,9 @@ enum SessionPhase: Equatable {
         switch self {
         case .starting: "starting"
         case .working: "working"
+        case .thinking: "thinking"
+        case .compacting(let resume): "compacting(\(resume.label))"
+        case .failed(let error): "failed(\(error))"
         case .waitingInput: "waitingInput"
         case .needsPermission(let ask): "needsPermission(\(ask.tool.name))"
         case .answeringQuestion(let ask): "answeringQuestion(\(ask.questions.count))"
@@ -86,36 +107,66 @@ enum SessionPhase: Equatable {
         }
     }
 
-    private var pendingTool: String? {
+    private var pendingCall: ToolCall? {
         switch self {
-        case .needsPermission(let ask): ask.tool.name
-        case .answeringQuestion(let ask): ask.tool.name
+        case .needsPermission(let ask): ask.tool
+        case .answeringQuestion(let ask): ask.tool
         default: nil
         }
     }
 
+    private var pendingTool: String? { pendingCall?.name }
+
     var isEnded: Bool { if case .ended = self { true } else { false } }
+
+    func prompt(for tool: ToolCall) -> HeldPrompt? {
+        switch self {
+        case .needsPermission(let ask) where ask.tool == tool && tool.name != "AskUserQuestion":
+            .permission(preview: ToolPreview.line(for: tool))
+        case .answeringQuestion(let ask) where ask.tool == tool:
+            .question(ask)
+        default:
+            nil
+        }
+    }
+
+    func after(_ outcome: AskOutcome, of tool: ToolCall) -> SessionPhase {
+        guard pendingCall == tool else { return self }
+        switch outcome {
+        case .allowed: return .working
+        case .denied: return .thinking
+        case .dismissed: return .waitingInput
+        }
+    }
 
     func after(_ kind: HookEventKind) -> SessionPhase {
         if case .sessionStart = kind { return .starting }
         if isEnded { return self }
         switch kind {
         case .userPromptSubmit:
-            return .working
+            return .thinking
         case .preToolUse:
             return pendingTool == nil ? .working : self
         case .permissionRequest(let tool, let suggestions):
             if let question = QuestionAsk(tool: tool) { return .answeringQuestion(question) }
             return .needsPermission(PermissionAsk(tool: tool, suggestions: suggestions))
         case .postToolUse(let tool, _):
-            return pendingTool.map { $0 != tool.name } == true ? self : .working
+            return pendingTool.map { $0 != tool.name } == true ? self : .thinking
         case .notification(_, let type):
-            guard type == "idle_prompt", self == .starting || self == .working else { return self }
+            guard type == "idle_prompt", [.starting, .working, .thinking].contains(self) else { return self }
             return .waitingInput
         case .stop(let message):
             return .done(lastMessage: message)
         case .sessionEnd(let reason):
             return .ended(reason: reason)
+        case .preCompact:
+            if case .compacting = self { return self }
+            return .compacting(resume: self)
+        case .postCompact:
+            if case .compacting(let resume) = self { return resume }
+            return self
+        case .stopFailure(let error):
+            return .failed(error: error ?? "unknown")
         case .sessionStart, .unrecognized:
             return self
         }
@@ -125,6 +176,7 @@ enum SessionPhase: Equatable {
 struct LiveSession: Equatable, Identifiable {
     let key: SessionKey
     var place: SessionPlace?
+    var pid: Int32?
     var cwd: String
     var transcriptPath: String
     var phase: SessionPhase
@@ -150,8 +202,8 @@ struct SessionTable {
     @discardableResult
     mutating func apply(_ request: HookRequest) -> PhaseChange? {
         if case .unrecognized = request.event.kind { return nil }
-        let key = SessionKey(host: request.source.host ?? "local", sessionId: request.event.sessionId)
-        var record = records[key] ?? LiveSession(key: key, place: nil, cwd: request.event.cwd,
+        let key = SessionKey(request)
+        var record = records[key] ?? LiveSession(key: key, place: nil, pid: nil, cwd: request.event.cwd,
                                                  transcriptPath: request.event.transcriptPath,
                                                  phase: .starting, lastEventAt: request.receivedAt)
         let old = record.phase
@@ -160,6 +212,16 @@ struct SessionTable {
         record.transcriptPath = request.event.transcriptPath
         record.lastEventAt = request.receivedAt
         if let place = SessionPlace(source: request.source) { record.place = place }
+        if let pid = request.source.pid { record.pid = pid }
+        records[key] = record
+        return old == record.phase ? nil : PhaseChange(key: key, old: old, new: record.phase)
+    }
+
+    @discardableResult
+    mutating func resolve(_ key: SessionKey, tool: ToolCall, _ outcome: AskOutcome) -> PhaseChange? {
+        guard var record = records[key] else { return nil }
+        let old = record.phase
+        record.phase = old.after(outcome, of: tool)
         records[key] = record
         return old == record.phase ? nil : PhaseChange(key: key, old: old, new: record.phase)
     }
@@ -177,6 +239,13 @@ struct SessionTable {
             guard case .pane? = record.place else { return false }
             return !live.contains { $0.place == record.place }
         }
+    }
+
+    @discardableResult
+    mutating func dropDead(isAlive: (Int32) -> Bool) -> [SessionKey] {
+        let dead = records.values.filter { $0.key.host == SessionKey.local && $0.pid.map { !isAlive($0) } == true }.map(\.key)
+        dead.forEach { records[$0] = nil }
+        return dead
     }
 
     func rows(snapshot: Snapshot?) -> [SessionRow] {

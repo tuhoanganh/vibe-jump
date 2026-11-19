@@ -35,6 +35,8 @@ In order, deduplicated by `user@host`:
 - `~/.config/vibe-jump/version`.
 - Backups, made once: `~/.bashrc.vibe-jump.bak` (also `.zshrc` / `.tmux.conf` equivalents if they existed).
 
+VMs set up by `vibe-jump --sync` (remote-setup v6) also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `ssh <host> 'sh -s -- --uninstall-hooks' < ~/.local/share/vibe-jump/remote-setup.sh`. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
+
 ## Find sessions Vibe Island has hidden
 
 Vibe Island removes a remote session from its list after 2 hours without hook events (log: `cleanup: session ... remote idle 7202s > 7200s -> removing`). Claude keeps running in tmux on the VM; only the list entry is gone.
@@ -58,6 +60,10 @@ Vibe Island removes a remote session from its list after 2 hours without hook ev
 
 On the VM: `command claude ...` or `VIBE_JUMP_NO_TMUX=1 claude ...` run Claude directly. The wrapper also skips
 non-interactive use (`-p`, `--version`, subcommands like `mcp`, ...) and when already inside tmux.
+
+## Custom menu bar glyph
+
+To use your own menu bar glyph, place `glyph@1x.png` and `glyph@2x.png` (black on transparent, about 18 pt tall) in `~/Library/Application Support/VibeJump/menubar-icon/`. The app tints it with the most urgent session status and draws the same glyph on each card. Without these files the default icon and round dots are used.
 
 ## Debugging
 

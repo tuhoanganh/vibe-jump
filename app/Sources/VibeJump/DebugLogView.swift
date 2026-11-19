@@ -55,6 +55,7 @@ final class HookEventLog: ObservableObject {
 
     @Published private(set) var entries: [HookLogEntry] = []
     @Published var serverState: HookServerState = .starting
+    @Published var tunnels: [String: TunnelPhase] = [:]
 
     func record(_ request: HookRequest) {
         insert(HookLogEntry(outcome: .accepted(request)))
@@ -82,6 +83,13 @@ struct EventLogView: View {
         return f
     }()
 
+    private static let clockFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
     private var headline: String {
         switch log.serverState {
         case .starting: "Starting hook server…"
@@ -100,6 +108,17 @@ struct EventLogView: View {
             }
             .font(.system(size: 12, design: .monospaced))
             .padding(10)
+            ForEach(log.tunnels.keys.sorted(), id: \.self) { host in
+                if let phase = log.tunnels[host] {
+                    let line = tunnelLine(host, phase)
+                    Text(line.text)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(line.failed ? Color.red : Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 6)
+                }
+            }
             Divider()
             if log.entries.isEmpty {
                 Text("No events yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,6 +133,15 @@ struct EventLogView: View {
         }
         .frame(minWidth: 640, minHeight: 320)
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func tunnelLine(_ host: String, _ phase: TunnelPhase) -> (text: String, failed: Bool) {
+        switch phase {
+        case .connecting: ("tunnel \(host)  connecting", false)
+        case .up(let port): ("tunnel \(host)  up, VM port \(port)", false)
+        case .down(let reason, let retryAt):
+            ("tunnel \(host)  down: \(reason), retry \(Self.clockFormat.string(from: retryAt))", true)
+        }
     }
 
     private var isFailed: Bool {

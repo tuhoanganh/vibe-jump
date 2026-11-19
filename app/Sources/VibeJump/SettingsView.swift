@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var hotkey: HotkeyManager
     let enginePath: String
     @ObservedObject var eventLog: HookEventLog
+    let defaults: UserDefaults
     let useNewPort: () -> Void
     let settingsFile: URL
     @State private var hookStatus: HookInstallStatus = .absent
@@ -12,6 +13,7 @@ struct SettingsView: View {
     @State private var hookError: String?
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var openOnAsk = true
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -30,6 +32,11 @@ struct SettingsView: View {
             if let loginError {
                 Text(loginError).font(.caption).foregroundStyle(.red)
             }
+
+            Toggle("Open the panel when a session asks for permission or asks a question", isOn: Binding(get: { openOnAsk }, set: {
+                openOnAsk = $0
+                defaults.set($0, forKey: AttentionPolicy.defaultsKey)
+            }))
 
             Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
             Text(hookCaption).font(.caption).foregroundStyle(.secondary)
@@ -57,6 +64,7 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
+            openOnAsk = AttentionPolicy(defaults: defaults).enabled
             refreshHookStatus()
         }
     }

@@ -1,6 +1,10 @@
+import AppKit
 import SwiftUI
 
 struct PanelView: View {
+    static let listCap: CGFloat = 360
+    static let questionCap: CGFloat = 480
+
     @ObservedObject var store: SessionStore
 
     var body: some View {
@@ -97,7 +101,7 @@ private struct SessionListPane: View {
     }
 
     @ViewBuilder private func snapshotContent(_ snapshot: Snapshot) -> some View {
-        if snapshot.hosts.isEmpty && snapshot.sessions.isEmpty {
+        if snapshot.hosts.isEmpty && store.cards.isEmpty {
             CenteredMessage(
                 icon: "server.rack",
                 title: "No VMs found.",
@@ -107,7 +111,7 @@ private struct SessionListPane: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if snapshot.sessions.isEmpty {
+                        if store.cards.isEmpty {
                             CenteredMessage(icon: "moon.zzz", title: "No Claude sessions running.", detail: nil) {
                                 Button("Start one") { store.openNewSession() }
                             }
@@ -116,20 +120,32 @@ private struct SessionListPane: View {
                         }
                         ForEach(store.groups) { group in
                             HostHeader(group: group)
-                            ForEach(group.sessions) { session in
-                                SessionRowView(
-                                    session: session,
-                                    isSelected: store.selection == session.id,
-                                    isPending: isPending(session)
+                            ForEach(group.cards) { card in
+                                SessionCardView(
+                                    card: card,
+                                    isSelected: store.selection == card.id,
+                                    isPending: isPending(card),
+                                    onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
+                                    onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
+                                    onTyping: { store.answerFieldFocused = $0 }
                                 )
-                                .id(session.id)
+                                .id(card.id)
                                 .contentShape(Rectangle())
-                                .onTapGesture(count: 2) { store.attach(session) }
-                                .onTapGesture { store.selection = session.id }
+                                .onTapGesture { store.selection = card.id }
+                                .simultaneousGesture(TapGesture(count: 2).onEnded { store.open(card) }, including: card.asksQuestion ? .subviews : .all)
                                 .contextMenu {
-                                    Button("Attach") { store.attach(session) }
-                                    Divider()
-                                    Button("End session…", role: .destructive) { store.requestKill(session) }
+                                    switch card.target {
+                                    case .pane(let session):
+                                        Button("Attach") { store.open(card) }
+                                        Divider()
+                                        Button("End session…", role: .destructive) { store.requestKill(session) }
+                                    case .iterm:
+                                        Button("Show in iTerm2") { store.open(card) }
+                                    case .background:
+                                        Button("Open in iTerm2") { store.open(card) }
+                                    case .none:
+                                        EmptyView()
+                                    }
                                 }
                             }
                         }
@@ -139,17 +155,23 @@ private struct SessionListPane: View {
                         Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
                     })
                 }
-                .frame(height: min(max(contentHeight, 40), 360))
+                .frame(height: min(max(contentHeight, 40), store.cards.contains { $0.asksQuestion } ? PanelView.questionCap : PanelView.listCap))
+                .reportFrame("viewport")
                 .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
                 .onChange(of: store.selection) { _, id in
                     if let id { proxy.scrollTo(id) }
+                }
+                .task(id: store.scrollRequest) {
+                    guard let request = store.scrollRequest else { return }
+                    await Task.yield()
+                    proxy.scrollTo(request.id, anchor: .top)
                 }
             }
         }
     }
 
-    private func isPending(_ session: Session) -> Bool {
-        store.pendingAction == .attach(session.id) || store.pendingAction == .kill(session.id)
+    private func isPending(_ card: SessionCard) -> Bool {
+        store.pendingAction == .attach(card.id) || store.pendingAction == .kill(card.id)
     }
 }
 
@@ -165,9 +187,10 @@ private struct HostHeader: View {
                 Label("unreachable", systemImage: "wifi.slash")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-            } else if group.sessions.isEmpty {
+            } else if group.cards.isEmpty {
                 Text("no sessions").font(.caption2).foregroundStyle(.tertiary)
             }
+            if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -176,21 +199,69 @@ private struct HostHeader: View {
     }
 }
 
-private struct SessionRowView: View {
-    let session: Session
+private struct TunnelBadge: View {
+    let phase: TunnelPhase
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private var look: (color: Color, label: String, help: String) {
+        switch phase {
+        case .up(let port): (.green, "tunnel", "Hook tunnel up, VM port \(port)")
+        case .connecting: (.orange, "connecting", "Hook tunnel connecting")
+        case .down(let reason, let retryAt):
+            (.red, "tunnel down", "\(reason)\nRetrying at \(Self.clock.string(from: retryAt))")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(look.color).frame(width: 6, height: 6)
+            Text(look.label).font(.caption2).foregroundStyle(.secondary)
+        }
+        .help(look.help)
+    }
+}
+
+private extension CardStatus {
+    var labelColor: Color {
+        switch self {
+        case .permission, .question, .error, .waiting: Color(nsColor: tint)
+        default: .secondary
+        }
+    }
+}
+
+private struct SessionCardView: View {
+    let card: SessionCard
     let isSelected: Bool
     let isPending: Bool
+    let onAnswer: (PermissionDecision) -> Void
+    let onChoose: ([QuestionChoice]) -> Void
+    let onTyping: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                StatusDot(status: session.status)
-                Text(session.name)
+                StatusIndicator(status: card.status, since: card.since, seed: card.id.utf8.reduce(0) { $0 + Int($1) })
+                Text(card.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
-                if session.attached {
+                if card.session?.attached == true {
                     Text("attached")
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(.quaternary))
+                        .foregroundStyle(.secondary)
+                }
+                if case .background = card.target {
+                    Text("background")
                         .font(.caption2)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -200,18 +271,39 @@ private struct SessionRowView: View {
                 if isPending {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
                 }
-                Text(shortAge(since: session.activity))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 30, alignment: .trailing)
+                TimelineView(.periodic(from: .now, by: 15)) { context in
+                    Text(shortAge(since: card.since, now: context.date))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 30, alignment: .trailing)
+                }
             }
-            if isSelected {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .padding(.leading, 18)
+            detail
+                .font(.caption)
+                .lineLimit(1)
+                .padding(.leading, StatusIndicator.defaultWidth + 8)
+            switch card.heldPrompt {
+            case .question(let ask)?:
+                QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)
+                    .id(card.heldAskId)
+                    .padding(.leading, StatusIndicator.defaultWidth + 8)
+                    .padding(.top, 2)
+            case .permission(let preview)?:
+                HStack(spacing: 6) {
+                    Text(preview)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button("Deny") { onAnswer(.deny) }
+                    Button("Allow") { onAnswer(.allow) }
+                        .buttonStyle(.borderedProminent)
+                }
+                .controlSize(.small)
+                .padding(.leading, StatusIndicator.defaultWidth + 8)
+            case nil:
+                EmptyView()
             }
         }
         .padding(.horizontal, 10)
@@ -221,39 +313,23 @@ private struct SessionRowView: View {
                 .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
         )
         .padding(.horizontal, 4)
-        .help("\(session.cwd)\n\(session.title)")
+        .help("\(card.cwd)\n\(card.session?.title ?? "")")
     }
 
-    private var detail: String {
-        [session.cwd, session.title].filter { !$0.isEmpty }.joined(separator: "  ·  ")
-    }
-}
-
-private struct StatusDot: View {
-    let status: SessionStatus
-    @State private var pulse = false
-
-    var body: some View {
-        ZStack {
-            switch status {
-            case .working:
-                Circle().fill(Color.green).frame(width: 8, height: 8)
-                Circle().stroke(Color.green, lineWidth: 1.5)
-                    .frame(width: 8, height: 8)
-                    .scaleEffect(pulse ? 2.1 : 1)
-                    .opacity(pulse ? 0 : 0.8)
-            case .idle:
-                Circle().fill(Color.gray.opacity(0.7)).frame(width: 8, height: 8)
-            case .unknown:
-                Circle().stroke(Color.gray, lineWidth: 1.2).frame(width: 7, height: 7)
+    private var detail: some View {
+        HStack(spacing: 4) {
+            if !card.status.label.isEmpty {
+                Text(card.status.label)
+                    .foregroundStyle(card.status.labelColor)
+                    .fixedSize()
             }
+            if !card.shortCwd.isEmpty {
+                Text(card.status.label.isEmpty ? card.shortCwd : "· \(card.shortCwd)")
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.head)
+            }
+            if card.status.label.isEmpty && card.shortCwd.isEmpty { Text(" ") }
         }
-        .frame(width: 12, height: 12)
-        .onAppear {
-            guard status == .working else { return }
-            withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) { pulse = true }
-        }
-        .accessibilityLabel(status.rawValue)
     }
 }
 

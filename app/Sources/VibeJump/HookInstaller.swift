@@ -9,18 +9,25 @@ enum HookInstaller {
 
     static let marker = "VibeJump/hook.curlrc"
     static let curlConfigName = "hook.curlrc"
-    static let command = #"f="$HOME/Library/Application Support/VibeJump/hook.curlrc"; [ -r "$f" ] && /usr/bin/curl -sf --connect-timeout 1 -m 3 -K "$f" -H "X-VJ-Iterm: $ITERM_SESSION_ID" --data-binary @- -o /dev/null; exit 0"#
+    private static func render(timeout: Int, replyDiscarded: Bool) -> String {
+        #"f="$HOME/Library/Application Support/VibeJump/hook.curlrc"; [ -r "$f" ] && /usr/bin/curl -sf --connect-timeout 1 -m \#(timeout) -K "$f" -H "X-VJ-Iterm: $ITERM_SESSION_ID" -H "X-VJ-Pid: $PPID" --data-binary @-\#(replyDiscarded ? " -o /dev/null" : ""); exit 0"#
+    }
+
+    static let command = render(timeout: 3, replyDiscarded: true)
+    static let permissionCommand = render(timeout: 86400, replyDiscarded: false)
 
     private static let events: [(name: String, matcher: String?)] = [
         ("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", nil), ("PreToolUse", nil), ("PermissionRequest", nil),
         ("PostToolUse", nil), ("Notification", nil), ("Stop", nil), ("SessionEnd", nil),
+        ("PreCompact", nil), ("PostCompact", nil), ("StopFailure", nil),
     ]
 
-    private static func desiredGroup(matcher: String?) -> OrderedJSON {
+    private static func desiredGroup(_ name: String, matcher: String?) -> OrderedJSON {
+        let held = name == "PermissionRequest"
         let hook = OrderedJSON.object([
             .init(key: "type", value: .string("command")),
-            .init(key: "command", value: .string(command)),
-            .init(key: "timeout", value: .number("5")),
+            .init(key: "command", value: .string(held ? permissionCommand : command)),
+            .init(key: "timeout", value: .number(held ? "86400" : "5")),
         ])
         var members: [OrderedJSON.Member] = []
         if let matcher { members.append(.init(key: "matcher", value: .string(matcher))) }
@@ -43,7 +50,7 @@ enum HookInstaller {
         guard total == Self.events.count else { return .stale }
         for (name, matcher) in Self.events {
             let groups = (settings["hooks"]?[name]?.elements ?? []).filter { ourHookCount(in: $0) > 0 }
-            guard groups.count == 1, groups[0] == desiredGroup(matcher: matcher) else { return .stale }
+            guard groups.count == 1, groups[0] == desiredGroup(name, matcher: matcher) else { return .stale }
         }
         return .current
     }
@@ -58,7 +65,7 @@ enum HookInstaller {
         }
         guard let hi = hooksIndex, case .object(var events) = top[hi].value else { throw InstallError(description: "\"hooks\" is not an object") }
         for (name, matcher) in Self.events {
-            let group = desiredGroup(matcher: matcher)
+            let group = desiredGroup(name, matcher: matcher)
             if let index = events.firstIndex(where: { $0.key == name }) {
                 guard case .array(var groups) = events[index].value else { throw InstallError(description: "hooks.\(name) is not an array") }
                 groups.append(group)
@@ -110,6 +117,20 @@ enum HookInstaller {
         let target = file.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: target.path) else { return .absent }
         return status(of: try OrderedJSON.parse(try Data(contentsOf: target)))
+    }
+
+    @discardableResult
+    static func upgradeIfStale(file: URL = userSettingsFile, isTestInstance: Bool, log: (String) -> Void = AppLog.write) -> Bool {
+        guard !isTestInstance else { return false }
+        do {
+            guard try status(ofFile: file) == .stale else { return false }
+            let result = try apply(installing(into:), to: file)
+            if result.changed { log("hooks upgraded, backup \(result.backup?.path ?? "none")") }
+            return result.changed
+        } catch {
+            log("hooks upgrade failed: \(error)")
+            return false
+        }
     }
 
     static func apply(_ transform: (OrderedJSON) throws -> OrderedJSON, to file: URL, now: Date = Date()) throws -> (changed: Bool, backup: URL?) {

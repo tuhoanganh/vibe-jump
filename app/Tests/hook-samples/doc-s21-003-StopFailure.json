@@ -1,0 +1,23 @@
+{
+  "seq": 3,
+  "received_at": "2026-11-18T10:00:00.000+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "content-type": "application/json",
+    "x-vj-pane": "%2",
+    "x-vj-iterm": "",
+    "x-vj-host": "user@192.0.2.10",
+    "host": "127.0.0.1:48731"
+  },
+  "body": {
+    "session_id": "00000000-0000-4000-8000-000000000021",
+    "transcript_path": "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl",
+    "cwd": "/tmp/scratch",
+    "permission_mode": "default",
+    "hook_event_name": "StopFailure",
+    "error": "rate_limit",
+    "error_details": "429 SECRET-DETAILS",
+    "last_assistant_message": "API Error: Rate limit reached SECRET-LAST"
+  }
+}

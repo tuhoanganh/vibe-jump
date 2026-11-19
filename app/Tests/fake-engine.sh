@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail
+# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail | focusfail | agentsfail
 LOG=${FAKE_ENGINE_LOG:-/tmp/vj-fake-engine.log}
 print -r -- "$(date +%H:%M:%S) $*" >> "$LOG"
 
@@ -27,6 +27,35 @@ JSON
     ;;
   --kill)
     if [[ "${FAKE_MODE:-ok}" == killfail ]]; then print '{"ok":false,"error":"pane not found"}'; else print '{"ok":true}'; fi
+    ;;
+  --focus-iterm)
+    if [[ "${FAKE_MODE:-ok}" == focusfail ]]; then print -u2 "iTerm2 tab not found"; exit 1; fi
+    ;;
+  --local-agents)
+    if [[ "${FAKE_MODE:-ok}" == agentsfail ]]; then print -u2 "claude agents failed"; exit 1; fi
+    cat <<JSON
+[
+ {"pid":1001,"id":"0badf00d","cwd":"/work/bg-one","kind":"background","startedAt":1,"sessionId":"0badf00d-aaaa-bbbb-cccc-000000000001","name":"nightly-sweep","status":"busy","state":"working"},
+ {"pid":1002,"id":"zzzz","cwd":"/work/bg-two","kind":"background","startedAt":2,"sessionId":"bgbadid-0000","name":"broken-id","status":"idle","state":"idle"},
+ {"pid":1004,"id":"0BADF00D","cwd":"/work/bg-three","kind":"background","startedAt":4,"sessionId":"bgbadid-0002","name":"upper-id","status":"idle","state":"idle"},
+ {"pid":1003,"cwd":"/work/inter","kind":"interactive","startedAt":3,"sessionId":"interactive-0001","name":"listed-interactive","status":"idle"}
+]
+JSON
+    ;;
+  --attach-bg) ;;
+  --tunnel)
+    print -r -- "pid $$ $*" >> "$LOG"
+    case "$2" in
+      up@*) print -u2 "Allocated port 40001 for remote forward to 127.0.0.1:$3"
+            read -r -t 5 line && print -r -- "stdin $2 $line" >> "$LOG"
+            exec cat >/dev/null ;;
+      busy@*) print -u2 "Error: remote port forwarding failed for listen port 0"; exit 255 ;;
+      flaky@*) print -u2 "Allocated port 40001 for remote forward to 127.0.0.1:$3"
+               read -r -t 5 line && print -r -- "stdin $2 $line" >> "$LOG"
+               sleep 0.4
+               print -u2 "Timeout, server flaky not responding."; exit 255 ;;
+      silent@*) exec cat >/dev/null ;;
+    esac
     ;;
   *) exit 0 ;;
 esac
