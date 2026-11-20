@@ -315,7 +315,7 @@ extension SelfTest {
         let second = await hooked { store in
             store.apply(hook(.userPromptSubmit(prompt: "p"), session: "s0", pane: "%0", at: ago(400)))
             store.apply(hook(.notification(message: "m", type: "idle_prompt"), session: "s0", pane: "%0", at: ago(300)))
-            store.apply(hook(.stop(lastAssistantMessage: nil), session: "s1", pane: "%3", at: ago(3_700)))
+            store.apply(hook(.stop(lastAssistantMessage: "**Done.** Added the retry to `fetchAll` and updated the tests.\n\n- all 14 tests pass\n- no lint warnings\n\nNext I can wire it into the sync job if you want."), session: "s1", pane: "%3", at: ago(3_700)))
             store.apply(hook(.sessionStart(source: "startup"), session: "s3", host: "dev@192.0.2.11", pane: "%1", at: ago(5)))
             store.apply(hook(.permissionRequest(tool("AskUserQuestion", input: ask("Which?")), suggestions: []), session: "q", host: nil, pane: nil, iterm: iterm, cwd: "/Users/user/code/site", at: ago(40)))
             store.apply(hook(.sessionEnd(reason: "other"), session: "abcdef123456", host: nil, pane: nil, iterm: "w0t1p0:Y", cwd: "", at: ago(2_000)))
@@ -365,7 +365,7 @@ extension SelfTest {
                 print("wrote \(file) \(Int(size.width))x\(Int(size.height)) statuses: \(store.filtered.map { $0.status.label }.joined(separator: ", "))")
             }
         }
-        for (name, store, dark) in [("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-3", third, false), ("cards-3-dark", third, true)] {
+        for (name, store, dark) in [("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
             guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { continue }
             let file = "\(prefix)-\(name).png"
             try? data.write(to: URL(fileURLWithPath: file))

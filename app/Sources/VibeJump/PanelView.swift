@@ -282,6 +282,16 @@ private struct SessionCardView: View {
                 .font(.caption)
                 .lineLimit(1)
                 .padding(.leading, StatusIndicator.defaultWidth + 8)
+            if card.heldPrompt == nil, let reply = card.reply {
+                Text(reply)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, StatusIndicator.defaultWidth + 8)
+                    .help(reply)
+                    .reportFrame("reply")
+            }
             switch card.heldPrompt {
             case .question(let ask)?:
                 QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)

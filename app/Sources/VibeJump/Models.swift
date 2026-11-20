@@ -172,6 +172,7 @@ struct SessionCard: Identifiable, Equatable {
     let sessionKey: SessionKey?
     let heldPrompt: HeldPrompt?
     let heldAskId: UUID?
+    let reply: String?
 
     var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
 
@@ -191,6 +192,7 @@ struct SessionCard: Identifiable, Equatable {
             since = max(live?.lastEventAt ?? .distantPast, session.activity)
             target = .pane(session)
             sessionKey = live?.key
+            reply = live.flatMap { ReplySummary.text(for: $0.phase) }
         case .hookOnly(let live):
             id = "hook|\(live.key.host)|\(live.key.sessionId)"
             host = live.key.host
@@ -202,6 +204,7 @@ struct SessionCard: Identifiable, Equatable {
             status = CardStatus(phase: live.phase)
             since = live.lastEventAt
             sessionKey = live.key
+            reply = ReplySummary.text(for: live.phase)
             if let background = CardTarget.background(agent: agent) {
                 target = background
             } else if live.key.host == SessionKey.local, case .iterm(let value)? = live.place {

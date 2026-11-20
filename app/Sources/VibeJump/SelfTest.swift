@@ -103,6 +103,7 @@ enum SelfTest {
         await checkAttention()
         await checkGlyph(engine)
         checkIndicator()
+        await checkReplies(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
