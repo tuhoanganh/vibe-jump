@@ -32,6 +32,7 @@ extension SelfTest {
     - rerun `publish_package` after the merge
     - confirm the release notes list change 41
     - close the follow-up ticket once the tag exists
+    - post the release link in the team channel
 
     The last attempt failed with this log:
 
@@ -175,6 +176,12 @@ extension SelfTest {
               && list?.scrollerStyle == .legacy && bar.map { !$0.isHidden && $0.frame.width > 8 && $0.frame.height > 40 } == true,
               "preferred \(NSScroller.preferredScrollerStyle == .overlay ? "overlay" : "legacy"), viewport \(String(describing: viewport)), \(scrolling.count) overflowing scroll views, "
               + "list \(list.map { $0.scrollerStyle == .legacy ? "legacy" : "overlay" } ?? "none"), bar \(String(describing: bar?.frame)) hidden \(String(describing: bar?.isHidden))")
+        if let box = liveBox, let viewport, let list {
+            let left = box.minX - viewport.minX, right = viewport.minX + list.contentView.frame.width - box.maxX
+            check("an expanded reply box has the same space on its left and right inside the list", abs(left - right) <= 1 && left > 0, "left \(left), right \(right)")
+        } else {
+            check("the reply box, viewport and list report frames for the side space check", false)
+        }
         check("the reply box fill is opaque", NSColor(ReplyBox.fill).alphaComponent == 1)
         if let box = liveBox, let title = frames.frames["title:\(fixture.done)"] {
             func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {

@@ -393,8 +393,7 @@ private struct SessionCardView: View {
             .id(CardHeader(id: card.id))
             if isExpanded, canExpand, let full = card.fullReply {
                 ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
-                    .padding(.leading, 10 + inset)
-                    .padding(.trailing, 10)
+                    .padding(.horizontal, 10)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
             }
