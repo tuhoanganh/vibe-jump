@@ -59,6 +59,7 @@ final class SessionStore: ObservableObject {
     @Published var tunnels: [String: TunnelPhase] = [:]
     @Published private(set) var usage: [String: HostUsage] = [:]
     @Published private(set) var archived: Set<SessionKey> = []
+    @Published private(set) var expanded: Set<SessionCard.ID> = []
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
@@ -223,13 +224,20 @@ final class SessionStore: ObservableObject {
 
     func setPanelVisible(_ visible: Bool) {
         panelVisible = visible
+        if !visible { expanded = [] }
         reschedule()
         if visible { refresh() }
     }
 
-    func select(_ key: SessionKey) {
+    /// Expanding shows a done card's full reply. It is independent of the selection, so moving or clicking never opens a reply.
+    func toggleExpanded(_ id: SessionCard.ID) {
+        if expanded.remove(id) == nil { expanded.insert(id) }
+    }
+
+    func select(_ key: SessionKey, expand: Bool = false) {
         guard let id = filtered.first(where: { $0.sessionKey == key })?.id else { return }
         selection = id
+        if expand { expanded = [id] }
         scrollRequest = ScrollRequest(id: id)
     }
 
@@ -240,6 +248,7 @@ final class SessionStore: ObservableObject {
         query = ""
         selection = filtered.first?.id
         scrollRequest = nil
+        expanded = []
     }
 
     func refresh() {

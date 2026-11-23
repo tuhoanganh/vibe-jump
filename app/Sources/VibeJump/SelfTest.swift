@@ -106,6 +106,8 @@ enum SelfTest {
         await checkReplies(engine)
         await checkUsage(engine)
         await checkSessionData(engine)
+        await checkPanelLayout(engine)
+        await checkPanelBehavior(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1

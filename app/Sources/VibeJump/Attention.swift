@@ -29,12 +29,15 @@ struct AttentionPolicy {
     static let openOnDoneKey = "openPanelOnDone"
     static let soundOnAskKey = "soundOnAsk"
     static let soundOnDoneKey = "soundOnDone"
-    static let doneLinger: TimeInterval = 6
+    static let closeDelayKey = "panelCloseDelay"
+    static let closeDelays: [TimeInterval] = [3, 6, 10, 20, 30]
+    static let defaultCloseDelay: TimeInterval = 6
 
     var openOnAsk = true
     var openOnDone = true
     var soundOnAsk = true
     var soundOnDone = true
+    var closeDelay = defaultCloseDelay
 
     init() {}
 
@@ -44,6 +47,8 @@ struct AttentionPolicy {
         openOnDone = flag(Self.openOnDoneKey)
         soundOnAsk = flag(Self.soundOnAskKey)
         soundOnDone = flag(Self.soundOnDoneKey)
+        let stored = defaults.double(forKey: Self.closeDelayKey)
+        closeDelay = Self.closeDelays.contains(stored) ? stored : Self.defaultCloseDelay
     }
 
     func decide(_ event: AttentionEvent, shown: Bool, auto: Bool, asking: Bool) -> AttentionDecision {
@@ -61,6 +66,32 @@ struct AttentionPolicy {
         case .emptied:
             return AttentionDecision(panel: shown && auto ? .close : .none, sound: nil)
         }
+    }
+}
+
+/// A timed panel closes `delay` after the pointer last left it, or after it opened if the pointer never came in. Nil while the pointer is inside.
+struct HoverClose {
+    struct Crossing: Equatable {
+        let at: Date
+        let inside: Bool
+    }
+
+    var openedAt: Date
+    var delay: TimeInterval
+    var crossings: [Crossing] = []
+
+    var isInside: Bool { crossings.last?.inside ?? false }
+
+    /// Records a pointer sample. Only a change of side adds a crossing. Returns true when the pointer just came in.
+    mutating func sample(inside: Bool, at time: Date) -> Bool {
+        guard inside != isInside else { return false }
+        crossings.append(Crossing(at: time, inside: inside))
+        return inside
+    }
+
+    var closeTime: Date? {
+        guard !isInside else { return nil }
+        return (crossings.last?.at ?? openedAt).addingTimeInterval(delay)
     }
 }
 

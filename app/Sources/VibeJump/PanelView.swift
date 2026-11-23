@@ -16,6 +16,7 @@ struct PanelView: View {
             }
         }
         .frame(width: Self.width)
+        .reportFrame("panel")
         .overlay {
             if let session = store.pendingKill {
                 KillConfirmation(store: store, session: session)
@@ -24,15 +25,24 @@ struct PanelView: View {
     }
 }
 
-private struct ContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+/// Sizes its one child to its ideal height, up to `cap`. Measuring the content back through a preference takes a second layout pass, and a popover's preferred size taken after the first pass stays stale.
+private struct CappedHeight: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(max(ideal.height, 40), cap))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
 }
 
 private struct SessionListPane: View {
     @ObservedObject var store: SessionStore
     @FocusState private var searchFocused: Bool
-    @State private var contentHeight: CGFloat = 120
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,6 +93,7 @@ private struct SessionListPane: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .reportFrame("search")
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { searchFocused = true }
         }
@@ -109,7 +120,8 @@ private struct SessionListPane: View {
                 detail: "Deploy one in Vibe Island → Settings → SSH Remote."
             )
         } else {
-            ScrollViewReader { proxy in
+            CappedHeight(cap: store.cards.contains { $0.asksQuestion } ? PanelView.questionCap : PanelView.listCap) {
+              ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if store.cards.isEmpty {
@@ -126,7 +138,9 @@ private struct SessionListPane: View {
                                     card: card,
                                     isSelected: store.selection == card.id,
                                     isPending: isPending(card),
+                                    isExpanded: store.expanded.contains(card.id),
                                     onSelect: { store.selection = card.id },
+                                    onToggleExpand: { store.toggleExpanded(card.id) },
                                     onOpen: { store.open(card) },
                                     onArchive: { card.sessionKey.map { store.archive($0) } },
                                     onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
@@ -152,13 +166,8 @@ private struct SessionListPane: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .background(GeometryReader { geo in
-                        Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
-                    })
                 }
-                .frame(height: min(max(contentHeight, 40), store.cards.contains { $0.asksQuestion } ? PanelView.questionCap : PanelView.listCap))
                 .reportFrame("viewport")
-                .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
                 .onChange(of: store.selection) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
@@ -167,6 +176,7 @@ private struct SessionListPane: View {
                     await Task.yield()
                     proxy.scrollTo(request.id, anchor: .top)
                 }
+              }
             }
         }
     }
@@ -276,6 +286,11 @@ extension SessionCard {
     }
 }
 
+enum ExpandIcon {
+    static func symbol(expanded: Bool) -> String { expanded ? "rectangle.compress.vertical" : "rectangle.ratio.16.to.9" }
+    static func help(expanded: Bool) -> String { expanded ? "Hide reply" : "Show reply" }
+}
+
 private struct Badge: View {
     let text: String
 
@@ -295,7 +310,9 @@ private struct SessionCardView: View {
     let card: SessionCard
     let isSelected: Bool
     let isPending: Bool
+    let isExpanded: Bool
     let onSelect: () -> Void
+    let onToggleExpand: () -> Void
     let onOpen: () -> Void
     let onArchive: () -> Void
     let onAnswer: (PermissionDecision) -> Void
@@ -303,10 +320,11 @@ private struct SessionCardView: View {
     let onTyping: (Bool) -> Void
 
     private var inset: CGFloat { StatusIndicator.defaultWidth + 8 }
+    private var canExpand: Bool { card.fullReply != nil && card.heldPrompt == nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Jump gestures cover this block only, so taps in the reply box never reach them.
+        VStack(alignment: .leading, spacing: 0) {
+            // Jump gestures and the selection fill cover this block only, so the reply box below never takes either.
             VStack(alignment: .leading, spacing: 3) {
                 header
                 if let prompt = card.promptLine {
@@ -321,17 +339,20 @@ private struct SessionCardView: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: onSelect)
             .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion ? .subviews : .all)
-            if isSelected, card.heldPrompt == nil, let full = card.fullReply {
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
+            )
+            if isExpanded, canExpand, let full = card.fullReply {
                 ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
-                    .padding(.leading, inset)
+                    .padding(.leading, 10 + inset)
+                    .padding(.trailing, 10)
+                    .padding(.top, 2)
+                    .padding(.bottom, 6)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
-        )
         .padding(.horizontal, 4)
         .help("\(card.cwd)\n\(card.session?.title ?? "")")
     }
@@ -358,6 +379,15 @@ private struct SessionCardView: View {
                 }
                 if isPending {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                }
+                if canExpand {
+                    Button(action: onToggleExpand) {
+                        Image(systemName: ExpandIcon.symbol(expanded: isExpanded))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(ExpandIcon.help(expanded: isExpanded))
+                    .reportFrame("expand:\(card.id)")
                 }
                 if card.sessionKey != nil, card.heldPrompt == nil {
                     Button(action: onArchive) { Image(systemName: "archivebox") }

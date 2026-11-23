@@ -6,13 +6,14 @@ extension SelfTest {
         let store: SessionStore
         let done: SessionCard.ID
         let working: SessionCard.ID
+        let top: SessionCard.ID
         let held: SessionCard.ID
         let heldKey: SessionKey
     }
 
     private static let richDev = "dev@192.0.2.11"
 
-    private static let richReply = """
+    static let richReply = """
     The pipeline now passes every stage, so the release is waiting only on approvals: the target branch `main` requires 2 reviews, including one owner.
 
     This was attempt 3 of run 98765: https://example.com/ci/runs/98765. The `publish_package` job was skipped because it only runs after a merge.
@@ -34,7 +35,7 @@ extension SelfTest {
     Nothing else is blocking, and no stage needs another retry before the merge.
     """
 
-    static func richStore(_ engine: Engine, reply: String? = nil) async -> RichFixture {
+    static func richStore(_ engine: Engine, reply: String? = nil, expanded: Bool = true) async -> RichFixture {
         let store = await loadedStore(engine)
         func ago(_ seconds: Double) -> Date { Date().addingTimeInterval(-seconds) }
         store.apply(hook(.userPromptSubmit(prompt: "Please check why the nightly pipeline for the demo service keeps failing\nand tell me what is blocking the release, including which approvals are still missing."), session: "d1", pane: "%3", at: ago(900)))
@@ -48,8 +49,10 @@ extension SelfTest {
         _ = await waitFor { !store.held.isEmpty }
         store.resetForOpen()
         let done = vm + "|%3"
-        store.selection = done
-        return RichFixture(store: store, done: done, working: "hook|\(SessionKey.local)|w1", held: richDev + "|%1", heldKey: SessionKey(request))
+        let top = vm + "|%0"
+        store.selection = top
+        if expanded { store.toggleExpanded(done) }
+        return RichFixture(store: store, done: done, working: "hook|\(SessionKey.local)|w1", top: top, held: richDev + "|%1", heldKey: SessionKey(request))
     }
 
     private static let richLog = NSTemporaryDirectory() + "vj-selftest-rich-\(getpid()).log"
@@ -84,7 +87,7 @@ extension SelfTest {
         defer { window.orderOut(nil) }
         try? await Task.sleep(for: .milliseconds(400))
         let box = frames.frames["reply-box"]
-        check("the selected done card shows a reply box taller than its header", (box?.height ?? 0) > 100, "\(String(describing: box))")
+        check("an expanded done card shows a reply box taller than its header while another card is selected", store.selection == fixture.top && (box?.height ?? 0) > 100, "\(String(describing: box)) selection \(String(describing: store.selection))")
         check("the reply box is capped near 300 points plus its header", (box?.height ?? .infinity) <= ReplyBox.maxHeight + 60, "\(String(describing: box))")
         check("the reply box spans most of the 560-point panel", (box?.width ?? 0) > 440, "\(String(describing: box))")
         check("the done card shows its model badge, target badge and archive button",
@@ -110,16 +113,31 @@ extension SelfTest {
             check("the card title reports a frame", false)
         }
 
-        store.selection = fixture.working
+        for (name, id) in [("working", fixture.working), ("held", fixture.held), ("done", fixture.done)] {
+            store.selection = id
+            try? await Task.sleep(for: .milliseconds(300))
+            check("selecting the \(name) card leaves the done card's reply box as it was", frames.frames["reply-box"] != nil && store.expanded == [fixture.done], "\(frames.frames.keys.sorted()) \(store.expanded)")
+        }
+        store.selection = fixture.top
         try? await Task.sleep(for: .milliseconds(400))
-        check("a selected working card shows no reply box", frames.frames["reply-box"] == nil)
-        store.selection = fixture.held
-        try? await Task.sleep(for: .milliseconds(400))
-        check("a selected card holding a prompt shows no reply box", frames.frames["reply-box"] == nil)
-        store.selection = fixture.done
-        try? await Task.sleep(for: .milliseconds(400))
-        check("selecting the done card again brings the reply box back", frames.frames["reply-box"] != nil)
-
+        check("a working card and a card holding a prompt have no expand button", frames.frames["expand:\(fixture.working)"] == nil && frames.frames["expand:\(fixture.held)"] == nil, "\(frames.frames.keys.sorted())")
+        if let expand = frames.frames["expand:\(fixture.done)"] {
+            let point = NSPoint(x: expand.midX, y: size.height - expand.midY)
+            press(window, at: point, clicks: 2)
+            try? await Task.sleep(for: .milliseconds(900))
+            check("the expand button collapses the reply without selecting or opening the card", store.expanded.isEmpty && store.selection == fixture.top && richAttaches() == 1 && store.pendingAction == nil,
+                  "expanded \(store.expanded) selection \(String(describing: store.selection)) attaches \(richAttaches())")
+            try? await Task.sleep(for: .milliseconds(300))
+            check("a collapsed card shows no reply box and its icon is still there", frames.frames["reply-box"] == nil && frames.frames["expand:\(fixture.done)"] != nil, "\(frames.frames.keys.sorted())")
+            if let again = frames.frames["expand:\(fixture.done)"] { press(window, at: NSPoint(x: again.midX, y: (window.contentView?.bounds.height ?? size.height) - again.midY)) }
+            try? await Task.sleep(for: .milliseconds(400))
+            check("the expand button brings the reply box back", store.expanded == [fixture.done] && frames.frames["reply-box"] != nil && store.selection == fixture.top, "\(store.expanded)")
+        } else {
+            check("the expand button reports a frame", false, "\(frames.frames.keys.sorted())")
+        }
+        check("the expand icon is a wide rectangle that turns into a compress symbol", ExpandIcon.symbol(expanded: false) == "rectangle.ratio.16.to.9" && ExpandIcon.symbol(expanded: true) == "rectangle.compress.vertical"
+              && [false, true].allSatisfy { NSImage(systemSymbolName: ExpandIcon.symbol(expanded: $0), accessibilityDescription: nil) != nil })
+        check("the expand button help names its action", ExpandIcon.help(expanded: false) == "Show reply" && ExpandIcon.help(expanded: true) == "Hide reply")
         if let archive = frames.frames["archive:\(fixture.done)"] {
             press(window, at: NSPoint(x: archive.midX, y: size.height - archive.midY))
             let gone = await waitFor { card(fixture.done) == nil && store.archivedCount == 1 }
@@ -136,12 +154,68 @@ extension SelfTest {
             check("the footer shows an archived button once a card is archived", false, "\(frames.frames.keys.sorted())")
         }
 
+        store.selection = fixture.top
+        try? await Task.sleep(for: .milliseconds(500))
+        let liveBox = frames.frames["reply-box"]
+        let scrollers = findViews(ReplyScrollView.self, in: window.contentView)
+        let scroller = scrollers.first?.verticalScroller
+        check("an overflowing reply shows a legacy vertical scroller that never hides",
+              scrollers.count == 1 && scrollers[0].hasVerticalScroller && scrollers[0].scrollerStyle == .legacy && !scrollers[0].autohidesScrollers
+              && scroller.map { !$0.isHidden && $0.frame.width > 8 && $0.frame.height > 40 } == true,
+              "\(scrollers.count) scroll views, scroller \(String(describing: scroller?.frame))")
+        check("the reply box fill is opaque", NSColor(ReplyBox.fill).alphaComponent == 1)
+        if let box = liveBox, let title = frames.frames["title:\(fixture.done)"] {
+            func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+                guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+                return rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB)
+            }
+            func differ(_ a: NSColor?, _ b: NSColor?) -> Bool {
+                guard let a, let b else { return true }
+                return abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > 0.03
+            }
+            store.selection = fixture.top
+            try? await Task.sleep(for: .milliseconds(300))
+            let boxBefore = sample(box.minX + 5, box.midY), headBefore = sample(8, title.midY)
+            store.selection = fixture.done
+            try? await Task.sleep(for: .milliseconds(300))
+            let boxAfter = sample(box.minX + 5, box.midY), headAfter = sample(8, title.midY)
+            check("selecting the card tints its header", differ(headBefore, headAfter), "\(String(describing: headBefore)) \(String(describing: headAfter))")
+            check("selecting the card does not tint the reply box", !differ(boxBefore, boxAfter), "\(String(describing: boxBefore)) \(String(describing: boxAfter))")
+            store.selection = fixture.top
+        } else {
+            check("the title and reply box report frames for the tint check", false)
+        }
+        let collapsed = await richStore(engine, expanded: false)
+        defer { collapsed.store.answer(collapsed.heldKey, .deny) }
+        let collapsedFrames = FrameLog()
+        let (collapsedWindow, collapsedSize) = await hostPanel(collapsed.store, frames: collapsedFrames)
+        defer { collapsedWindow.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(400))
+        check("a collapsed done card shows an expand icon and no reply box", collapsedFrames.frames["expand:\(collapsed.done)"] != nil && collapsedFrames.frames["reply-box"] == nil, "\(collapsedFrames.frames.keys.sorted())")
+        if let title = collapsedFrames.frames["title:\(collapsed.done)"] {
+            press(collapsedWindow, at: NSPoint(x: title.minX + 12, y: collapsedSize.height - title.midY))
+            try? await Task.sleep(for: .milliseconds(400))
+            check("clicking a card selects it and does not expand it", collapsed.store.selection == collapsed.done && collapsed.store.expanded.isEmpty && collapsedFrames.frames["reply-box"] == nil,
+                  "selection \(String(describing: collapsed.store.selection)) expanded \(collapsed.store.expanded)")
+        } else {
+            check("the collapsed card title reports a frame", false)
+        }
+        if let expand = collapsedFrames.frames["expand:\(collapsed.done)"] {
+            press(collapsedWindow, at: NSPoint(x: expand.midX, y: collapsedSize.height - expand.midY))
+            try? await Task.sleep(for: .milliseconds(400))
+            check("the expand icon opens the reply box", collapsed.store.expanded == [collapsed.done] && collapsedFrames.frames["reply-box"] != nil)
+        }
+
         let short = await richStore(engine, reply: "All set.")
         defer { short.store.answer(short.heldKey, .deny) }
         let shortFrames = FrameLog()
         let (shortWindow, _) = await hostPanel(short.store, frames: shortFrames)
         try? await Task.sleep(for: .milliseconds(400))
         check("a short reply leaves a small box without empty space", (0..<120).contains(shortFrames.frames["reply-box"]?.height ?? .infinity), "\(String(describing: shortFrames.frames["reply-box"]))")
+        let fits = findViews(ReplyScrollView.self, in: shortWindow.contentView).first
+        check("a reply that fits shows no scroller", fits != nil && fits?.hasVerticalScroller == false, "\(String(describing: fits?.hasVerticalScroller))")
         shortWindow.orderOut(nil)
     }
 }

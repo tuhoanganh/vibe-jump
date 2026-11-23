@@ -14,8 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mouseMonitor: Any?
     private var panelTouched = false
     private var panelAutoOpened = false
-    private var lingerClose: DispatchWorkItem?
-    private var lingerDeferralLogged = false
+    private var hoverClose: HoverClose?
+    private var hoverTimer: Timer?
     private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
@@ -140,10 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showPanel(attention: SessionKey? = nil, timed: Bool = false) {
         guard let button = statusItem?.button, !popover.isShown else { return }
         panelAutoOpened = attention != nil
-        lingerDeferralLogged = false
         panelTouched = false
         store.resetForOpen()
-        if let attention { store.select(attention) }
+        if let attention { store.select(attention, expand: timed) }
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
@@ -205,10 +204,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         switch decision.panel {
         case .open(let key, let timed):
             showPanel(attention: key, timed: timed)
-            armLinger(timed)
+            armHoverClose(timed)
         case .select(let key, let timed):
-            store.select(key)
-            armLinger(timed)
+            store.select(key, expand: timed)
+            armHoverClose(timed)
         case .close:
             // A replaced ask empties the store for a moment before the new one is held.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -224,28 +223,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         AppLog.write("sound \(sound) \(sound.rawValue) played=\(played)")
     }
 
-    private func armLinger(_ timed: Bool, after delay: TimeInterval = AttentionPolicy.doneLinger) {
-        lingerClose?.cancel()
-        lingerClose = nil
+    private func armHoverClose(_ timed: Bool) {
+        stopHoverClose()
         guard timed else { return }
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.lingerCheck() } }
-        lingerClose = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        hoverClose = HoverClose(openedAt: Date(), delay: AttentionPolicy(defaults: defaults).closeDelay)
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hoverTick() }
+        }
     }
 
-    private func lingerCheck() {
-        lingerClose = nil
-        guard popover.isShown, panelAutoOpened else { return }
+    private func stopHoverClose() {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        hoverClose = nil
+    }
+
+    private func hoverTick() {
+        guard popover.isShown, panelAutoOpened, var hover = hoverClose else { return stopHoverClose() }
+        let now = Date()
+        let inside = popover.contentViewController?.view.window?.frame.contains(NSEvent.mouseLocation) ?? false
+        if hover.sample(inside: inside, at: now) { AppLog.write("panel linger-close pointer inside") }
+        hoverClose = hover
+        guard let closeAt = hover.closeTime, now >= closeAt else { return }
+        stopHoverClose()
         if !store.held.isEmpty || panelTouched {
             AppLog.write("panel linger-close skipped held=\(store.held.count) touched=\(panelTouched)")
-            return
-        }
-        if let frame = popover.contentViewController?.view.window?.frame, frame.contains(NSEvent.mouseLocation) {
-            if !lingerDeferralLogged {
-                lingerDeferralLogged = true
-                AppLog.write("panel linger-close deferred pointer")
-            }
-            armLinger(true, after: 1)
             return
         }
         closePanel()
@@ -295,8 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         lastClose = Date()
-        lingerClose?.cancel()
-        lingerClose = nil
+        stopHoverClose()
         AppLog.write("panel closed auto=\(panelAutoOpened)")
         panelAutoOpened = false
         store.setPanelVisible(false)

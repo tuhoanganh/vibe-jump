@@ -368,7 +368,9 @@ extension SelfTest {
         }
         let rich = await richStore(engine)
         defer { rich.store.answer(rich.heldKey, .deny) }
-        for (name, store, dark) in [("cards-rich", rich.store, false), ("cards-rich-dark", rich.store, true), ("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
+        let collapsed = await richStore(engine, expanded: false)
+        defer { collapsed.store.answer(collapsed.heldKey, .deny) }
+        for (name, store, dark) in [("cards-rich", rich.store, false), ("cards-rich-dark", rich.store, true), ("cards-rich-collapsed", collapsed.store, false), ("cards-rich-collapsed-dark", collapsed.store, true), ("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
             guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { continue }
             let file = "\(prefix)-\(name).png"
             try? data.write(to: URL(fileURLWithPath: file))

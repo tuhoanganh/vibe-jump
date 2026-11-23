@@ -218,7 +218,8 @@ struct SessionTable {
         record.transcriptPath = request.event.transcriptPath
         record.lastEventAt = request.receivedAt
         switch request.event.kind {
-        case .userPromptSubmit(let prompt): record.lastPrompt = String(prompt.prefix(Self.promptCap))
+        case .userPromptSubmit(let prompt):
+            if let shown = PromptText.display(prompt) { record.lastPrompt = String(shown.prefix(Self.promptCap)) }
         case .sessionStart: record.lastPrompt = nil
         default: break
         }

@@ -36,7 +36,14 @@ struct SettingsView: View {
             Toggle("Open the panel when a session asks for permission or asks a question", isOn: policyBinding(\.openOnAsk, AttentionPolicy.openOnAskKey))
             Toggle("Play a sound when a session asks for permission or asks a question", isOn: policyBinding(\.soundOnAsk, AttentionPolicy.soundOnAskKey))
             Toggle("Open the panel when a session finishes", isOn: policyBinding(\.openOnDone, AttentionPolicy.openOnDoneKey))
-            Text("It closes by itself after \(Int(AttentionPolicy.doneLinger)) seconds unless the pointer is over it.").font(.caption).foregroundStyle(.secondary)
+            Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
+                policy.closeDelay = $0
+                defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
+            })) {
+                ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+            }
+            Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("Play a sound when a session finishes", isOn: policyBinding(\.soundOnDone, AttentionPolicy.soundOnDoneKey))
 
             Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
