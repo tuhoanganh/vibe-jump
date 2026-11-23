@@ -43,6 +43,7 @@ final class SessionStore: ObservableObject {
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
+            if !ListScope.isBlank(query) { scope = .all }
             selection = filtered.first?.id
         }
     }
@@ -60,6 +61,7 @@ final class SessionStore: ObservableObject {
     @Published private(set) var usage: [String: HostUsage] = [:]
     @Published private(set) var archived: Set<SessionKey> = []
     @Published private(set) var expanded: Set<SessionCard.ID> = []
+    @Published private(set) var scope = ListScope.all
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
@@ -190,17 +192,22 @@ final class SessionStore: ObservableObject {
     nonisolated static func processAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
 
     var groups: [HostGroup] {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        return HostGroup.build(
+        HostGroup.build(
             hosts: snapshot?.hosts ?? [],
-            cards: SessionFilter.apply(cards, query: query),
-            includeEmpty: trimmed.isEmpty,
+            cards: scope.apply(to: cards, query: query),
+            includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
             usage: usage
         )
     }
 
     var filtered: [SessionCard] { groups.flatMap(\.cards) }
+
+    var focusActive: Bool { scope.isFocusing(cards: cards, query: query) }
+
+    var hiddenCount: Int { scope.hiddenCount(cards: cards, query: query) }
+
+    func showAll() { scope = .all }
 
     var reachableHosts: [HostInfo] { snapshot?.hosts.filter(\.reachable) ?? [] }
 
@@ -234,7 +241,14 @@ final class SessionStore: ObservableObject {
         if expanded.remove(id) == nil { expanded.insert(id) }
     }
 
+    /// A done auto-open shows only the finished session, and expands its reply. Held asks always show.
+    func presentAttention(_ key: SessionKey, done: Bool) {
+        if done { scope = .focused([key]) }
+        select(key, expand: done)
+    }
+
     func select(_ key: SessionKey, expand: Bool = false) {
+        if expand { scope = scope.joining(key) }
         guard let id = filtered.first(where: { $0.sessionKey == key })?.id else { return }
         selection = id
         if expand { expanded = [id] }
@@ -245,6 +259,7 @@ final class SessionStore: ObservableObject {
         route = .list
         pendingKill = nil
         banner = nil
+        scope = .all
         query = ""
         selection = filtered.first?.id
         scrollRequest = nil

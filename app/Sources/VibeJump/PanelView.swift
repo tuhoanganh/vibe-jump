@@ -75,6 +75,10 @@ private struct SessionListPane: View {
                 BannerView(text: "Couldn't refresh. \(message)", retry: { store.refresh() })
             }
             content
+            if store.hiddenCount > 0 {
+                Divider()
+                ShowHiddenRow(count: store.hiddenCount) { store.showAll() }
+            }
             Divider()
             FooterView(store: store)
         }
@@ -203,6 +207,27 @@ private struct SessionListPane: View {
 
     private func isPending(_ card: SessionCard) -> Bool {
         store.pendingAction == .attach(card.id) || store.pendingAction == .kill(card.id)
+    }
+}
+
+private struct ShowHiddenRow: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "eye")
+                Text("Show all hidden sessions (\(count))")
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .reportFrame("show-hidden")
     }
 }
 

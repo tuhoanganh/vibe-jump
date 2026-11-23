@@ -109,6 +109,7 @@ enum SelfTest {
         await checkSessionData(engine)
         await checkPanelLayout(engine)
         await checkPanelBehavior(engine)
+        await checkFocus(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -173,6 +174,7 @@ extension SelfTest {
         store.requestKill(store.filtered[0].session!)
         await snap("kill")
         await renderCards(prefix: prefix, engine: .resolve())
+        await renderFocus(prefix: prefix, engine: .resolve())
         return 0
     }
 }

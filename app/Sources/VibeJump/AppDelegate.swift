@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panelAutoOpened = attention != nil
         panelTouched = false
         store.resetForOpen()
-        if let attention { store.select(attention, expand: timed) }
+        if let attention { store.presentAttention(attention, done: timed) }
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
