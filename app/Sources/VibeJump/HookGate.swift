@@ -42,6 +42,11 @@ enum HookOrigin: Equatable, Sendable {
 
 enum HookGate {
     static let maxBody = 64 * 1024 * 1024
+    static let maxStatuslineBody = 256 * 1024
+
+    static func isStatusline(_ headers: [String: String]) -> Bool {
+        headers["x-vj-kind"]?.trimmingCharacters(in: .whitespaces).lowercased() == "statusline"
+    }
 
     /// `headers` keys are lowercased. Runs before the body is read, in this order: token, path, method.
     static func authorize(method: String, path: String, headers: [String: String], token: String,
@@ -61,12 +66,12 @@ enum HookGate {
         return .success(origin)
     }
 
-    static func contentLength(headers: [String: String]) -> Result<Int, HookRejection> {
+    static func contentLength(headers: [String: String], limit: Int = maxBody) -> Result<Int, HookRejection> {
         if headers["transfer-encoding"] != nil { return .failure(.lengthRequired("chunked bodies are not supported")) }
         guard let raw = headers["content-length"], let length = Int(raw.trimmingCharacters(in: .whitespaces)), length >= 0 else {
             return .failure(.lengthRequired("Content-Length required"))
         }
-        return length > maxBody ? .failure(.payloadTooLarge) : .success(length)
+        return length > limit ? .failure(.payloadTooLarge) : .success(length)
     }
 
     /// A tunnel origin overrides any X-VJ-Host header: the host is the one whose tunnel carried the request.
@@ -82,6 +87,13 @@ enum HookGate {
         } catch {
             return .failure(.badRequest("undecodable body"))
         }
+    }
+
+    /// The host is the one whose tunnel carried the request, else this Mac. nil when the body has no valid rate limits.
+    static func decodeStatusline(body: Data, origin: HookOrigin, receivedAt: Date = Date()) -> (host: String, usage: HostUsage)? {
+        guard let usage = UsageSnapshot.decode(body, at: receivedAt) else { return nil }
+        if case .tunnel(let host) = origin { return (host, usage) }
+        return (SessionKey.local, usage)
     }
 
     static func parse(method: String, path: String, headers: [String: String], body: Data, token: String,

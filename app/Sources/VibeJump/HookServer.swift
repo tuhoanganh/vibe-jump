@@ -8,6 +8,7 @@ enum HookReply: Sendable {
 }
 
 typealias HookHandler = @Sendable (HookRequest) async -> HookReply
+typealias StatuslineHandler = @Sendable (_ usage: HostUsage, _ host: String) async -> Void
 typealias HookRejectHandler = @Sendable (HookRejection, _ method: String, _ path: String) -> Void
 
 enum HookServerState: Equatable, Sendable {
@@ -24,6 +25,7 @@ final class HookServer: @unchecked Sendable {
     private let config: HookServerConfig
     private let tunnels: TunnelTokens
     private let handler: HookHandler
+    private let statusline: StatuslineHandler
     private let onReject: HookRejectHandler
     private let onState: @Sendable (HookServerState) -> Void
     private let readDeadline: TimeInterval
@@ -32,12 +34,14 @@ final class HookServer: @unchecked Sendable {
     private var listener: NWListener?
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    init(config: HookServerConfig, tunnels: TunnelTokens, handler: @escaping HookHandler, onReject: @escaping HookRejectHandler,
+    init(config: HookServerConfig, tunnels: TunnelTokens, handler: @escaping HookHandler,
+         statusline: @escaping StatuslineHandler = { _, _ in }, onReject: @escaping HookRejectHandler,
          onState: @escaping @Sendable (HookServerState) -> Void, readDeadline: TimeInterval = 10) {
         self.readDeadline = readDeadline
         self.config = config
         self.tunnels = tunnels
         self.handler = handler
+        self.statusline = statusline
         self.onReject = onReject
         self.onState = onState
     }
@@ -97,9 +101,15 @@ final class HookServer: @unchecked Sendable {
             (method, path) = (head.method, head.path)
             let origin = try HookGate.authorize(method: method, path: path, headers: head.headers,
                                                 token: config.token, tunnels: tunnels).get()
-            let length = try HookGate.contentLength(headers: head.headers).get()
+            let isStatusline = HookGate.isStatusline(head.headers)
+            let length = try HookGate.contentLength(headers: head.headers, limit: isStatusline ? HookGate.maxStatuslineBody : HookGate.maxBody).get()
             let body = try await readBody(connection, already: head.body, length: length)
             deadline.cancel()
+            if isStatusline {
+                if let (host, usage) = HookGate.decodeStatusline(body: body, origin: origin) { await statusline(usage, host) }
+                await respond(connection, status: 200, body: Data())
+                return
+            }
             let request = try HookGate.decode(headers: head.headers, body: body, origin: origin).get()
             connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, _, _ in
                 guard let self else { return }

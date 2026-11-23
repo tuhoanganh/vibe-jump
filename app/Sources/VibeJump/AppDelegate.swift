@@ -400,6 +400,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 return await store.reply(to: request)
             },
+            statusline: { usage, host in
+                await MainActor.run { store.applyUsage(usage, host: host) }
+            },
             onReject: { rejection, method, path in
                 Task { @MainActor in log.record(rejection: rejection, method: method, path: path) }
             },

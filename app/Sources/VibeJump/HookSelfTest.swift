@@ -157,10 +157,10 @@ extension SelfTest {
         return condition()
     }
 
-    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, readDeadline: TimeInterval = 10,
-                            tunnels: TunnelTokens = TunnelTokens()) async -> (HookServer, HookServerConfig)? {
+    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, statusline: @escaping StatuslineHandler = { _, _ in },
+                            readDeadline: TimeInterval = 10, tunnels: TunnelTokens = TunnelTokens()) async -> (HookServer, HookServerConfig)? {
         guard let config = try? HookServerConfig.loadOrCreate(in: dir) else { return nil }
-        let server = HookServer(config: config, tunnels: tunnels, handler: handler,
+        let server = HookServer(config: config, tunnels: tunnels, handler: handler, statusline: statusline,
                                 onReject: { rejection, method, path in Task { @MainActor in log.record(rejection: rejection, method: method, path: path) } },
                                 onState: { state in Task { @MainActor in log.serverState = state } }, readDeadline: readDeadline)
         server.start()

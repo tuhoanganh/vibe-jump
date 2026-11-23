@@ -52,7 +52,8 @@ final class PanelSnapshotter {
             store.$live.map { _ in () }.eraseToAnyPublisher(),
             store.$held.map { _ in () }.eraseToAnyPublisher(),
             store.$state.map { _ in () }.eraseToAnyPublisher(),
-            store.$tunnels.map { _ in () }.eraseToAnyPublisher())
+            store.$tunnels.map { _ in () }.eraseToAnyPublisher(),
+            store.$usage.map { _ in () }.eraseToAnyPublisher())
             .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.schedule() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in

@@ -57,6 +57,7 @@ final class SessionStore: ObservableObject {
     @Published private(set) var held: [SessionKey: HeldAsk] = [:]
     @Published private(set) var agents: [String: LocalAgent] = [:]
     @Published var tunnels: [String: TunnelPhase] = [:]
+    @Published private(set) var usage: [String: HostUsage] = [:]
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
@@ -86,6 +87,13 @@ final class SessionStore: ObservableObject {
         releaseStale()
         log(change)
         if let change, change.new.isDone, !change.old.isDone { onAttention(.finished(change.key)) }
+    }
+
+    func applyUsage(_ new: HostUsage, host: String) {
+        let old = usage[host]
+        if let old, old.receivedAt > new.receivedAt { return }
+        usage[host] = new
+        if old?.summary != new.summary { AppLog.write("usage \(host) \(new.summary)") }
     }
 
     private func log(_ change: PhaseChange?) {
@@ -150,7 +158,8 @@ final class SessionStore: ObservableObject {
             hosts: snapshot?.hosts ?? [],
             cards: SessionFilter.apply(cards, query: query),
             includeEmpty: trimmed.isEmpty,
-            tunnels: tunnels
+            tunnels: tunnels,
+            usage: usage
         )
     }
 

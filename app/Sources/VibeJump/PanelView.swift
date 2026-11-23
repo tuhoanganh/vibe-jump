@@ -192,10 +192,26 @@ private struct HostHeader: View {
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
             Spacer()
+            if let usage = group.usage { UsageMeterView(usage: usage) }
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 2)
+    }
+}
+
+private struct UsageMeterView: View {
+    let usage: HostUsage
+
+    var body: some View {
+        let now = Date()
+        if let text = UsageMeter.text(usage, now: now), let level = UsageMeter.level(usage, now: now) {
+            Text(text)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(level == .critical ? Color.red : level == .high ? Color.orange : Color.secondary)
+                .help(UsageMeter.tooltip(usage, now: now))
+                .reportFrame("usage")
+        }
     }
 }
 

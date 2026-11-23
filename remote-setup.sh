@@ -1,11 +1,13 @@
 #!/bin/sh
-VJ_VERSION=6
+VJ_VERSION=7
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
 # they stay silent unless the VibeJump tunnel has written ~/.config/vibe-jump/hook.curlrc),
-# (4) ~/.config/vibe-jump/version. Old vibe-jump blocks are replaced.
-# Remove only the hooks and the curl config:  ssh <host> 'sh -s -- --uninstall-hooks' < remote-setup.sh
+# (4) ~/.config/vibe-jump/version, (5) a statusLine wrapper in front of the existing statusLine command
+# (statusline.sh posts the statusLine JSON to the app, then runs the original command, which is kept in
+# statusline.next; statusline.py edits settings.json). Old vibe-jump blocks are replaced.
+# Remove only the hooks, the wrapper and the curl config:  ssh <host> 'sh -s -- --uninstall-hooks' < remote-setup.sh
 # POSIX sh, no sed -i (works on Linux, macOS, FreeBSD).
 
 # vj_strip <file> <start-marker> <end-marker>: remove the marked block(s); an unterminated
@@ -221,15 +223,205 @@ except Exception as e:
 VJ_PY
 }
 
-# --uninstall-hooks: remove only the hooks and the curl config, touch nothing else.
+VJ_DIR="$HOME/.config/vibe-jump"
+
+# vj_reason <text>: one short space-free token for a key=value field
+vj_reason() { printf '%s' "$1" | tr '\n' ' ' | tr -c 'A-Za-z0-9._' _ | cut -c1-40; }
+
+# vj_put <mode> <dest>: stdin to dest, atomically
+vj_put() {
+  cat > "$2.vj.$$" && chmod "$1" "$2.vj.$$" && mv -f "$2.vj.$$" "$2" || { rm -f "$2.vj.$$"; return 1; }
+}
+
+vj_sl_sh() {
+cat <<'VJ_SL_SH'
+#!/bin/sh
+# VibeJump statusLine wrapper: posts the statusLine JSON to the app in the background, then pipes the
+# same JSON to the original statusLine command (statusline.next), whose output is the status line.
+d="$HOME/.config/vibe-jump"
+input=$(cat; echo x); input=${input%x}
+if [ -r "$d/hook.curlrc" ] && command -v curl >/dev/null 2>&1; then
+  { printf '%s' "$input" | curl -sf --connect-timeout 1 -m 2 -K "$d/hook.curlrc" -H "X-VJ-Kind: statusline" --data-binary @- -o /dev/null; } >/dev/null 2>&1 &
+fi
+if [ -s "$d/statusline.next" ]; then
+  printf '%s' "$input" | sh -c "$(cat "$d/statusline.next")"
+fi
+exit 0
+VJ_SL_SH
+}
+
+# statusline.py <install|ensure|uninstall>: the settings.json edit is a copy of vj_hooks' apply code, kept
+# separate so the hooks path stays untouched. Prints "changed", "unchanged" or "skipped-<reason>".
+vj_sl_py() {
+cat <<'VJ_SL_PY'
+import json, os, sys, time
+
+MARKER = "vibe-jump/statusline.sh"
+D = os.path.join(os.environ["HOME"], ".config", "vibe-jump")
+NEXT = os.path.join(D, "statusline.next")
+OURS = 'sh "%s/statusline.sh"' % D
+
+
+class Fail(Exception):
+    pass
+
+
+class Skip(Exception):
+    pass
+
+
+def ours(sl):
+    return isinstance(sl, dict) and isinstance(sl.get("command"), str) and MARKER in sl["command"]
+
+
+def installing(s, plan):
+    if "statusLine" not in s:
+        plan["next"] = b""
+        return {**s, "statusLine": {"type": "command", "command": OURS}}
+    sl = s["statusLine"]
+    if ours(sl):
+        return s
+    cmd = sl.get("command") if isinstance(sl, dict) else None
+    if not isinstance(sl, dict) or sl.get("type") != "command" or not isinstance(cmd, str) or not cmd.strip():
+        raise Skip("unsupported")
+    plan["next"] = cmd.encode("utf-8")
+    return {**s, "statusLine": {**sl, "command": OURS}}
+
+
+def uninstalling(s, plan):
+    sl = s.get("statusLine")
+    if not ours(sl):
+        return s
+    nxt = read(NEXT)
+    if nxt:
+        return {**s, "statusLine": {**sl, "command": nxt.decode("utf-8")}}
+    return {k: v for k, v in s.items() if k != "statusLine"}
+
+
+def stringify(o):
+    return json.dumps(o, indent=2, ensure_ascii=False) + "\n"
+
+
+def apple(o):
+    return json.dumps(o, indent=2, separators=(",", " : "), sort_keys=True, ensure_ascii=False).replace("/", "\\/") + "\n"
+
+
+def create_excl(path, data, mode):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, mode)
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_backup(data, target, mode):
+    stem = "%s.vibejump-%s" % (target, time.strftime("%Y%m%d-%H%M%S"))
+    for n in range(1000):
+        path = stem + (".bak" if n == 0 else "-%d.bak" % n)
+        try:
+            create_excl(path, data, mode)
+            return
+        except FileExistsError:
+            continue
+    raise Fail("could not pick a free backup name")
+
+
+def write_atomic(data, target, mode):
+    d, b = os.path.split(target)
+    tmp = os.path.join(d, ".%s.vibejump-tmp-%s" % (b, os.urandom(4).hex()))
+    try:
+        create_excl(tmp, data, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read(target):
+    try:
+        with open(target, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def apply(transform, plan):
+    target = os.path.realpath(os.path.join(os.environ["HOME"], ".claude", "settings.json"))
+    for _ in range(3):
+        original = read(target)
+        try:
+            text = original.decode("utf-8") if original is not None else "{}"
+            parsed = json.loads(text)
+        except ValueError:
+            raise Fail("settings.json is not valid JSON")
+        if not isinstance(parsed, dict):
+            raise Fail("settings.json top level is not an object")
+        plan.clear()
+        result = transform(parsed, plan)
+        if result == parsed:
+            return False
+        if read(target) != original:
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        mode = 0o600
+        render = stringify
+        if original is not None:
+            mode = os.stat(target).st_mode & 0o7777
+            if text == apple(parsed):
+                render = apple
+            write_backup(original, target, mode)
+        if "next" in plan:
+            os.makedirs(D, exist_ok=True)
+            write_atomic(plan["next"], NEXT, 0o600)
+        write_atomic(render(result).encode("utf-8"), target, mode)
+        return True
+    raise Fail("settings.json kept changing, nothing was written")
+
+
+try:
+    if sys.argv[1] == "uninstall":
+        changed = apply(uninstalling, {})
+        try:
+            os.unlink(NEXT)
+        except FileNotFoundError:
+            pass
+    else:
+        changed = apply(installing, {})
+    print("changed" if changed else "unchanged")
+except Skip as e:
+    print("skipped-%s" % e)
+except Fail as e:
+    print(e)
+    sys.exit(1)
+except Exception as e:
+    print("%s: %s" % (type(e).__name__, e))
+    sys.exit(1)
+VJ_SL_PY
+}
+
+# --uninstall-hooks: remove only the hooks, the statusLine wrapper and the curl config, touch nothing else.
 if [ "${1:-}" = "--uninstall-hooks" ]; then
-  rm -f "$HOME/.config/vibe-jump/hook.curlrc"
+  rm -f "$VJ_DIR/hook.curlrc"
   if ! command -v python3 >/dev/null 2>&1; then
     echo "VJ_UNINSTALL_FAIL hooks: python3 not found"
     exit 1
   fi
   if out=$(vj_hooks uninstall); then
-    echo "VJ_UNINSTALL_OK hooks=$out"
+    # the wrapper files go only after the helper has unwrapped settings.json, or the status line would break
+    VJ_STATUSLINE=skipped-no-helper
+    if [ -r "$VJ_DIR/statusline.py" ]; then
+      if VJ_STATUSLINE=$(python3 -I "$VJ_DIR/statusline.py" uninstall 2>&1 </dev/null); then
+        rm -f "$VJ_DIR/statusline.sh" "$VJ_DIR/statusline.py" "$VJ_DIR/statusline.next"
+      else
+        VJ_STATUSLINE="failed-$(vj_reason "$VJ_STATUSLINE")"
+      fi
+    fi
+    echo "VJ_UNINSTALL_OK hooks=$out statusline=$VJ_STATUSLINE"
     exit 0
   fi
   echo "VJ_UNINSTALL_FAIL hooks: $out"
@@ -354,9 +546,21 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
-mkdir -p "$HOME/.config/vibe-jump"
-echo "$VJ_VERSION" > "$HOME/.config/vibe-jump/version"
+mkdir -p "$VJ_DIR"
+echo "$VJ_VERSION" > "$VJ_DIR/version"
+
+# statusLine wrapper: a failure here must not fail setup, the hooks matter more
+VJ_STATUSLINE=skipped-no-python3
+if command -v python3 >/dev/null 2>&1; then
+  if chmod 700 "$VJ_DIR" && vj_sl_sh | vj_put 755 "$VJ_DIR/statusline.sh" && vj_sl_py | vj_put 644 "$VJ_DIR/statusline.py"; then
+    if VJ_STATUSLINE=$(python3 -I "$VJ_DIR/statusline.py" install 2>&1 </dev/null); then :; else
+      VJ_STATUSLINE="failed-$(vj_reason "$VJ_STATUSLINE")"
+    fi
+  else
+    VJ_STATUSLINE=failed-write-files
+  fi
+fi
 
 if command -v tmux >/dev/null 2>&1; then VJ_TMUX=yes; else VJ_TMUX=no; fi
 if command -v curl >/dev/null 2>&1; then VJ_CURL=yes; else VJ_CURL=no; fi
-echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS"
+echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE"

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Tests for remote-setup.sh (v6 hooks step) and the --tunnel VM-side script. Temp dirs only:
+# Tests for remote-setup.sh (v7: hooks and statusLine steps) and the --tunnel VM-side script. Temp dirs only:
 # every run uses a fresh HOME, nothing touches the real home or any host.
 setopt noequals
 ROOT="${0:A:h:h:h}"
@@ -100,6 +100,20 @@ elif cmd == "stats":
                 if [g for g in ev.get(n, []) if any(ours(h) for h in g["hooks"])] == [desired(n, m)])
     print("ours=%d current=%d exact=%d foreign=%d" % (
         len(mine), sum(1 for n, m in EVENTS for g in ev.get(n, []) if g == desired(n, m)), exact, len(hooks) - len(mine)))
+elif cmd == "mk-sl":
+    put(path, stringify({"model": "opus", "statusLine": {"type": "command", "command": "/opt/vi/bridge --flag", "padding": 2, "refreshInterval": 5}}))
+elif cmd == "mk-nosl":
+    put(path, stringify({"model": "opus"}))
+elif cmd == "mk-slweird":
+    put(path, stringify({"model": "opus", "statusLine": {"type": "static", "text": "hi"}}))
+elif cmd == "mk-slnum":
+    put(path, stringify({"statusLine": {"type": "command", "command": 5}}))
+elif cmd == "set-cmd":
+    o = load(path)
+    o["statusLine"]["command"] = sys.argv[3]
+    put(path, stringify(o))
+elif cmd == "sl-get":
+    print(json.dumps(load(path).get("statusLine", "ABSENT"), sort_keys=True))
 elif cmd == "foreign":
     ev = load(path)["hooks"]
     print("yes" if all(ev[n][0] == g for n, g in FOREIGN.items()) else "no")
@@ -121,16 +135,17 @@ backups() { local -a b; b=( $1/.claude/settings.json.vibejump-*.bak(N) ); REPLY=
 # 1. fresh HOME
 newhome; h=$REPLY
 run_setup $h
-assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=6 tmux=" "hooks=changed"
+assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=7 tmux=" "hooks=changed" "statusline=changed"
 S="$h/.claude/settings.json"
 assert "1 settings.json is 0600" [ "$(fmode $S)" = 600 ]
 assert "1 11 of our groups, all exact" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=0" ]
-assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 6 ]
-sum1=$(sha $S)
+assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 7 ]
+sum1=$(sha $S); backups $h; nb1=$REPLY
 run_setup $h
 assert "1 second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 assert "1 settings.json bytes identical" [ "$(sha $S)" = "$sum1" ]
-backups $h; assert "1 no backup appeared" [ $REPLY -eq 0 ]
+assert "1 second run reports statusline=unchanged" has "$OUT" "statusline=unchanged"
+backups $h; assert "1 second run wrote no new backup" [ $REPLY -eq $nb1 ]
 
 # 2. apple-style fixture
 newhome; h=$REPLY; mkdir -p $h/.claude; S="$h/.claude/settings.json"
@@ -140,10 +155,10 @@ assert "2 install changed" has "$OUT" "hooks=changed"
 assert "2 still apple style" [ "$(fx style $S)" = apple ]
 assert "2 foreign groups unchanged and first" [ "$(fx foreign $S)" = yes ]
 assert "2 ours present" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=3" ]
-backups $h; assert "2 one backup" [ $REPLY -eq 1 ]
-bk=( $h/.claude/settings.json.vibejump-*.bak ); assert "2 backup holds original bytes" [ "$(sha $bk[1])" = "$orig2" ]
+backups $h; assert "2 two backups (hooks step, then statusline step)" [ $REPLY -eq 2 ]
+bk=( $h/.claude/settings.json.vibejump-*.bak ); assert "2 one backup holds original bytes" [ "$(sha $bk[1])" = "$orig2" -o "$(sha $bk[2])" = "$orig2" ]
 run_setup $h --uninstall-hooks
-assert "2 uninstall reports changed" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed" ]
+assert "2 uninstall reports changed" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed statusline=changed" ]
 assert "2 uninstall restores original bytes" [ "$(sha $S)" = "$orig2" ]
 
 # 3. stringify-style fixture
@@ -154,8 +169,8 @@ assert "3 install changed" has "$OUT" "hooks=changed"
 assert "3 still stringify style" [ "$(fx style $S)" = string ]
 assert "3 foreign groups unchanged and first" [ "$(fx foreign $S)" = yes ]
 assert "3 unrelated top-level key kept first" [ "$("$PY" -I -c 'import json,sys; print(list(json.load(open(sys.argv[1])))[0])' $S)" = theme ]
-backups $h; assert "3 one backup" [ $REPLY -eq 1 ]
-bk=( $h/.claude/settings.json.vibejump-*.bak ); assert "3 backup holds original bytes" [ "$(sha $bk[1])" = "$orig3" ]
+backups $h; assert "3 two backups (hooks step, then statusline step)" [ $REPLY -eq 2 ]
+bk=( $h/.claude/settings.json.vibejump-*.bak ); assert "3 one backup holds original bytes" [ "$(sha $bk[1])" = "$orig3" -o "$(sha $bk[2])" = "$orig3" ]
 run_setup $h --uninstall-hooks
 assert "3 uninstall restores original bytes" [ "$(sha $S)" = "$orig3" ]
 
@@ -210,21 +225,22 @@ run_setup $h
 print -r -- 'url = "x"' > $h/.config/vibe-jump/hook.curlrc
 rc_sum=$(sha $h/.bashrc); tm_sum=$(sha $h/.tmux.conf)
 run_setup $h --uninstall-hooks
-assert "8 prints VJ_UNINSTALL_OK" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed" ]
+assert "8 prints VJ_UNINSTALL_OK" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed statusline=changed" ]
+assert "8 statusline files removed" [ ! -e $h/.config/vibe-jump/statusline.sh -a ! -e $h/.config/vibe-jump/statusline.py -a ! -e $h/.config/vibe-jump/statusline.next ]
 assert "8 hook.curlrc removed" [ ! -e $h/.config/vibe-jump/hook.curlrc ]
 assert "8 .bashrc untouched" [ "$(sha $h/.bashrc)" = "$rc_sum" ]
 assert "8 .tmux.conf untouched" [ "$(sha $h/.tmux.conf)" = "$tm_sum" ]
-assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 6 ]
+assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 7 ]
 assert "8 no hooks left" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1])))' $S)" = "{}" ]
 run_setup $h --uninstall-hooks
-assert "8 second uninstall unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged" ]
+assert "8 second uninstall unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=skipped-no-helper" ]
 
 # 9. no python3
 newhome; h=$REPLY
 mkdir -p $T/nopy
 for tool in awk grep cat cp tail mkdir rm tr cut; do ln -sf "$(command -v $tool)" $T/nopy/$tool; done
 OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP" 2>&1)"; RC=$?
-assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=6 tmux=no curl=no hooks=skipped-no-python3" ]
+assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=7 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
 # 10. tunnel VM-side command
@@ -246,7 +262,7 @@ reap() {   # <pid>: sets TRC to its exit status, or 999 after a 5s deadline
 # so the child shell closes fds 10-19 before it runs the command.
 start_inst() {
   mkfifo "$2"
-  HOME="$1" sh -c 'exec 10>&- 11>&- 12>&- 13>&- 14>&- 15>&- 16>&- 17>&- 18>&- 19>&-; eval "$1"' vj "$rcmd" < "$2" &
+  HOME="$1" PATH="$T/pybin:$PATH" sh -c 'exec 10>&- 11>&- 12>&- 13>&- 14>&- 15>&- 16>&- 17>&- 18>&- 19>&-; eval "$1"' vj "$rcmd" < "$2" &
   PID=$!; bgpids+=$PID
 }
 tok1=$(printf 'a1%.0s' {1..32}); tok2=$(printf 'b2%.0s' {1..32})
@@ -291,6 +307,160 @@ assert "10 first exit leaves the newer config" [ $TRC -eq 0 -a -f $cfg ]
 assert "10 and it is still the newer config" grep -q 40222 $cfg
 exec {f2}>&-; reap $p2
 assert "10 last exit removes it" [ ! -e $cfg ]
+
+# 11. setup writes the wrapper files and reports statusline=
+newhome; h=$REPLY; d=$h/.config/vibe-jump; S=$h/.claude/settings.json
+run_setup $h
+assert "11 setup output ends with hooks and statusline fields" [ "${OUT##*hooks=changed }" = "statusline=changed" ]
+assert "11 config dir is 0700" [ "$(fmode $d)" = 700 ]
+assert "11 wrapper is executable and helper is readable" [ "$(fmode $d/statusline.sh)" = 755 -a "$(fmode $d/statusline.py)" = 644 ]
+assert "11 absent statusLine was added with our command" [ "$(fx sl-get $S)" = "{\"command\": \"sh \\\"$d/statusline.sh\\\"\", \"type\": \"command\"}" ]
+assert "11 next is empty" [ -e $d/statusline.next -a ! -s $d/statusline.next ]
+mkdir -p $T/sl; cp $d/statusline.sh $d/statusline.py $T/sl/
+
+# slhome: a temp HOME holding the wrapper files and no settings.json; slrun <verb> sets OUT and RC
+slhome() { newhome; h=$REPLY; d=$h/.config/vibe-jump; S=$h/.claude/settings.json; N=$d/statusline.next
+  mkdir -p $h/.claude $d; cp $T/sl/statusline.sh $T/sl/statusline.py $d/; }
+slrun() { OUT="$(HOME=$h "$PY" -I $d/statusline.py $1 2>&1 </dev/null)"; RC=$?; }
+
+# 12. install wraps a foreign command
+slhome; fx mk-sl $S; orig12=$(sha $S)
+slrun install
+assert "12 install reports changed" [ "$OUT" = changed -a $RC -eq 0 ]
+assert "12 command is ours with an absolute path" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["statusLine"]["command"])' $S)" = "sh \"$d/statusline.sh\"" ]
+assert "12 next holds the foreign command exactly" [ "$(cat $N; echo x)" = "/opt/vi/bridge --flagx" ]
+assert "12 padding and refreshInterval kept" [ "$("$PY" -I -c 'import json,sys; o=json.load(open(sys.argv[1])); print(o["statusLine"]["padding"], o["statusLine"]["refreshInterval"], o["statusLine"]["type"], o["model"])' $S)" = "2 5 command opus" ]
+backups $h; nb12=$REPLY
+assert "12 one backup holds the original" [ $nb12 -eq 1 -a "$(sha $(print -l $h/.claude/settings.json.vibejump-*.bak))" = "$orig12" ]
+sum12=$(sha $S)
+slrun install
+assert "12 second install is unchanged" [ "$OUT" = unchanged ]
+assert "12 second install wrote nothing and no backup" [ "$(sha $S)" = "$sum12" ]
+backups $h; assert "12 no new backup" [ $REPLY -eq $nb12 ]
+slrun ensure
+assert "12 ensure is unchanged too" [ "$OUT" = unchanged ]
+
+# 13. Vibe Island rewrites the command, ensure re-wraps; our own command never lands in next
+fx set-cmd $S "/opt/vi/bridge2 --new"
+slrun ensure
+assert "13 ensure re-wraps" [ "$OUT" = changed ]
+assert "13 next updated to the rewritten command" [ "$(cat $N; echo x)" = "/opt/vi/bridge2 --newx" ]
+assert "13 padding survives the rewrite" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["statusLine"]["padding"])' $S)" = 2 ]
+fx set-cmd $S "sh \"/other/.config/vibe-jump/statusline.sh\""
+slrun ensure
+assert "13 a command with our marker is left alone" [ "$OUT" = unchanged ]
+assert "13 next never holds the marker" [ "$(grep -c 'vibe-jump/statusline.sh' $N)" = 0 ]
+assert "13 next still the last foreign command" [ "$(cat $N)" = "/opt/vi/bridge2 --new" ]
+
+# 14. uninstall restores the exact original bytes
+slhome; fx mk-sl $S; orig14=$(sha $S)
+slrun install; slrun uninstall
+assert "14 uninstall reports changed" [ "$OUT" = changed ]
+assert "14 settings.json is byte-identical to the original" [ "$(sha $S)" = "$orig14" ]
+assert "14 next removed" [ ! -e $N ]
+slrun uninstall
+assert "14 second uninstall is unchanged" [ "$OUT" = unchanged ]
+
+# 15. absent statusLine: added, then removed
+slhome; fx mk-nosl $S; orig15=$(sha $S)
+slrun install
+assert "15 statusLine added" [ "$OUT" = changed -a "$(fx sl-get $S)" = "{\"command\": \"sh \\\"$d/statusline.sh\\\"\", \"type\": \"command\"}" ]
+assert "15 next is empty" [ -e $N -a ! -s $N ]
+slrun uninstall
+assert "15 uninstall removes the key and restores the bytes" [ "$(fx sl-get $S)" = '"ABSENT"' -a "$(sha $S)" = "$orig15" ]
+
+# 16. unsupported shapes are left untouched
+slhome; fx mk-slweird $S; orig16=$(sha $S)
+slrun install
+assert "16 non-command type is skipped-unsupported" [ "$OUT" = skipped-unsupported -a $RC -eq 0 ]
+assert "16 file untouched, no backup, no next" [ "$(sha $S)" = "$orig16" -a ! -e $N ]
+backups $h; assert "16 no backup" [ $REPLY -eq 0 ]
+slhome; fx mk-slnum $S; orig16=$(sha $S)
+slrun ensure
+assert "16 non-string command is skipped-unsupported" [ "$OUT" = skipped-unsupported -a "$(sha $S)" = "$orig16" ]
+
+# 17. the wrapper: pass-through plus one POST to a local listener
+cat > $T/listen.py <<'VJ_LISTEN'
+import http.server, sys
+
+portfile, out = sys.argv[1], sys.argv[2]
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        open(out + ".body", "wb").write(body)
+        open(out + ".hdr", "w").write(str(self.headers))
+        open(out + ".count", "a").write("x")
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(portfile, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+VJ_LISTEN
+slhome
+"$PY" -I $T/listen.py $T/lport $T/lout & bgpids+=$!
+wait_for "[ -s $T/lport ]"
+print -r -- "url = \"http://127.0.0.1:$(<$T/lport)/hook\"
+header = \"Authorization: Bearer ${(l:64::c:)}\"
+header = \"Content-Type: application/json\"" > $d/hook.curlrc
+print -rn -- 'sed s/a/b/' > $N
+got="$(printf '{"a":1}' | HOME=$h sh $d/statusline.sh)"; wrc=$?
+assert "17 wrapper prints the original command's output" [ "$got" = '{"b":1}' -a $wrc -eq 0 ]
+assert "17 listener got the POST" wait_for "[ -s $T/lout.body ]"
+sleep 0.3
+assert "17 exactly one POST" [ "$(wc -c < $T/lout.count | tr -d ' ')" = 1 ]
+assert "17 body is the exact stdin" [ "$(cat $T/lout.body; echo x)" = '{"a":1}x' ]
+assert "17 X-VJ-Kind header is set" grep -qi '^X-VJ-Kind: statusline' $T/lout.hdr
+assert "17 curlrc header is still sent" grep -qi '^Authorization: Bearer ' $T/lout.hdr
+
+# 18. the wrapper without a curlrc, and without a next command
+rm -f $d/hook.curlrc
+got="$(printf '{"a":1}' | HOME=$h sh $d/statusline.sh)"; wrc=$?
+assert "18 no curlrc still passes through and exits 0" [ "$got" = '{"b":1}' -a $wrc -eq 0 ]
+: > $N
+got="$(printf '{"a":1}' | HOME=$h sh $d/statusline.sh)"; wrc=$?
+assert "18 empty next prints nothing and exits 0" [ -z "$got" -a $wrc -eq 0 ]
+print -rn -- 'cat; exit 3' > $N
+got="$(printf 'tail\n\n' | HOME=$h sh $d/statusline.sh)"; wrc=$?
+assert "18 next's exit code is ignored" [ "$got" = tail -a $wrc -eq 0 ]
+got="$(printf 'a\n\n' | HOME=$h sh $d/statusline.sh | od -An -c | tr -d ' ')"
+assert "18 trailing newlines reach next unchanged" [ "$got" = 'a\n\n' ]
+
+# 19. the tunnel vm_script re-wraps a rewritten statusLine
+slhome; fx mk-sl $S
+start_inst $h $T/fe; pe=$PID; exec {fe}> $T/fe
+print -u $fe -r -- "40111 $tok1"
+assert "19 tunnel connect wraps the foreign command" wait_for "grep -q 'vibe-jump/statusline.sh' $S"
+assert "19 next holds the foreign command" [ "$(cat $N)" = "/opt/vi/bridge --flag" ]
+exec {fe}>&-; reap $pe
+assert "19 vm_script still exits 0" [ $TRC -eq 0 ]
+fx set-cmd $S "/opt/vi/bridge3"
+start_inst $h $T/ff; pf=$PID; exec {ff}> $T/ff
+print -u $ff -r -- "40111 $tok1"
+assert "19 reconnect re-wraps the rewritten command" wait_for "[ \"\$(cat $N)\" = /opt/vi/bridge3 ]"
+assert "19 settings point at our wrapper again" grep -q 'vibe-jump/statusline.sh' $S
+exec {ff}>&-; reap $pf
+assert "19 config removed as before" [ ! -e $d/hook.curlrc ]
+newhome; h=$REPLY; mkdir -p $h/.claude
+start_inst $h $T/fg; pg=$PID; exec {fg}> $T/fg
+print -u $fg -r -- "40111 $tok1"
+assert "19 no helper installed is fine" wait_for "[ -f $h/.config/vibe-jump/hook.curlrc ]"
+exec {fg}>&-; reap $pg
+assert "19 and exits 0" [ $TRC -eq 0 ]
+
+# 20. a failing statusline step does not fail setup
+newhome; h=$REPLY; mkdir -p $h/.config/vibe-jump/statusline.next
+run_setup $h
+assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=7" "hooks=changed" "statusline=failed-"
+assert "20 and exits 0" [ $RC -eq 0 ]
+assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
 
 if (( fails )); then print "$fails FAILED"; exit 1; fi
 print "ALL PASSED"

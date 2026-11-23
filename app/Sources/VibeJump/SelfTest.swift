@@ -104,6 +104,7 @@ enum SelfTest {
         await checkGlyph(engine)
         checkIndicator()
         await checkReplies(engine)
+        await checkUsage(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -143,6 +144,7 @@ extension SelfTest {
             "dev@192.0.2.11": .connecting,
             "old@192.0.2.12": .down(reason: "ssh: connect to host 192.0.2.12 port 22: Operation timed out", retryAt: Date().addingTimeInterval(8)),
         ]
+        store.applyUsage(usageFixture(), host: usageHost)
         store.refresh()
         while let task = store.refreshTask { await task.value }
         store.resetForOpen()

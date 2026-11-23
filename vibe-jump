@@ -201,7 +201,7 @@ fi
 
 # --tunnel <host> <localPort>: reverse tunnel for the app; the VM sshd picks the port (-R ...:0:...) and
 # ssh prints "Allocated port N ..." when it is up. The VM-side script reads "<vm port> <token>" from the app on stdin,
-# writes the VM hook curl config at 0600, holds the session open until the app closes stdin, then removes the
+# writes the VM hook curl config at 0600 (and re-wraps the statusLine, which Vibe Island may have rewritten), holds the session open until the app closes stdin, then removes the
 # config only if it is still its own (a newer tunnel may have replaced it).
 if [[ "${1:-}" == --tunnel ]]; then
   th="${2-}"; tport="${3-}"
@@ -210,7 +210,7 @@ if [[ "${1:-}" == --tunnel ]]; then
   fi
   resolve_hosts
   if (( ! ${hosts[(Ie)$th]} )); then log "REJECT tunnel host ${(q)th}"; print -u2 "VibeJump: unknown or invalid host"; exit 2; fi
-  vm_script='umask 077; d="$HOME/.config/vibe-jump"; f="$d/hook.curlrc"; read -r p t || exit 0; case "$p" in ""|*[!0-9]*) exit 2;; esac; case "$t" in ""|*[!0-9a-f]*) exit 2;; esac; c=$(printf "url = \"http://127.0.0.1:%s/hook\"\nheader = \"Authorization: Bearer %s\"\nheader = \"Content-Type: application/json\"" "$p" "$t"); mkdir -p "$d" && printf "%s\n" "$c" > "$f.$$" && mv -f "$f.$$" "$f" || exit 2; cat >/dev/null; [ "$(cat "$f" 2>/dev/null)" = "$c" ] && rm -f "$f"; exit 0'
+  vm_script='umask 077; d="$HOME/.config/vibe-jump"; f="$d/hook.curlrc"; read -r p t || exit 0; case "$p" in ""|*[!0-9]*) exit 2;; esac; case "$t" in ""|*[!0-9a-f]*) exit 2;; esac; c=$(printf "url = \"http://127.0.0.1:%s/hook\"\nheader = \"Authorization: Bearer %s\"\nheader = \"Content-Type: application/json\"" "$p" "$t"); mkdir -p "$d" && printf "%s\n" "$c" > "$f.$$" && mv -f "$f.$$" "$f" || exit 2; command -v python3 >/dev/null 2>&1 && [ -r "$d/statusline.py" ] && python3 -I "$d/statusline.py" ensure >/dev/null 2>&1 </dev/null; cat >/dev/null; [ "$(cat "$f" 2>/dev/null)" = "$c" ] && rm -f "$f"; exit 0'
   tunnel_argv=(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=no -o ControlPath=none
                -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2
                ${=hopts[$th]-} -R "127.0.0.1:0:127.0.0.1:$(( 10#$tport ))" "$th" "exec sh -c ${(qq)vm_script}")

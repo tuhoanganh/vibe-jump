@@ -262,10 +262,12 @@ struct HostGroup: Identifiable {
     let reachable: Bool
     let cards: [SessionCard]
     let tunnel: TunnelPhase?
+    let usage: HostUsage?
 
     var id: String { key }
 
-    static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:]) -> [HostGroup] {
+    static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:],
+                      usage: [String: HostUsage] = [:]) -> [HostGroup] {
         let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
         for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }
@@ -279,7 +281,8 @@ struct HostGroup: Identifiable {
                 label: info?.label ?? mine.first?.hostLabel ?? key,
                 reachable: info?.reachable ?? true,
                 cards: mine,
-                tunnel: tunnels[key]
+                tunnel: tunnels[key],
+                usage: usage[key]
             )
         }
     }
