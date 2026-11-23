@@ -50,14 +50,16 @@ extension SelfTest {
             HostUsage(fiveHour: five.map { UsageWindow(usedPercent: $0, resetsAt: Date(timeIntervalSince1970: fiveResets)) },
                       sevenDay: seven.map { UsageWindow(usedPercent: $0, resetsAt: Date(timeIntervalSince1970: sevenResets)) }, receivedAt: now)
         }
-        check("meter text for the sample", UsageMeter.text(usage(8, 4), now: now) == "5h 8% · 7d 4%", "\(String(describing: UsageMeter.text(usage(8, 4), now: now)))")
-        check("an expired window is dropped from the text", UsageMeter.text(usage(8, 4, fiveResets: 1794100000), now: now) == "7d 4%")
+        check("meter text for the sample", UsageMeter.text(usage(8, 4), now: now) == "5h 92% left · 7d 96% left", "\(String(describing: UsageMeter.text(usage(8, 4), now: now)))")
+        check("an expired window is dropped from the text", UsageMeter.text(usage(8, 4, fiveResets: 1794100000), now: now) == "7d 96% left")
         check("every window expired gives nil", UsageMeter.text(usage(8, 4, fiveResets: 1794100000, sevenResets: 1794100000), now: now) == nil
               && UsageMeter.level(usage(8, 4, fiveResets: 1794100000, sevenResets: 1794100000), now: now) == nil)
         check("a window resetting exactly now counts as reset", UsageMeter.text(usage(8, nil, fiveResets: 1794200000), now: now) == nil)
-        check("percentages round to whole numbers", UsageMeter.text(usage(7.6, 4.4), now: now) == "5h 8% · 7d 4%")
+        check("percentages round to whole numbers", UsageMeter.text(usage(7.6, 4.4), now: now) == "5h 92% left · 7d 96% left")
+        check("remaining plus used is 100 for a fractional input", UsageWindow(usedPercent: 7.6, resetsAt: now).remaining + UsageWindow(usedPercent: 7.6, resetsAt: now).percent == 100
+              && UsageWindow(usedPercent: 7.6, resetsAt: now).remaining == 92)
         func level(_ five: Double, _ seven: Double? = nil) -> UsageLevel? { UsageMeter.level(usage(five, seven), now: now) }
-        check("level follows the rounded percentage", level(79.4) == .normal && level(79.5) == .high && level(94.4) == .high && level(94.5) == .critical)
+        check("level follows the rounded remaining percentage", level(79.4) == .normal && level(79.5) == .high && level(94.4) == .high && level(94.5) == .critical)
         check("level is the max of the shown windows", level(10, 96) == .critical && level(85, 10) == .high)
         check("an expired hot window does not tint the meter", UsageMeter.level(usage(99, 10, fiveResets: 1794100000), now: now) == .normal)
         let tip = UsageMeter.tooltip(usage(8, 4), now: now)
@@ -68,7 +70,7 @@ extension SelfTest {
             return f.string(from: Date(timeIntervalSince1970: seconds))
         }
         check("tooltip names both windows and their local reset times",
-              tip == "5-hour limit 8% used, resets \(clock("HH:mm", 1794219000)). 7-day limit 4% used, resets \(clock("EEE HH:mm", 1794754800)).", tip)
+              tip == "5-hour limit 92% left, resets \(clock("HH:mm", 1794219000)). 7-day limit 96% left, resets \(clock("EEE HH:mm", 1794754800)).", tip)
     }
 
     private static func checkUsageStore() {

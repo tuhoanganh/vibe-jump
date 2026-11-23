@@ -5,6 +5,7 @@ struct UsageWindow: Equatable, Sendable {
     let resetsAt: Date
 
     var percent: Int { Int(usedPercent.rounded()) }
+    var remaining: Int { 100 - percent }
 }
 
 struct HostUsage: Equatable, Sendable {
@@ -45,8 +46,8 @@ enum UsageLevel: Int, Comparable {
 
     static func < (a: UsageLevel, b: UsageLevel) -> Bool { a.rawValue < b.rawValue }
 
-    init(percent: Int) {
-        self = percent >= 95 ? .critical : percent >= 80 ? .high : .normal
+    init(remaining: Int) {
+        self = remaining <= 5 ? .critical : remaining <= 20 ? .high : .normal
     }
 }
 
@@ -64,13 +65,13 @@ enum UsageMeter {
     }
 
     static func text(_ usage: HostUsage, now: Date) -> String? {
-        let parts = shown(usage, now: now).map { "\($0.label) \($0.window.percent)%" }
+        let parts = shown(usage, now: now).map { "\($0.label) \($0.window.remaining)% left" }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The highest level among the shown windows, from the rounded percentage the text shows.
+    /// The level of the shown window with the least left, from the rounded percentage the text shows.
     static func level(_ usage: HostUsage, now: Date) -> UsageLevel? {
-        shown(usage, now: now).map { UsageLevel(percent: $0.window.percent) }.max()
+        shown(usage, now: now).map { $0.window.remaining }.min().map(UsageLevel.init(remaining:))
     }
 
     static func tooltip(_ usage: HostUsage, now: Date) -> String {
@@ -78,7 +79,7 @@ enum UsageMeter {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = item.resetFormat
-            return "\(item.name) limit \(item.window.percent)% used, resets \(formatter.string(from: item.window.resetsAt))."
+            return "\(item.name) limit \(item.window.remaining)% left, resets \(formatter.string(from: item.window.resetsAt))."
         }.joined(separator: " ")
     }
 }
