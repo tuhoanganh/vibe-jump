@@ -7,7 +7,7 @@ enum AttentionEvent: Equatable {
     case emptied
 }
 
-enum AttentionSound: String {
+enum AttentionSound: String, CaseIterable {
     case ask = "Glass"
     case done = "Hero"
 }

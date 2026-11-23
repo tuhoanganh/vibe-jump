@@ -17,6 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
     private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
+    private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] usage in
+        self?.store.applyUsage(usage, host: SessionKey.local)
+    }
+    private var sounds: [AttentionSound: NSSound] = [:]
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
     private var anchorWindow: NSWindow?
@@ -91,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkey.
         if Self.supportDirOverride == nil { hotkey.register() }
         store.start()
+        routerPoller.start()
+        preloadSounds()
         startHookServer()
         HookInstaller.upgradeIfStale(supportDir: supportDir, isTestInstance: Self.supportDirOverride != nil)
 
@@ -161,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.setPanelVisible(true)
         installKeyMonitor()
+        routerPoller.panelOpened()
     }
 
     // Cocoa coordinates. top above anchorBottom means the panel overlaps the menu bar.
@@ -200,7 +207,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func attend(_ event: AttentionEvent) {
         let decision = AttentionPolicy(defaults: defaults).decide(event, shown: popover.isShown, auto: panelAutoOpened, asking: !store.held.isEmpty)
-        if let sound = decision.sound { play(sound) }
         switch decision.panel {
         case .open(let key, let timed):
             showPanel(attention: key, timed: timed)
@@ -216,11 +222,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .none:
             if event == .emptied { AppLog.write("panel stays shown=\(popover.isShown) auto=\(panelAutoOpened)") }
         }
+        // The sound goes last so the panel never waits on audio.
+        if let sound = decision.sound { play(sound) }
+    }
+
+    // The first play in a process pays the audio device start, so it is paid here and not on the first real alert.
+    private func preloadSounds() {
+        for sound in AttentionSound.allCases { sounds[sound] = NSSound(named: NSSound.Name(sound.rawValue)) }
+        guard let warm = sounds[.done] else { return }
+        DispatchQueue.main.async {
+            let volume = warm.volume
+            warm.volume = 0
+            let started = DispatchTime.now()
+            warm.play()
+            warm.stop()
+            warm.volume = volume
+            AppLog.write("sound warm-up ms=\(Self.milliseconds(since: started))")
+        }
     }
 
     private func play(_ sound: AttentionSound) {
-        let played = NSSound(named: NSSound.Name(sound.rawValue))?.play() ?? false
-        AppLog.write("sound \(sound) \(sound.rawValue) played=\(played)")
+        let started = DispatchTime.now()
+        let cached = sounds[sound]
+        if cached?.isPlaying == true { cached?.stop() }
+        let played = cached?.play() ?? false
+        AppLog.write("sound \(sound) \(sound.rawValue) played=\(played) ms=\(Self.milliseconds(since: started))")
+    }
+
+    private static func milliseconds(since start: DispatchTime) -> Int {
+        Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
     }
 
     private func armHoverClose(_ timed: Bool) {
@@ -454,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         closePanel()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog, defaults: defaults,
+                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
                                        useNewPort: { [weak self] in self?.useNewHookPort() },
                                        settingsFile: HookInstaller.userSettingsFile)))
             window.title = "VibeJump Settings"

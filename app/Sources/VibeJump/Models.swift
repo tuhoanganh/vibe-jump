@@ -284,14 +284,15 @@ struct HostGroup: Identifiable {
         let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
         for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }
-        if cards.contains(where: { $0.host == SessionKey.local }) { order.append(SessionKey.local) }
+        if cards.contains(where: { $0.host == SessionKey.local }) || (includeEmpty && usage[SessionKey.local] != nil) { order.append(SessionKey.local) }
         return order.compactMap { key in
             let info = hosts.first { $0.key == key }
             let mine = cards.filter { $0.host == key }
-            guard !mine.isEmpty || (includeEmpty && snapshotKeys.contains(key)) else { return nil }
+            let meterOnly = key == SessionKey.local && usage[key] != nil
+            guard !mine.isEmpty || (includeEmpty && (snapshotKeys.contains(key) || meterOnly)) else { return nil }
             return HostGroup(
                 key: key,
-                label: info?.label ?? mine.first?.hostLabel ?? key,
+                label: info?.label ?? mine.first?.hostLabel ?? (key == SessionKey.local ? SessionKey.localLabel : key),
                 reachable: info?.reachable ?? true,
                 cards: mine,
                 tunnel: tunnels[key],

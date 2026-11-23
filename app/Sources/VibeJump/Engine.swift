@@ -50,15 +50,12 @@ enum AppLog {
     }
 
     static func write(_ message: String) {
-        let line = "[app \(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
-            FileManager.default.createFile(atPath: path, contents: data)
-        }
+        let line = Array("[app \(ISO8601DateFormatter().string(from: Date()))] \(message)\n".utf8)
+        // Writers on other threads and the engine's `>>` share this file, so each line is one write(2) on an O_APPEND descriptor.
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard fd >= 0 else { return }
+        _ = Darwin.write(fd, line, line.count)
+        close(fd)
     }
 }
 

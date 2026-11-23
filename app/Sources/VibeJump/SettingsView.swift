@@ -6,6 +6,7 @@ struct SettingsView: View {
     let enginePath: String
     @ObservedObject var eventLog: HookEventLog
     let defaults: UserDefaults
+    @ObservedObject var router: RouterUsagePoller
     let useNewPort: () -> Void
     let settingsFile: URL
     @State private var hookStatus: HookInstallStatus = .absent
@@ -14,6 +15,10 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var policy = AttentionPolicy()
+    @State private var routerURL = ""
+    @State private var routerKey = ""
+    @State private var routerError: String?
+    @FocusState private var routerURLFocused: Bool
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -56,6 +61,26 @@ struct SettingsView: View {
             }
             hookServerRow
 
+            Section("OmniRoute quota for This Mac") {
+                TextField("URL", text: $routerURL)
+                    .focused($routerURLFocused)
+                    .onSubmit(commitRouterURL)
+                    .onChange(of: routerURLFocused) { _, focused in if !focused { commitRouterURL() } }
+                SecureField("API key", text: $routerKey)
+                HStack {
+                    Button("Save key", action: saveRouterKey)
+                        .disabled(routerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Remove key") {
+                        router.removeKey()
+                        routerError = nil
+                    }
+                }
+                Text(routerError ?? router.status.message)
+                    .font(.caption).foregroundStyle(routerError == nil ? Color.secondary : Color.red)
+                Text("Create a separate API key in OmniRoute's API key manager and turn on 'allow usage command' for it. VibeJump keeps the key in your login Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             LabeledContent("Log") {
                 Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
             }
@@ -73,6 +98,7 @@ struct SettingsView: View {
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             policy = AttentionPolicy(defaults: defaults)
+            routerURL = defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL
             refreshHookStatus()
         }
     }
@@ -82,6 +108,24 @@ struct SettingsView: View {
             policy[keyPath: path] = $0
             defaults.set($0, forKey: key)
         })
+    }
+
+    private func commitRouterURL() {
+        let typed = routerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed != (defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL) else { return }
+        defaults.set(typed, forKey: RouterUsagePoller.urlKey)
+        routerError = nil
+        router.configurationChanged()
+    }
+
+    private func saveRouterKey() {
+        commitRouterURL()
+        if router.saveKey(routerKey) {
+            routerKey = ""
+            routerError = nil
+        } else {
+            routerError = router.baseURL == nil ? "Enter a valid http or https URL first." : "Could not save the key to the Keychain."
+        }
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {

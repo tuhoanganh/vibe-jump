@@ -22,6 +22,7 @@ extension SelfTest {
         await checkHeldReply(fixtures)
         await checkReadDeadline()
         checkConfig()
+        await checkAppLogAppends()
     }
 
     private static func loadFixtures(_ dir: URL) -> [Fixture] {
@@ -281,5 +282,44 @@ extension SelfTest {
         try? Data("not json".utf8).write(to: URL(fileURLWithPath: file))
         let regenerated = try? HookServerConfig.loadOrCreate(in: dir)
         check("unparseable config is regenerated", regenerated != nil && regenerated != first && mode(file) == 0o600)
+    }
+
+    private static func checkAppLogAppends() async {
+        let dir = tempDir()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("vibe-jump.log").path
+        let previous = getenv("VIBE_JUMP_LOG").map { String(cString: $0) }
+        setenv("VIBE_JUMP_LOG", path, 1)
+        defer {
+            if let previous { setenv("VIBE_JUMP_LOG", previous, 1) } else { unsetenv("VIBE_JUMP_LOG") }
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let threads = 8, perThread = 500
+        let stop = dir.appendingPathComponent("stop").path
+        let engine = Process(), engineOut = Pipe()
+        engine.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        engine.arguments = ["-f", "-c", "i=0; while [[ ! -e $2 ]]; do (( i++ )); print -r -- \"engine $i\" >> $1; done; print $i", "zsh", path, stop]
+        engine.standardOutput = engineOut
+        guard (try? engine.run()) != nil else { check("engine appender starts", false); return }
+        while engine.isRunning && !FileManager.default.fileExists(atPath: path) { usleep(500) }
+        DispatchQueue.concurrentPerform(iterations: threads) { t in
+            for i in 0..<perThread { AppLog.write("concurrent \(t)-\(i)") }
+        }
+        FileManager.default.createFile(atPath: stop, contents: nil)
+        engine.waitUntilExit()
+        let engineLines = Int(String(decoding: engineOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+
+        let lines = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n")
+        let appMessages = lines.compactMap { line in line.firstRange(of: "] concurrent ").map { String(line[$0.upperBound...]) } }
+        let expected = Set((0..<threads).flatMap { t in (0..<perThread).map { "\(t)-\($0)" } })
+        check("concurrent AppLog writes from \(threads) threads keep every line whole",
+              appMessages.count == expected.count && Set(appMessages) == expected,
+              "\(Set(appMessages).intersection(expected).count) of \(expected.count) intact, \(appMessages.count) found")
+        let engineSeen = lines.filter { $0.hasPrefix("engine ") }
+        check("engine >> appends survive concurrent AppLog writes",
+              engineLines > 0 && engineSeen.count == engineLines && Set(engineSeen) == Set((1...engineLines).map { "engine \($0)" }),
+              "\(engineSeen.count) of \(engineLines) the engine wrote")
     }
 }

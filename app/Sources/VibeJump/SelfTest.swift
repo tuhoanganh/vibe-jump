@@ -105,6 +105,7 @@ enum SelfTest {
         checkIndicator()
         await checkReplies(engine)
         await checkUsage(engine)
+        await checkRouterUsage()
         await checkSessionData(engine)
         await checkPanelLayout(engine)
         await checkPanelBehavior(engine)

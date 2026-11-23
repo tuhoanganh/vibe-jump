@@ -113,7 +113,7 @@ private struct SessionListPane: View {
     }
 
     @ViewBuilder private func snapshotContent(_ snapshot: Snapshot) -> some View {
-        if snapshot.hosts.isEmpty && store.cards.isEmpty {
+        if snapshot.hosts.isEmpty && store.groups.isEmpty {
             CenteredMessage(
                 icon: "server.rack",
                 title: "No VMs found.",
@@ -198,7 +198,7 @@ private struct HostHeader: View {
                 Label("unreachable", systemImage: "wifi.slash")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-            } else if group.cards.isEmpty {
+            } else if group.cards.isEmpty && group.key != SessionKey.local {
                 Text("no sessions").font(.caption2).foregroundStyle(.tertiary)
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }

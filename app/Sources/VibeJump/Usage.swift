@@ -2,7 +2,8 @@ import Foundation
 
 struct UsageWindow: Equatable, Sendable {
     let usedPercent: Double
-    let resetsAt: Date
+    /// Nil for a window the router has not started, which counts as live.
+    let resetsAt: Date?
 
     var percent: Int { Int(usedPercent.rounded()) }
     var remaining: Int { 100 - percent }
@@ -56,12 +57,12 @@ enum UsageMeter {
         let label: String, name: String, window: UsageWindow, resetFormat: String
     }
 
-    /// A window whose reset time has passed is stale, so it is not shown.
+    /// A window whose reset time has passed is stale, so it is not shown. One with no reset time is shown.
     private static func shown(_ usage: HostUsage, now: Date) -> [Shown] {
         [usage.fiveHour.map { Shown(label: "5h", name: "5-hour", window: $0, resetFormat: "HH:mm") },
          usage.sevenDay.map { Shown(label: "7d", name: "7-day", window: $0, resetFormat: "EEE HH:mm") }]
             .compactMap { $0 }
-            .filter { $0.window.resetsAt > now }
+            .filter { $0.window.resetsAt.map { $0 > now } ?? true }
     }
 
     static func text(_ usage: HostUsage, now: Date) -> String? {
@@ -79,7 +80,8 @@ enum UsageMeter {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = item.resetFormat
-            return "\(item.name) limit \(item.window.remaining)% left, resets \(formatter.string(from: item.window.resetsAt))."
+            let reset = item.window.resetsAt.map { ", resets \(formatter.string(from: $0))" } ?? ""
+            return "\(item.name) limit \(item.window.remaining)% left\(reset)."
         }.joined(separator: " ")
     }
 }
