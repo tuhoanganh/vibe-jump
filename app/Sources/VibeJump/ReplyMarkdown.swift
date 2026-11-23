@@ -352,7 +352,11 @@ struct ReplyMarkdownView: View {
         Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
             GridRow {
                 ForEach(header.indices, id: \.self) { c in
-                    cell(header[c], header: true).background(Color.primary.opacity(0.08))
+                    // A cell keeps its own height, so fill the row height or a one-line header leaves a gap beside a wrapped one.
+                    cell(header[c], header: true)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background(Color.primary.opacity(0.08))
+                        .reportFrame("table-header:\(c)")
                 }
             }
             ForEach(rows.indices, id: \.self) { r in

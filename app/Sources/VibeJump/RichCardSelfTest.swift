@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 extension SelfTest {
     struct RichFixture {
@@ -18,12 +19,12 @@ extension SelfTest {
 
     This was attempt 3 of run 98765: https://example.com/ci/runs/98765. The `publish_package` job was skipped because it only runs after a merge.
 
-    | Stage | Last attempt | This run |
-    |---|---|---|
-    | `unit_tests` | failed on a timeout | ✅ 4 minutes |
-    | `build_image` | failed on a missing secret | ✅ **6 minutes** (fix from change 41) |
-    | `lint` | skipped | ✅ |
-    | docs, api, worker | ✅ | ✅ |
+    | Stage | Result of the last attempt | `max_retries` | Duration of this run |
+    |---|---|---|---|
+    | `unit_tests` | failed on a timeout | 2 | ✅ 4 minutes |
+    | `build_image` | failed on a missing secret | 1 | ✅ **6 minutes** (fix from change 41) |
+    | `lint` | skipped | 0 | ✅ |
+    | docs, api, worker | ✅ | 0 | ✅ |
 
     Next steps:
 
@@ -31,6 +32,13 @@ extension SelfTest {
     - rerun `publish_package` after the merge
     - confirm the release notes list change 41
     - close the follow-up ticket once the tag exists
+
+    The last attempt failed with this log:
+
+    ```
+    error: secret REGISTRY_TOKEN is not set for job build_image
+    hint: add it to the project secrets and rerun the job
+    ```
 
     Nothing else is blocking, and no stage needs another retry before the merge.
     """
@@ -88,7 +96,9 @@ extension SelfTest {
         try? await Task.sleep(for: .milliseconds(400))
         let box = frames.frames["reply-box"]
         check("an expanded done card shows a reply box taller than its header while another card is selected", store.selection == fixture.top && (box?.height ?? 0) > 100, "\(String(describing: box)) selection \(String(describing: store.selection))")
-        check("the reply box is capped near 300 points plus its header", (box?.height ?? .infinity) <= ReplyBox.maxHeight + 60, "\(String(describing: box))")
+        let alone = NSHostingView(rootView: ReplyBox(prompt: card(fixture.done)?.promptLine, status: "Done", text: richReply).frame(width: box?.width ?? 0)).fittingSize
+        check("an expanded reply shows in full inside the list, as tall as the box laid out alone", box.map { abs($0.height - alone.height) <= 1 } == true,
+              "in the list \(String(describing: box?.height)), alone \(alone.height)")
         check("the reply box spans most of the 560-point panel", (box?.width ?? 0) > 440, "\(String(describing: box))")
         check("the done card shows its model badge, target badge and archive button",
               ["badge-model", "badge-target", "archive"].allSatisfy { (frames.frames["\($0):\(fixture.done)"]?.height ?? 0) > 0 }, "\(frames.frames.keys.sorted())")
@@ -157,12 +167,14 @@ extension SelfTest {
         store.selection = fixture.top
         try? await Task.sleep(for: .milliseconds(500))
         let liveBox = frames.frames["reply-box"]
-        let scrollers = findViews(ReplyScrollView.self, in: window.contentView)
-        let scroller = scrollers.first?.verticalScroller
-        check("an overflowing reply shows a legacy vertical scroller that never hides",
-              scrollers.count == 1 && scrollers[0].hasVerticalScroller && scrollers[0].scrollerStyle == .legacy && !scrollers[0].autohidesScrollers
-              && scroller.map { !$0.isHidden && $0.frame.width > 8 && $0.frame.height > 40 } == true,
-              "\(scrollers.count) scroll views, scroller \(String(describing: scroller?.frame))")
+        let viewport = frames.frames["viewport"]
+        let scrolling = findViews(NSScrollView.self, in: window.contentView).filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 1 }
+        let list = scrolling.first, bar = list?.verticalScroller
+        check("the overflowing list is the only vertical scroller and shows a legacy bar while the system prefers overlay scrollers",
+              NSScroller.preferredScrollerStyle == .overlay && viewport?.height == PanelView.listCap && scrolling.count == 1
+              && list?.scrollerStyle == .legacy && bar.map { !$0.isHidden && $0.frame.width > 8 && $0.frame.height > 40 } == true,
+              "preferred \(NSScroller.preferredScrollerStyle == .overlay ? "overlay" : "legacy"), viewport \(String(describing: viewport)), \(scrolling.count) overflowing scroll views, "
+              + "list \(list.map { $0.scrollerStyle == .legacy ? "legacy" : "overlay" } ?? "none"), bar \(String(describing: bar?.frame)) hidden \(String(describing: bar?.isHidden))")
         check("the reply box fill is opaque", NSColor(ReplyBox.fill).alphaComponent == 1)
         if let box = liveBox, let title = frames.frames["title:\(fixture.done)"] {
             func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
@@ -186,6 +198,38 @@ extension SelfTest {
             store.selection = fixture.top
         } else {
             check("the title and reply box report frames for the tint check", false)
+        }
+        if let list, let viewport, let document = list.documentView {
+            func scroll(to y: CGFloat) async {
+                list.contentView.scroll(to: NSPoint(x: 0, y: y))
+                list.reflectScrolledClipView(list.contentView)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            func title() -> CGRect? { frames.frames["title:\(fixture.done)"] }
+            if !store.expanded.contains(fixture.done) { store.toggleExpanded(fixture.done) }
+            store.selection = fixture.top
+            try? await Task.sleep(for: .milliseconds(300))
+            await scroll(to: 0)
+            let shown = title()
+            store.selection = fixture.done
+            try? await Task.sleep(for: .milliseconds(400))
+            check("selecting a card whose header shows leaves the list still while its reply runs past the bottom",
+                  shown.map(viewport.contains) == true && (frames.frames["reply-box"].map { $0.maxY > viewport.maxY } ?? false) && title() == shown && list.contentView.bounds.minY == 0,
+                  "title \(String(describing: shown)) then \(String(describing: title())), offset \(list.contentView.bounds.minY), viewport \(viewport)")
+            store.selection = fixture.top
+            try? await Task.sleep(for: .milliseconds(300))
+            await scroll(to: document.frame.height - list.contentView.bounds.height)
+            let hidden = title()
+            store.selection = fixture.done
+            try? await Task.sleep(for: .milliseconds(400))
+            let card = frames.frames["reply-box"].flatMap { reply in title().map { reply.maxY - $0.minY } } ?? 0
+            check("selecting an expanded card taller than the list from below brings its header into view",
+                  card > viewport.height + 40 && hidden.map(viewport.contains) == false && title().map(viewport.contains) == true,
+                  "card \(Int(card)) tall, title \(String(describing: hidden)) then \(String(describing: title())), viewport \(viewport)")
+            store.selection = fixture.top
+            await scroll(to: 0)
+        } else {
+            check("the list scroll view and viewport are found for the selection checks", false)
         }
         let collapsed = await richStore(engine, expanded: false)
         defer { collapsed.store.answer(collapsed.heldKey, .deny) }
@@ -214,8 +258,9 @@ extension SelfTest {
         let (shortWindow, _) = await hostPanel(short.store, frames: shortFrames)
         try? await Task.sleep(for: .milliseconds(400))
         check("a short reply leaves a small box without empty space", (0..<120).contains(shortFrames.frames["reply-box"]?.height ?? .infinity), "\(String(describing: shortFrames.frames["reply-box"]))")
-        let fits = findViews(ReplyScrollView.self, in: shortWindow.contentView).first
-        check("a reply that fits shows no scroller", fits != nil && fits?.hasVerticalScroller == false, "\(String(describing: fits?.hasVerticalScroller))")
+        let fits = findViews(NSScrollView.self, in: shortWindow.contentView)
+        check("a list that fits shows no scroller", (shortFrames.frames["viewport"]?.height ?? .infinity) < PanelView.listCap && fits.count == 1 && fits[0].verticalScroller?.isHidden != false,
+              "viewport \(String(describing: shortFrames.frames["viewport"])), \(fits.count) scroll views, hidden \(String(describing: fits.first?.verticalScroller?.isHidden))")
         shortWindow.orderOut(nil)
     }
 }

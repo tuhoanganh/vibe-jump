@@ -16,6 +16,12 @@ extension SelfTest {
     | web, worker, radius | ✅ | ✅ |
     """
 
+    private static let wrappingHeader = """
+    | Stage | Result of the last attempt | `max_retries` | Duration of this run |
+    |---|---|---|---|
+    | `unit_tests` | failed on a timeout | 2 | ✅ 4 minutes |
+    """
+
     static func checkReplyMarkdown() async {
         checkMarkdownBlocks()
         checkMarkdownInline()
@@ -106,12 +112,13 @@ extension SelfTest {
     }
 
     private static func checkMarkdownRender() async {
-        func render(_ width: CGFloat, dark: Bool) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
-            let hosting = NSHostingView(rootView: ReplyMarkdownView(text: markdownSample)
+        func render(_ width: CGFloat, dark: Bool, text: String? = nil, frames: FrameLog? = nil) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
+            let hosting = NSHostingView(rootView: ReplyMarkdownView(text: text ?? markdownSample)
                 .padding(12)
                 .frame(width: width)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, dark ? .dark : .light))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.frameLog, frames))
             hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
             window.contentView = hosting
@@ -133,6 +140,18 @@ extension SelfTest {
         check("the sample fits a 520-point width", narrow.size.width <= 520, "\(narrow.size)")
         check("table cells wrap at 520 points instead of widening the view", narrow.size.height > wide.size.height, "narrow \(narrow.size.height), wide \(wide.size.height)")
         wide.window.orderOut(nil)
+
+        let mixed = FrameLog(), plain = FrameLog()
+        let mixedShot = await render(484, dark: false, text: wrappingHeader, frames: mixed)
+        let plainShot = await render(484, dark: false, text: "| a | b |\n|---|---|\n| 1 | 2 |", frames: plain)
+        let fills = (0..<4).compactMap { mixed.frames["table-header:\($0)"] }
+        let oneLine = plain.frames["table-header:0"]?.height ?? 0
+        check("every header cell fills the whole header row when one header wraps to two lines",
+              fills.count == 4 && (fills.map(\.height).max() ?? 0) > oneLine + 8
+              && fills.allSatisfy { abs($0.minY - fills[0].minY) < 0.5 && abs($0.height - fills[0].height) < 0.5 },
+              "fills \(fills.map { "y \(Int($0.minY)) h \(Int($0.height))" }), one-line header \(Int(oneLine))")
+        mixedShot.window.orderOut(nil)
+        plainShot.window.orderOut(nil)
 
         if let dir = ProcessInfo.processInfo.environment["VJ_RENDER_DIR"] {
             let dark = await render(520, dark: true)

@@ -40,6 +40,26 @@ private struct CappedHeight: Layout {
     }
 }
 
+/// Switches the enclosing ScrollView to the legacy scroller. The system's overlay scroller, the default with Automatic scroll bars and a trackpad, stays hidden until the user scrolls; the legacy one shows whenever the list overflows.
+private struct LegacyScroller: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            enclosingScrollView?.scrollerStyle = .legacy
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
+/// Scrolling to a whole card would show the bottom of a tall expanded reply rather than the selected header.
+private struct CardHeader: Hashable {
+    let id: SessionCard.ID
+}
+
 private struct SessionListPane: View {
     @ObservedObject var store: SessionStore
     @FocusState private var searchFocused: Bool
@@ -147,7 +167,6 @@ private struct SessionListPane: View {
                                     onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
                                     onTyping: { store.answerFieldFocused = $0 }
                                 )
-                                .id(card.id)
                                 .contextMenu {
                                     switch card.target {
                                     case .pane(let session):
@@ -166,15 +185,16 @@ private struct SessionListPane: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    .background(LegacyScroller())
                 }
                 .reportFrame("viewport")
                 .onChange(of: store.selection) { _, id in
-                    if let id { proxy.scrollTo(id) }
+                    if let id { proxy.scrollTo(CardHeader(id: id)) }
                 }
                 .task(id: store.scrollRequest) {
                     guard let request = store.scrollRequest else { return }
                     await Task.yield()
-                    proxy.scrollTo(request.id, anchor: .top)
+                    proxy.scrollTo(CardHeader(id: request.id), anchor: .top)
                 }
               }
             }
@@ -345,6 +365,7 @@ private struct SessionCardView: View {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
             )
+            .id(CardHeader(id: card.id))
             if isExpanded, canExpand, let full = card.fullReply {
                 ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
                     .padding(.leading, 10 + inset)

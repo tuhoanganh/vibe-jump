@@ -5,6 +5,9 @@ if let flag = CommandLine.arguments.firstIndex(of: "--hooks") {
 }
 
 if CommandLine.arguments.contains("--selftest") {
+    // Overlay scrollers, as with Automatic scroll bars on a trackpad, whether or not a mouse is attached; the scroller checks need that worst case.
+    let given = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+    UserDefaults.standard.setVolatileDomain(given.merging(["AppleShowScrollBars": "WhenScrolling"]) { given, _ in given }, forName: UserDefaults.argumentDomain)
     MainActor.assumeIsolated {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
