@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if Self.supportDirOverride == nil { hotkey.register() }
         store.start()
         startHookServer()
-        HookInstaller.upgradeIfStale(isTestInstance: Self.supportDirOverride != nil)
+        HookInstaller.upgradeIfStale(supportDir: supportDir, isTestInstance: Self.supportDirOverride != nil)
 
         let args = CommandLine.arguments
         let snapshotPath = args.firstIndex(of: "--event-log-snapshot").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
@@ -400,8 +400,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 return await store.reply(to: request)
             },
-            statusline: { usage, host in
-                await MainActor.run { store.applyUsage(usage, host: host) }
+            statusline: { post in
+                await MainActor.run { store.applyStatusline(post) }
             },
             onReject: { rejection, method, path in
                 Task { @MainActor in log.record(rejection: rejection, method: method, path: path) }

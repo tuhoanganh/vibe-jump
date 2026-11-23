@@ -11,6 +11,7 @@ extension SelfTest {
         await checkBackgroundCards(engine)
         await checkPanelSnapshot(engine)
         await checkCardClicks(engine)
+        await checkRichCards(engine)
     }
 
     static func loadedStore(_ engine: Engine) async -> SessionStore {
@@ -273,7 +274,7 @@ extension SelfTest {
         }
         let elapsed = Date().timeIntervalSince(start)
         let png = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data())
-        check("panel snapshot writes the PNG and a summary line with the new status within 1 s", seen != nil && elapsed < 1 && (png?.pixelsWide ?? 0) >= 420,
+        check("panel snapshot writes the PNG and a summary line with the new status within 1 s", seen != nil && elapsed < 1 && (png?.pixelsWide ?? 0) >= Int(PanelView.width),
               "elapsed \(elapsed) lines \(lines.all) width \(png?.pixelsWide ?? 0)")
         check("panel snapshot summary lists one entry per card", seen?.hasPrefix("panel snapshot: 192.0.2.10 my-project working; 192.0.2.10 infra-2 needs approval · Bash; 192.0.2.11 a-very-long") == true, seen ?? "")
         try? await Task.sleep(for: .milliseconds(500))
@@ -365,7 +366,9 @@ extension SelfTest {
                 print("wrote \(file) \(Int(size.width))x\(Int(size.height)) statuses: \(store.filtered.map { $0.status.label }.joined(separator: ", "))")
             }
         }
-        for (name, store, dark) in [("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
+        let rich = await richStore(engine)
+        defer { rich.store.answer(rich.heldKey, .deny) }
+        for (name, store, dark) in [("cards-rich", rich.store, false), ("cards-rich-dark", rich.store, true), ("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
             guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { continue }
             let file = "\(prefix)-\(name).png"
             try? data.write(to: URL(fileURLWithPath: file))

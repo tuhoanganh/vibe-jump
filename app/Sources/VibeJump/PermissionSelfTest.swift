@@ -211,13 +211,15 @@ extension SelfTest {
         store.query = "infra"
         store.resetForOpen()
         store.query = "infra"
-        let (window, size) = await hostPanel(store)
+        let frames = FrameLog()
+        let (window, size) = await hostPanel(store, frames: frames)
         defer { window.orderOut(nil) }
 
         var presses = 0
         var landed = NSPoint.zero
-        for (x, y) in [(392, 112), (392, 106), (392, 118), (384, 112), (400, 112)] as [(CGFloat, CGFloat)] {
-            landed = NSPoint(x: x, y: size.height - y)
+        let allow = frames.frames["allow"] ?? .zero
+        for (dx, dy) in [(0, 0), (0, -6), (0, 6), (-8, 0), (8, 0)] as [(CGFloat, CGFloat)] {
+            landed = NSPoint(x: allow.midX + dx, y: size.height - allow.midY - dy)
             press(window, at: landed)
             presses += 1
             if await waitFor(seconds: 0.3, { store.held.isEmpty }) {
@@ -352,7 +354,7 @@ extension SelfTest {
             return file
         }
         var lines: [String] = []
-        func upgrade(_ file: URL, test: Bool = false) -> Bool { HookInstaller.upgradeIfStale(file: file, isTestInstance: test) { lines.append($0) } }
+        func upgrade(_ file: URL, test: Bool = false) -> Bool { HookInstaller.upgradeIfStale(file: file, supportDir: dir.appendingPathComponent("VibeJump"), isTestInstance: test) { lines.append($0) } }
 
         let legacy = legacySettings()?.rendered() ?? ""
         let stale = write("stale.json", legacy)

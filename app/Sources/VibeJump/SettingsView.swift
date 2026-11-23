@@ -121,7 +121,9 @@ struct SettingsView: View {
 
     private func setHooks(_ enabled: Bool) {
         do {
-            let result = try HookInstaller.apply(enabled ? HookInstaller.installing(into:) : HookInstaller.uninstalling(from:), to: settingsFile)
+            let supportDir = AppDelegate.supportDir
+            let result = enabled ? try HookInstaller.installAll(into: settingsFile, supportDir: supportDir)
+                                 : try HookInstaller.uninstallAll(from: settingsFile, supportDir: supportDir)
             hookBackup = result.backup?.lastPathComponent
             hookError = nil
         } catch {

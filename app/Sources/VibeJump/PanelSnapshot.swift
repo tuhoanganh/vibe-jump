@@ -12,7 +12,7 @@ enum PanelRender {
             .environment(\.questionDraftSeed, seed)
             .environment(\.frameLog, frames))
         hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 100),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 100),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = hosting
         return (window, hosting)

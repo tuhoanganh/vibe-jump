@@ -157,7 +157,7 @@ extension SelfTest {
         return condition()
     }
 
-    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, statusline: @escaping StatuslineHandler = { _, _ in },
+    static func startServer(dir: URL, log: HookEventLog, handler: @escaping HookHandler, statusline: @escaping StatuslineHandler = { _ in },
                             readDeadline: TimeInterval = 10, tunnels: TunnelTokens = TunnelTokens()) async -> (HookServer, HookServerConfig)? {
         guard let config = try? HookServerConfig.loadOrCreate(in: dir) else { return nil }
         let server = HookServer(config: config, tunnels: tunnels, handler: handler, statusline: statusline,

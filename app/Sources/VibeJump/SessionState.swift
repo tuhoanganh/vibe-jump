@@ -183,6 +183,9 @@ struct LiveSession: Equatable, Identifiable {
     var transcriptPath: String
     var phase: SessionPhase
     var lastEventAt: Date
+    var lastPrompt: String? = nil
+    var model: String? = nil
+    var effort: String? = nil
 
     var id: SessionKey { key }
 }
@@ -199,6 +202,7 @@ struct PhaseChange {
 }
 
 struct SessionTable {
+    static let promptCap = 2000
     private(set) var records: [SessionKey: LiveSession] = [:]
 
     @discardableResult
@@ -213,10 +217,26 @@ struct SessionTable {
         record.cwd = request.event.cwd
         record.transcriptPath = request.event.transcriptPath
         record.lastEventAt = request.receivedAt
+        switch request.event.kind {
+        case .userPromptSubmit(let prompt): record.lastPrompt = String(prompt.prefix(Self.promptCap))
+        case .sessionStart: record.lastPrompt = nil
+        default: break
+        }
+        if let effort = request.event.effort { record.effort = effort }
         if let place = SessionPlace(source: request.source) { record.place = place }
         if let pid = request.source.pid { record.pid = pid }
         records[key] = record
         return old == record.phase ? nil : PhaseChange(key: key, old: old, new: record.phase)
+    }
+
+    /// A post for a session with no record yet is dropped. The next statusLine refresh brings the same facts again.
+    mutating func applyMeta(_ meta: SessionMeta, host: String) {
+        let key = SessionKey(host: host, sessionId: meta.sessionId)
+        guard let record = records[key] else { return }
+        var updated = record
+        if let model = meta.model { updated.model = model }
+        if let effort = meta.effort { updated.effort = effort }
+        if updated != record { records[key] = updated }
     }
 
     @discardableResult

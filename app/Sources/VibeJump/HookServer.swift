@@ -8,7 +8,7 @@ enum HookReply: Sendable {
 }
 
 typealias HookHandler = @Sendable (HookRequest) async -> HookReply
-typealias StatuslineHandler = @Sendable (_ usage: HostUsage, _ host: String) async -> Void
+typealias StatuslineHandler = @Sendable (StatuslinePost) async -> Void
 typealias HookRejectHandler = @Sendable (HookRejection, _ method: String, _ path: String) -> Void
 
 enum HookServerState: Equatable, Sendable {
@@ -35,7 +35,7 @@ final class HookServer: @unchecked Sendable {
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
     init(config: HookServerConfig, tunnels: TunnelTokens, handler: @escaping HookHandler,
-         statusline: @escaping StatuslineHandler = { _, _ in }, onReject: @escaping HookRejectHandler,
+         statusline: @escaping StatuslineHandler = { _ in }, onReject: @escaping HookRejectHandler,
          onState: @escaping @Sendable (HookServerState) -> Void, readDeadline: TimeInterval = 10) {
         self.readDeadline = readDeadline
         self.config = config
@@ -106,7 +106,7 @@ final class HookServer: @unchecked Sendable {
             let body = try await readBody(connection, already: head.body, length: length)
             deadline.cancel()
             if isStatusline {
-                if let (host, usage) = HookGate.decodeStatusline(body: body, origin: origin) { await statusline(usage, host) }
+                if let post = HookGate.decodeStatusline(body: body, origin: origin) { await statusline(post) }
                 await respond(connection, status: 200, body: Data())
                 return
             }

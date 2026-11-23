@@ -104,6 +104,7 @@ struct HookEvent: Equatable, Sendable {
     let cwd: String
     let transcriptPath: String
     let permissionMode: String?
+    var effort: String? = nil
     let kind: HookEventKind
 }
 
@@ -126,6 +127,13 @@ enum HookDecodeError: Error, Equatable {
         case .missing(let field): "missing field \(field)"
         case .wrongType(let field): "field \(field) has the wrong type"
         }
+    }
+}
+
+extension Dictionary where Key == String, Value == JSONValue {
+    func nestedString(_ key: String, _ field: String) -> String? {
+        if case .object(let inner)? = self[key], case .string(let s)? = inner[field] { return s }
+        return nil
     }
 }
 
@@ -179,6 +187,7 @@ extension HookEvent {
         let common = (try body.string("session_id"), try body.string("cwd"), try body.string("transcript_path"))
         let kind = try kinds[name]?(body) ?? .unrecognized(name: name)
         return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
-                         permissionMode: body.optString("permission_mode"), kind: kind)
+                         permissionMode: body.optString("permission_mode"),
+                         effort: body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized), kind: kind)
     }
 }

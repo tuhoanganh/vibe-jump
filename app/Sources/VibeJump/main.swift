@@ -1,7 +1,7 @@
 import AppKit
 
 if let flag = CommandLine.arguments.firstIndex(of: "--hooks") {
-    exit(HookInstaller.runCommandLine(Array(CommandLine.arguments[(flag + 1)...])))
+    exit(HookInstaller.runCommandLine(Array(CommandLine.arguments[(flag + 1)...]), supportDir: MainActor.assumeIsolated { AppDelegate.supportDir }))
 }
 
 if CommandLine.arguments.contains("--selftest") {

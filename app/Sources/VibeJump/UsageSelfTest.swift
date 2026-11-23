@@ -116,8 +116,8 @@ extension SelfTest {
         guard let (server, config) = await startServer(dir: dir, log: log, handler: { request in
             await MainActor.run { log.record(request); store.apply(request) }
             return .empty
-        }, statusline: { usage, host in
-            await MainActor.run { store.applyUsage(usage, host: host) }
+        }, statusline: { post in
+            await MainActor.run { store.applyStatusline(post) }
         }, tunnels: tokens) else { check("usage server starts", false); return }
         defer { server.stop() }
         try? HookInstaller.writeCurlConfig(config, in: home.appendingPathComponent("Library/Application Support/VibeJump"))

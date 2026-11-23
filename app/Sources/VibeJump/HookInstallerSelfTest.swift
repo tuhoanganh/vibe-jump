@@ -197,6 +197,8 @@ extension SelfTest {
         checkCurlConfig()
         await checkHookShell()
         checkPortReplacement()
+        checkStatuslineWrap()
+        await checkStatuslineScript()
     }
 
     private static func checkInstalledCommand() {
@@ -303,5 +305,176 @@ extension SelfTest {
         let file = dir.appendingPathComponent(HookServerConfig.fileName)
         check("port replacement picks a new port, keeps the token and writes 0600",
               next.port != first.port && next.token == first.token && mode(file) == 0o600 && (try? HookServerConfig.loadOrCreate(in: dir)) == next)
+    }
+
+    private static let islandSettings = #"""
+    {
+      "env": {
+        "K": "v"
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "/x/vibe-island-statusline-chain",
+        "padding": 0,
+        "refreshInterval": 5
+      },
+      "model": "x"
+    }
+
+    """#
+
+    private static func checkStatuslineWrap() {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default
+        let support = dir.appendingPathComponent("Application Support/VibeJump")
+        let file = dir.appendingPathComponent("settings.json")
+        let nextFile = support.appendingPathComponent(HookInstaller.statuslineNextName)
+        let scriptFile = support.appendingPathComponent(HookInstaller.statuslineScriptName)
+        guard let ours = try? HookInstaller.statuslineCommand(in: support) else { check("statusline command builds", false); return }
+        func baks() -> [URL] { ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "bak" } }
+        func put(_ text: String) { try? fm.createDirectory(at: dir, withIntermediateDirectories: true); fm.createFile(atPath: file.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) }
+        func text() -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "" }
+        func line(_ json: OrderedJSON?) -> OrderedJSON? { json?["statusLine"] }
+        func current() -> OrderedJSON? { try? HookInstaller.settings(ofFile: file) ?? nil }
+        func next() -> String? { try? String(contentsOf: nextFile, encoding: .utf8) }
+
+        check("the statusLine command quotes the support directory path that holds a space",
+              ours == "sh \"\(support.path)/statusline.sh\"" && ours.contains(HookInstaller.statuslineMarker) && ours.contains(" Support/"))
+
+        put(islandSettings)
+        let wrapped = try? HookInstaller.installAll(into: file, supportDir: support)
+        let keys = line(current())?.members?.map(\.key)
+        check("wrapping a Vibe Island statusLine keeps its other keys and swaps only the command",
+              wrapped?.changed == true && keys == ["type", "command", "padding", "refreshInterval"] && line(current())?["command"]?.stringValue == ours
+                  && line(current())?["padding"] == .number("0") && line(current())?["refreshInterval"] == .number("5"))
+        check("the original command is saved exactly in a 0600 next file and the script is 0755",
+              next() == "/x/vibe-island-statusline-chain" && mode(nextFile) == 0o600 && mode(scriptFile) == 0o755 && (try? String(contentsOf: scriptFile, encoding: .utf8)) == HookInstaller.statuslineScript)
+        check("one backup holds the original bytes and the hooks were installed in the same write",
+              baks().count == 1 && wrapped?.backup.flatMap { try? String(contentsOf: $0, encoding: .utf8) } == islandSettings && (try? HookInstaller.status(ofFile: file)) == .current)
+
+        let second = try? HookInstaller.installAll(into: file, supportDir: support)
+        check("running install again changes nothing and makes no new backup", second?.changed == false && second?.backup == nil && baks().count == 1 && next() == "/x/vibe-island-statusline-chain")
+        check("a wrapped statusLine is never wrapped again and its own command is never saved as next",
+              current().map { HookInstaller.wrappingStatusline($0, command: ours).next == nil } == true
+                  && HookInstaller.statuslineState(of: current() ?? .null, command: ours) == .wrapped)
+        let other = parsed("{\"statusLine\":{\"type\":\"command\",\"command\":\"sh \\\"/elsewhere/VibeJump/statusline.sh\\\"\"}}") ?? .null
+        check("another VibeJump wrapper path counts as ours", HookInstaller.statuslineState(of: other, command: ours) == .wrapped && HookInstaller.wrappingStatusline(other, command: ours).next == nil)
+
+        let removed = try? HookInstaller.uninstallAll(from: file, supportDir: support)
+        check("uninstall restores the exact original bytes and removes the script and next file",
+              removed?.changed == true && text() == islandSettings && !fm.fileExists(atPath: nextFile.path) && !fm.fileExists(atPath: scriptFile.path))
+
+        _ = try? HookInstaller.installAll(into: file, supportDir: support)
+        put(text().replacingOccurrences(of: ours.replacingOccurrences(of: "\"", with: "\\\""), with: "/y/island-v2"))
+        check("a rewritten statusLine reads as unwrapped", HookInstaller.statuslineState(of: current() ?? .null, command: ours) == .unwrapped && (try? HookInstaller.status(ofFile: file)) == .current)
+        var lines: [String] = []
+        let skipped = HookInstaller.upgradeIfStale(file: file, supportDir: support, isTestInstance: true) { lines.append($0) }
+        check("upgrade on launch leaves the rewritten statusLine alone for a test instance", !skipped && lines.isEmpty && line(current())?["command"]?.stringValue == "/y/island-v2")
+        let before = baks().count
+        let upgraded = HookInstaller.upgradeIfStale(file: file, supportDir: support, isTestInstance: false) { lines.append($0) }
+        check("upgrade on launch re-wraps it with the new command saved and one new backup",
+              upgraded && line(current())?["command"]?.stringValue == ours && next() == "/y/island-v2" && baks().count == before + 1 && lines.count == 1 && line(current())?["padding"] == .number("0"))
+        check("upgrade on launch then leaves a wrapped install alone", !HookInstaller.upgradeIfStale(file: file, supportDir: support, isTestInstance: false) { lines.append($0) } && baks().count == before + 1)
+        let off = dir.appendingPathComponent("hooks-off.json")
+        try? Data(islandSettings.utf8).write(to: off)
+        check("upgrade on launch does not wrap while the hooks are off",
+              !HookInstaller.upgradeIfStale(file: off, supportDir: support, isTestInstance: false) && (try? String(contentsOf: off, encoding: .utf8)) == islandSettings)
+        _ = try? HookInstaller.uninstallAll(from: file, supportDir: support)
+        check("uninstall after a re-wrap restores the rewritten command", line(current())?["command"]?.stringValue == "/y/island-v2" && (try? HookInstaller.status(ofFile: file)) == .absent)
+
+        let bare = "{\n  \"model\": \"x\"\n}\n"
+        put(bare)
+        _ = try? HookInstaller.installAll(into: file, supportDir: support)
+        check("an absent statusLine is added with an empty next",
+              line(current())?.members?.map(\.key) == ["type", "command"] && line(current())?["command"]?.stringValue == ours && next() == "")
+        _ = try? HookInstaller.uninstallAll(from: file, supportDir: support)
+        check("uninstall removes the added statusLine and restores the original bytes", text() == bare && !fm.fileExists(atPath: nextFile.path))
+
+        for (label, shape) in [("a string", "\"statusLine\": \"echo hi\""), ("a non-command type", "\"statusLine\": {\n    \"type\": \"static\",\n    \"text\": \"x\"\n  }"),
+                               ("an empty command", "\"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"  \"\n  }")] {
+            let odd = "{\n  \"model\": \"x\",\n  \(shape)\n}\n"
+            put(odd)
+            try? fm.removeItem(at: nextFile)
+            _ = try? HookInstaller.installAll(into: file, supportDir: support)
+            let settings = current() ?? .null
+            check("a statusLine that is \(label) is skipped while the hooks still install",
+                  HookInstaller.statuslineState(of: settings, command: ours) == .unsupported && settings["statusLine"] == (parsed(odd)?["statusLine"]) && !fm.fileExists(atPath: nextFile.path)
+                      && HookInstaller.status(of: settings) == .current)
+            _ = try? HookInstaller.uninstallAll(from: file, supportDir: support)
+            check("uninstall after skipping \(label) restores the original bytes", text() == odd)
+        }
+
+        let slash = dir.appendingPathComponent("a\"b")
+        check("a support path that cannot be quoted is refused", (try? HookInstaller.statuslineCommand(in: slash)) == nil)
+    }
+
+    private static func runWrapper(command: String, input: String) async -> ShellResult? {
+        await withCheckedContinuation { continuation in
+            let process = Process()
+            let (stdin, stdout, stderr) = (Pipe(), Pipe(), Pipe())
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            process.environment = ["PATH": "/usr/bin:/bin"]
+            process.standardInput = stdin
+            process.standardOutput = stdout
+            process.standardError = stderr
+            process.terminationHandler = { finished in
+                continuation.resume(returning: ShellResult(status: finished.terminationStatus,
+                                                           out: stdout.fileHandleForReading.readDataToEndOfFile(),
+                                                           err: stderr.fileHandleForReading.readDataToEndOfFile()))
+            }
+            do { try process.run() } catch { continuation.resume(returning: nil); return }
+            try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
+    }
+
+    private static func checkStatuslineScript() async {
+        let root = tempDir(), serverDir = tempDir()
+        defer { for url in [root, serverDir] { try? FileManager.default.removeItem(at: url) } }
+        let support = root.appendingPathComponent("Application Support/VibeJump")
+        guard let command = try? HookInstaller.statuslineCommand(in: support), (try? HookInstaller.writeStatuslineScript(in: support)) != nil else {
+            check("wrapper script is written", false); return
+        }
+        let input = "{\"session_id\":\"w1\",\"model\":{\"display_name\":\"Opus 5.5\"}}\n\n"
+        func setNext(_ text: String?) {
+            let url = support.appendingPathComponent(HookInstaller.statuslineNextName)
+            if let text { try? Data(text.utf8).write(to: url) } else { try? FileManager.default.removeItem(at: url) }
+        }
+
+        setNext("printf 'LINE:'; cat")
+        let bare = await runWrapper(command: command, input: input)
+        check("with no hook.curlrc the wrapper still prints the next command's output on the exact input and exits 0",
+              bare?.status == 0 && bare.map { String(decoding: $0.out, as: UTF8.self) } == "LINE:" + input && bare?.err.isEmpty == true)
+
+        var posts = 0
+        var seen: [SessionMeta] = []
+        guard let (server, config) = await startServer(dir: serverDir, log: HookEventLog(), handler: { _ in .empty }, statusline: { post in
+            await MainActor.run { posts += 1; if let meta = post.meta { seen.append(meta) } }
+        }) else { check("wrapper test server starts", false); return }
+        defer { server.stop() }
+        try? HookInstaller.writeCurlConfig(config, in: support)
+        let live = await runWrapper(command: command, input: input)
+        check("with a live app the wrapper prints the same output and exits 0", live?.status == 0 && live.map { String(decoding: $0.out, as: UTF8.self) } == "LINE:" + input)
+        let reached = await waitFor(seconds: 5) { posts >= 1 }
+        try? await Task.sleep(for: .milliseconds(300))
+        check("it posts exactly once with the statusline header", reached && posts == 1 && seen == [SessionMeta(sessionId: "w1", model: "Opus 5.5", effort: nil)], "\(posts) \(seen)")
+
+        setNext(nil)
+        let none = await runWrapper(command: command, input: input)
+        check("with no next command the wrapper prints nothing and exits 0", none?.status == 0 && none?.out.isEmpty == true)
+        setNext("exit 7")
+        let failing = await runWrapper(command: command, input: input)
+        check("a failing next command does not change the exit status", failing?.status == 0)
+
+        let deadDir = tempDir()
+        defer { try? FileManager.default.removeItem(at: deadDir) }
+        if let dead = try? HookServerConfig.loadOrCreate(in: deadDir) {
+            try? HookInstaller.writeCurlConfig(dead, in: support)
+            setNext("cat")
+            let result = await runWrapper(command: command, input: input)
+            check("against a dead port the wrapper still passes through, silently", result?.status == 0 && result.map { String(decoding: $0.out, as: UTF8.self) } == input && result?.err.isEmpty == true)
+        } else { check("against a dead port the wrapper still passes through, silently", false) }
     }
 }

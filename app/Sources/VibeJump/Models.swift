@@ -173,6 +173,10 @@ struct SessionCard: Identifiable, Equatable {
     let heldPrompt: HeldPrompt?
     let heldAskId: UUID?
     let reply: String?
+    let lastPrompt: String?
+    let model: String?
+    let effortLabel: String?
+    let fullReply: String?
 
     var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
 
@@ -213,6 +217,15 @@ struct SessionCard: Identifiable, Equatable {
                 target = .none
             }
         }
+        let record: LiveSession?
+        switch row {
+        case .polled(_, let live): record = live
+        case .hookOnly(let live): record = live
+        }
+        lastPrompt = record?.lastPrompt
+        model = record?.model
+        effortLabel = record?.effort.map(SessionEffort.label)
+        if case .done(let message)? = record?.phase { fullReply = message } else { fullReply = nil }
         heldPrompt = sessionKey.flatMap { held[$0]?.prompt }
         heldAskId = sessionKey.flatMap { held[$0]?.id }
     }

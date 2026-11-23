@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 struct PanelView: View {
-    static let listCap: CGFloat = 360
-    static let questionCap: CGFloat = 480
+    static let width: CGFloat = 560
+    static let listCap: CGFloat = 540
+    static let questionCap: CGFloat = 540
 
     @ObservedObject var store: SessionStore
 
@@ -14,7 +15,7 @@ struct PanelView: View {
             case .newSession: NewSessionPane(store: store)
             }
         }
-        .frame(width: 420)
+        .frame(width: Self.width)
         .overlay {
             if let session = store.pendingKill {
                 KillConfirmation(store: store, session: session)
@@ -125,14 +126,14 @@ private struct SessionListPane: View {
                                     card: card,
                                     isSelected: store.selection == card.id,
                                     isPending: isPending(card),
+                                    onSelect: { store.selection = card.id },
+                                    onOpen: { store.open(card) },
+                                    onArchive: { card.sessionKey.map { store.archive($0) } },
                                     onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
                                     onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
                                     onTyping: { store.answerFieldFocused = $0 }
                                 )
                                 .id(card.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture { store.selection = card.id }
-                                .simultaneousGesture(TapGesture(count: 2).onEnded { store.open(card) }, including: card.asksQuestion ? .subviews : .all)
                                 .contextMenu {
                                     switch card.target {
                                     case .pane(let session):
@@ -252,32 +253,103 @@ private extension CardStatus {
     }
 }
 
+extension SessionCard {
+    var title: String { project.isEmpty || project == name ? name : "\(project) · \(name)" }
+
+    var modelBadge: String? {
+        let text = [model, effortLabel].compactMap { $0 }.joined(separator: " · ")
+        return text.isEmpty ? nil : text
+    }
+
+    var targetBadge: String? {
+        switch target {
+        case .iterm: "iTerm2"
+        case .pane: "tmux"
+        case .background: "Background"
+        case .none: nil
+        }
+    }
+
+    var promptLine: String? {
+        let flat = lastPrompt?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return flat?.isEmpty == false ? flat : nil
+    }
+}
+
+private struct Badge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.1)))
+            .foregroundStyle(.secondary)
+    }
+}
+
 private struct SessionCardView: View {
     let card: SessionCard
     let isSelected: Bool
     let isPending: Bool
+    let onSelect: () -> Void
+    let onOpen: () -> Void
+    let onArchive: () -> Void
     let onAnswer: (PermissionDecision) -> Void
     let onChoose: ([QuestionChoice]) -> Void
     let onTyping: (Bool) -> Void
 
+    private var inset: CGFloat { StatusIndicator.defaultWidth + 8 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                StatusIndicator(status: card.status, since: card.since, seed: card.id.utf8.reduce(0) { $0 + Int($1) })
-                Text(card.name)
+        VStack(alignment: .leading, spacing: 8) {
+            // Jump gestures cover this block only, so taps in the reply box never reach them.
+            VStack(alignment: .leading, spacing: 3) {
+                header
+                if let prompt = card.promptLine {
+                    PromptLine(prompt: prompt).padding(.leading, inset)
+                }
+                preview
+                    .font(.callout)
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
+                    .padding(.leading, inset)
+                heldPrompt
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSelect)
+            .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion ? .subviews : .all)
+            if isSelected, card.heldPrompt == nil, let full = card.fullReply {
+                ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
+                    .padding(.leading, inset)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
+        )
+        .padding(.horizontal, 4)
+        .help("\(card.cwd)\n\(card.session?.title ?? "")")
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            StatusIndicator(status: card.status, since: card.since, seed: card.id.utf8.reduce(0) { $0 + Int($1) })
+            Text(card.title)
+                .font(.system(size: 14, weight: .bold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .reportFrame("title:\(card.id)")
+            Spacer(minLength: 4)
+            Group {
+                if let text = card.modelBadge { Badge(text: text).reportFrame("badge-model:\(card.id)") }
+                if let text = card.targetBadge { Badge(text: text).reportFrame("badge-target:\(card.id)") }
                 if card.session?.attached == true {
                     Text("attached")
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(.quaternary))
-                        .foregroundStyle(.secondary)
-                }
-                if case .background = card.target {
-                    Text("background")
                         .font(.caption2)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -287,59 +359,60 @@ private struct SessionCardView: View {
                 if isPending {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
                 }
-                TimelineView(.periodic(from: .now, by: 15)) { context in
-                    Text(shortAge(since: card.since, now: context.date))
-                        .font(.caption.monospacedDigit())
+                if card.sessionKey != nil, card.heldPrompt == nil {
+                    Button(action: onArchive) { Image(systemName: "archivebox") }
+                        .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 30, alignment: .trailing)
+                        .help("Archive until this session is active again")
+                        .reportFrame("archive:\(card.id)")
                 }
             }
-            detail
-                .font(.caption)
-                .lineLimit(1)
-                .padding(.leading, StatusIndicator.defaultWidth + 8)
-            if card.heldPrompt == nil, let reply = card.reply {
-                Text(reply)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, StatusIndicator.defaultWidth + 8)
-                    .help(reply)
-                    .reportFrame("reply")
-            }
-            switch card.heldPrompt {
-            case .question(let ask)?:
-                QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)
-                    .id(card.heldAskId)
-                    .padding(.leading, StatusIndicator.defaultWidth + 8)
-                    .padding(.top, 2)
-            case .permission(let preview)?:
-                HStack(spacing: 6) {
-                    Text(preview)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 4)
-                    Button("Deny") { onAnswer(.deny) }
-                    Button("Allow") { onAnswer(.allow) }
-                        .buttonStyle(.borderedProminent)
-                }
-                .controlSize(.small)
-                .padding(.leading, StatusIndicator.defaultWidth + 8)
-            case nil:
-                EmptyView()
+            .layoutPriority(1)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Text(shortAge(since: card.since, now: context.date))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 30, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
-        )
-        .padding(.horizontal, 4)
-        .help("\(card.cwd)\n\(card.session?.title ?? "")")
+    }
+
+    @ViewBuilder private var preview: some View {
+        if card.heldPrompt == nil, let reply = card.reply {
+            Text(reply)
+                .foregroundStyle(.secondary)
+                .help(reply)
+                .reportFrame("reply")
+        } else {
+            detail
+        }
+    }
+
+    @ViewBuilder private var heldPrompt: some View {
+        switch card.heldPrompt {
+        case .question(let ask)?:
+            QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)
+                .id(card.heldAskId)
+                .padding(.leading, inset)
+                .padding(.top, 2)
+        case .permission(let preview)?:
+            HStack(spacing: 6) {
+                Text(preview)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Button("Deny") { onAnswer(.deny) }
+                Button("Allow") { onAnswer(.allow) }
+                    .buttonStyle(.borderedProminent)
+                    .reportFrame("allow")
+            }
+            .controlSize(.small)
+            .padding(.leading, inset)
+        case nil:
+            EmptyView()
+        }
     }
 
     private var detail: some View {
@@ -367,6 +440,11 @@ private struct FooterView: View {
             Text("↵ attach   ⌘N new   ⌘⌫ end   ⌘R refresh")
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
+            if store.archivedCount > 0 {
+                Button("\(store.archivedCount) archived · Show") { store.unarchiveAll() }
+                    .buttonStyle(.link)
+                    .reportFrame("archived")
+            }
             Spacer(minLength: 4)
             if case .loading = store.state {
                 ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12)

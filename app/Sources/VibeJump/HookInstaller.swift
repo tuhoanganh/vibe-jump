@@ -113,18 +113,29 @@ enum HookInstaller {
         return URL(fileURLWithPath: home).appendingPathComponent(".claude/settings.json")
     }
 
-    static func status(ofFile file: URL) throws -> HookInstallStatus {
+    /// nil when the file does not exist.
+    static func settings(ofFile file: URL) throws -> OrderedJSON? {
         let target = file.resolvingSymlinksInPath()
-        guard FileManager.default.fileExists(atPath: target.path) else { return .absent }
-        return status(of: try OrderedJSON.parse(try Data(contentsOf: target)))
+        guard FileManager.default.fileExists(atPath: target.path) else { return nil }
+        return try OrderedJSON.parse(try Data(contentsOf: target))
     }
 
+    static func status(ofFile file: URL) throws -> HookInstallStatus {
+        try settings(ofFile: file).map(status(of:)) ?? .absent
+    }
+
+    /// Re-installs the hooks when they are stale, and re-wraps the statusLine when another tool has rewritten it. Does nothing while the hooks are off.
     @discardableResult
-    static func upgradeIfStale(file: URL = userSettingsFile, isTestInstance: Bool, log: (String) -> Void = AppLog.write) -> Bool {
+    static func upgradeIfStale(file: URL = userSettingsFile, supportDir: URL, isTestInstance: Bool, log: (String) -> Void = AppLog.write) -> Bool {
         guard !isTestInstance else { return false }
         do {
-            guard try status(ofFile: file) == .stale else { return false }
-            let result = try apply(installing(into:), to: file)
+            guard let settings = try settings(ofFile: file) else { return false }
+            let hooks = status(of: settings)
+            guard hooks != .absent else { return false }
+            let line = try statuslineState(of: settings, command: statuslineCommand(in: supportDir))
+            if line == .wrapped { try writeStatuslineScript(in: supportDir) }
+            guard hooks == .stale || line == .unwrapped else { return false }
+            let result = try installAll(into: file, supportDir: supportDir)
             if result.changed { log("hooks upgraded, backup \(result.backup?.path ?? "none")") }
             return result.changed
         } catch {
@@ -133,7 +144,9 @@ enum HookInstaller {
         }
     }
 
-    static func apply(_ transform: (OrderedJSON) throws -> OrderedJSON, to file: URL, now: Date = Date()) throws -> (changed: Bool, backup: URL?) {
+    /// `beforeWrite` runs after the backup and before the settings file is replaced, so a failure there leaves the settings as they were.
+    static func apply(_ transform: (OrderedJSON) throws -> OrderedJSON, to file: URL, now: Date = Date(),
+                      beforeWrite: () throws -> Void = {}) throws -> (changed: Bool, backup: URL?) {
         let target = file.resolvingSymlinksInPath()
         let fm = FileManager.default
         func read() throws -> Data? { fm.fileExists(atPath: target.path) ? try Data(contentsOf: target) : nil }
@@ -152,6 +165,7 @@ enum HookInstaller {
                 mode = mode_t((try fm.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int) ?? 0o600)
                 backup = try writeBackup(original, of: target, mode: mode, now: now)
             }
+            try beforeWrite()
             try writeAtomically(Data(result.rendered().utf8), to: target, mode: mode)
             return (true, backup)
         }
@@ -211,7 +225,7 @@ enum HookInstaller {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(curlConfigName))
     }
 
-    static func runCommandLine(_ args: [String]) -> Int32 {
+    static func runCommandLine(_ args: [String], supportDir: URL) -> Int32 {
         var file = userSettingsFile
         if let flag = args.firstIndex(of: "--settings") {
             guard args.indices.contains(flag + 1) else { print("error: --settings needs a path"); return 1 }
@@ -220,13 +234,15 @@ enum HookInstaller {
         do {
             switch args.first {
             case "install":
-                let result = try apply(installing(into:), to: file)
+                let result = try installAll(into: file, supportDir: supportDir)
                 print(result.changed ? "install: changed, backup \(result.backup?.path ?? "none")" : "install: unchanged")
             case "uninstall":
-                let result = try apply(uninstalling(from:), to: file)
+                let result = try uninstallAll(from: file, supportDir: supportDir)
                 print(result.changed ? "uninstall: changed, backup \(result.backup?.path ?? "none")" : "uninstall: unchanged")
             case "status":
-                print("status: \(try status(ofFile: file))")
+                let settings = try settings(ofFile: file)
+                print("status: \(settings.map(status(of:)) ?? .absent)")
+                print("statusline: \(try settings.map { try statuslineState(of: $0, command: statuslineCommand(in: supportDir)) } ?? .unwrapped)")
             default:
                 print("error: usage --hooks install|uninstall|status [--settings <path>]")
                 return 1

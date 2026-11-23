@@ -7,6 +7,7 @@ extension SelfTest {
         await checkReplyCards(engine)
         await checkReplyServer()
         await checkReplyRender(engine)
+        await checkReplyMarkdown()
         check("a done phase labels itself \"done\" and never carries the reply", SessionPhase.done(lastMessage: "x").label == "done")
     }
 

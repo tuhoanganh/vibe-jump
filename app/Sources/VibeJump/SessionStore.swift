@@ -58,6 +58,7 @@ final class SessionStore: ObservableObject {
     @Published private(set) var agents: [String: LocalAgent] = [:]
     @Published var tunnels: [String: TunnelPhase] = [:]
     @Published private(set) var usage: [String: HostUsage] = [:]
+    @Published private(set) var archived: Set<SessionKey> = []
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
@@ -79,14 +80,49 @@ final class SessionStore: ObservableObject {
 
     var cards: [SessionCard] {
         let labels = Dictionary(snapshot?.hosts.map { ($0.key, $0.label) } ?? [], uniquingKeysWith: { first, _ in first })
-        return live.rows(snapshot: snapshot).map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held) }
+        return live.rows(snapshot: snapshot)
+            .map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held) }
+            .filter { $0.sessionKey.map { !archived.contains($0) } ?? true }
+    }
+
+    var archivedCount: Int { archived.count }
+
+    /// Hides the card until the session has new activity. A card holding a permission or question stays, because Claude is blocked on it.
+    func archive(_ key: SessionKey) {
+        guard live.records[key] != nil, held[key] == nil, archived.insert(key).inserted else { return }
+        AppLog.write("archive \(key.host) \(key.sessionId.prefix(8))")
+        reconcileSelection()
+    }
+
+    func unarchiveAll() {
+        for key in archived { AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) all") }
+        archived = []
+    }
+
+    private func unarchive(_ key: SessionKey, reason: String) {
+        guard archived.remove(key) != nil else { return }
+        AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) \(reason)")
+    }
+
+    private func dropArchivedGone() {
+        for key in archived where live.records[key] == nil { unarchive(key, reason: "gone") }
     }
 
     func apply(_ request: HookRequest) {
+        switch request.event.kind {
+        case .userPromptSubmit: unarchive(SessionKey(request), reason: "prompt")
+        case .permissionRequest: unarchive(SessionKey(request), reason: "permission")
+        default: break
+        }
         let change = live.apply(request)
         releaseStale()
         log(change)
         if let change, change.new.isDone, !change.old.isDone { onAttention(.finished(change.key)) }
+    }
+
+    func applyStatusline(_ post: StatuslinePost) {
+        if let usage = post.usage { applyUsage(usage, host: post.host) }
+        if let meta = post.meta { live.applyMeta(meta, host: post.host) }
     }
 
     func applyUsage(_ new: HostUsage, host: String) {
@@ -228,6 +264,7 @@ final class SessionStore: ObservableObject {
             for key in live.dropDead(isAlive: Self.processAlive) {
                 AppLog.write("session \(key.host) \(key.sessionId.prefix(8)) dropped, process gone")
             }
+            dropArchivedGone()
             releaseStale()
             if let fetched = await listed { agents = fetched }
             reconcileSelection()
