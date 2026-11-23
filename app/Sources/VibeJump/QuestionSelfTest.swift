@@ -305,9 +305,9 @@ extension SelfTest {
         let store = await loadedStore(engine)
         var shown = false
         store.onAttention = { event in
-            switch AttentionPolicy(enabled: true).decide(event, shown: shown, auto: true) {
-            case .open(let key): store.resetForOpen(); store.select(key)
-            case .select(let key): store.select(key)
+            switch AttentionPolicy().decide(event, shown: shown, auto: true, asking: !store.held.isEmpty).panel {
+            case .open(let key, _): store.resetForOpen(); store.select(key)
+            case .select(let key, _): store.select(key)
             case .close, .none: break
             }
         }

@@ -11,7 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+    private var panelTouched = false
     private var panelAutoOpened = false
+    private var lingerClose: DispatchWorkItem?
+    private var lingerDeferralLogged = false
     private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
@@ -102,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if CommandLine.arguments.contains("--open-panel-on-launch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showPanel() }
         }
+
+        AppLog.write("app launched active=\(NSApp.isActive)")
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -131,19 +137,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown { closePanel() } else { showPanel() }
     }
 
-    private func showPanel(attention: SessionKey? = nil) {
+    private func showPanel(attention: SessionKey? = nil, timed: Bool = false) {
         guard let button = statusItem?.button, !popover.isShown else { return }
         panelAutoOpened = attention != nil
+        lingerDeferralLogged = false
+        panelTouched = false
         store.resetForOpen()
         if let attention { store.select(attention) }
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
+        // AppKit closes a transient popover when the app goes inactive, and the first show in a process briefly activates it.
+        popover.behavior = attention == nil ? .transient : .applicationDefined
         let (anchorView, anchorRect) = popoverAnchor(for: button)
         popover.show(relativeTo: anchorRect, of: anchorView, preferredEdge: .minY)
         observePanelFrame(anchorView: anchorView)
+        let key = popover.contentViewController?.view.window?.isKeyWindow ?? false
+        AppLog.write("panel shown active=\(NSApp.isActive) key=\(key)")
         if let attention {
-            AppLog.write("panel auto-open \(attention.host) \(attention.sessionId.prefix(8))")
+            AppLog.write("panel auto-open \(attention.host) \(attention.sessionId.prefix(8))\(timed ? " timed" : "")")
         } else {
             NSApp.activate()
             popover.contentViewController?.view.window?.makeKey()
@@ -188,9 +200,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func attend(_ event: AttentionEvent) {
-        switch AttentionPolicy(defaults: defaults).decide(event, shown: popover.isShown, auto: panelAutoOpened) {
-        case .open(let key): showPanel(attention: key)
-        case .select(let key): store.select(key)
+        let decision = AttentionPolicy(defaults: defaults).decide(event, shown: popover.isShown, auto: panelAutoOpened, asking: !store.held.isEmpty)
+        if let sound = decision.sound { play(sound) }
+        switch decision.panel {
+        case .open(let key, let timed):
+            showPanel(attention: key, timed: timed)
+            armLinger(timed)
+        case .select(let key, let timed):
+            store.select(key)
+            armLinger(timed)
         case .close:
             // A replaced ask empties the store for a moment before the new one is held.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -199,6 +217,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .none:
             if event == .emptied { AppLog.write("panel stays shown=\(popover.isShown) auto=\(panelAutoOpened)") }
         }
+    }
+
+    private func play(_ sound: AttentionSound) {
+        let played = NSSound(named: NSSound.Name(sound.rawValue))?.play() ?? false
+        AppLog.write("sound \(sound) \(sound.rawValue) played=\(played)")
+    }
+
+    private func armLinger(_ timed: Bool, after delay: TimeInterval = AttentionPolicy.doneLinger) {
+        lingerClose?.cancel()
+        lingerClose = nil
+        guard timed else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.lingerCheck() } }
+        lingerClose = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func lingerCheck() {
+        lingerClose = nil
+        guard popover.isShown, panelAutoOpened else { return }
+        if !store.held.isEmpty || panelTouched {
+            AppLog.write("panel linger-close skipped held=\(store.held.count) touched=\(panelTouched)")
+            return
+        }
+        if let frame = popover.contentViewController?.view.window?.frame, frame.contains(NSEvent.mouseLocation) {
+            if !lingerDeferralLogged {
+                lingerDeferralLogged = true
+                AppLog.write("panel linger-close deferred pointer")
+            }
+            armLinger(true, after: 1)
+            return
+        }
+        closePanel()
+        AppLog.write("panel auto-close done")
     }
 
     private func autoClose() {
@@ -237,13 +288,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.performClose(nil)
     }
 
+    func popoverWillClose(_ notification: Notification) {
+        let key = popover.contentViewController?.view.window?.isKeyWindow ?? false
+        AppLog.write("panel will close active=\(NSApp.isActive) key=\(key) event=\(NSApp.currentEvent.map { String($0.type.rawValue) } ?? "none") auto=\(panelAutoOpened)")
+    }
+
     func popoverDidClose(_ notification: Notification) {
         lastClose = Date()
+        lingerClose?.cancel()
+        lingerClose = nil
         AppLog.write("panel closed auto=\(panelAutoOpened)")
         panelAutoOpened = false
         store.setPanelVisible(false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
         popover.contentViewController = nil
         panelFrameObservers.forEach(NotificationCenter.default.removeObserver)
         panelFrameObservers = []
@@ -255,12 +315,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = self.popover.contentViewController?.view.window,
                   event.window === window else { return event }
+            self.touchPanel()
             let keyCode = event.keyCode
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
             let consumed = MainActor.assumeIsolated { self.handle(keyCode: keyCode, mods: mods, key: key) }
             return consumed ? nil : event
         }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            if let self, event.window === self.popover.contentViewController?.view.window { self.touchPanel() }
+            return event
+        }
+    }
+
+    private func touchPanel() {
+        panelTouched = true
+        if popover.behavior != .transient { popover.behavior = .transient }
     }
 
     private func handle(keyCode: UInt16, mods: NSEvent.ModifierFlags, key: String) -> Bool {

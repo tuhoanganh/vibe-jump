@@ -88,6 +88,8 @@ extension SelfTest {
         var object: [String: Any] = ["session_id": session, "cwd": "/work", "transcript_path": "/t", "hook_event_name": event]
         if event == "PermissionRequest" || event == "PostToolUse" { object["tool_name"] = tool; object["tool_input"] = input }
         if event == "PostToolUse" { object["tool_response"] = [String: Any]() }
+        if event == "UserPromptSubmit" { object["prompt"] = "go" }
+        if event == "Stop" { object["last_assistant_message"] = "Done." }
         if event == "SessionEnd" { object["reason"] = reason }
         return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
     }

@@ -13,7 +13,7 @@ struct SettingsView: View {
     @State private var hookError: String?
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
-    @State private var openOnAsk = true
+    @State private var policy = AttentionPolicy()
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -33,10 +33,11 @@ struct SettingsView: View {
                 Text(loginError).font(.caption).foregroundStyle(.red)
             }
 
-            Toggle("Open the panel when a session asks for permission or asks a question", isOn: Binding(get: { openOnAsk }, set: {
-                openOnAsk = $0
-                defaults.set($0, forKey: AttentionPolicy.defaultsKey)
-            }))
+            Toggle("Open the panel when a session asks for permission or asks a question", isOn: policyBinding(\.openOnAsk, AttentionPolicy.openOnAskKey))
+            Toggle("Play a sound when a session asks for permission or asks a question", isOn: policyBinding(\.soundOnAsk, AttentionPolicy.soundOnAskKey))
+            Toggle("Open the panel when a session finishes", isOn: policyBinding(\.openOnDone, AttentionPolicy.openOnDoneKey))
+            Text("It closes by itself after \(Int(AttentionPolicy.doneLinger)) seconds unless the pointer is over it.").font(.caption).foregroundStyle(.secondary)
+            Toggle("Play a sound when a session finishes", isOn: policyBinding(\.soundOnDone, AttentionPolicy.soundOnDoneKey))
 
             Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
             Text(hookCaption).font(.caption).foregroundStyle(.secondary)
@@ -64,9 +65,16 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
-            openOnAsk = AttentionPolicy(defaults: defaults).enabled
+            policy = AttentionPolicy(defaults: defaults)
             refreshHookStatus()
         }
+    }
+
+    private func policyBinding(_ path: WritableKeyPath<AttentionPolicy, Bool>, _ key: String) -> Binding<Bool> {
+        Binding(get: { policy[keyPath: path] }, set: {
+            policy[keyPath: path] = $0
+            defaults.set($0, forKey: key)
+        })
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {

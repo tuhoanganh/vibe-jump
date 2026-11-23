@@ -85,6 +85,7 @@ final class SessionStore: ObservableObject {
         let change = live.apply(request)
         releaseStale()
         log(change)
+        if let change, change.new.isDone, !change.old.isDone { onAttention(.finished(change.key)) }
     }
 
     private func log(_ change: PhaseChange?) {
