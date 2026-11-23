@@ -144,9 +144,9 @@ extension SelfTest {
         check("parse decodes a surrogate pair", parsed("[\"\\ud83d\\ude00\"]") == .array([.string("😀")]))
 
         guard let installed = try? HookInstaller.installing(into: original) else { check("install succeeds", false); return }
-        check("install adds exactly 11 marked hooks and status becomes current",
-              markedCount(original) == 0 && markedCount(installed) == 11 && HookInstaller.status(of: installed) == .current && HookInstaller.status(of: original) == .absent)
-        let eventNames = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop", "SessionEnd", "PreCompact", "PostCompact", "StopFailure"]
+        check("install adds exactly 15 marked hooks and status becomes current",
+              markedCount(original) == 0 && markedCount(installed) == 15 && HookInstaller.status(of: installed) == .current && HookInstaller.status(of: original) == .absent)
+        let eventNames = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop", "SessionEnd", "PreCompact", "PostCompact", "StopFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted"]
         check("install keeps every original group in order ahead of ours",
               eventNames.allSatisfy { Array(groups(installed, $0).prefix(groups(original, $0).count)) == groups(original, $0) })
         check("installed SessionStart group carries the matcher and the others carry none",
@@ -166,9 +166,9 @@ extension SelfTest {
             older.replaceSubrange(range, with: "--connect-timeout 2")
             let stale = parsed(older)
             let repaired = stale.flatMap { try? HookInstaller.installing(into: $0) }
-            check("an older marked command reads as stale and install repairs it to current with 11 hooks",
-                  stale.map(HookInstaller.status(of:)) == .stale && repaired.map(HookInstaller.status(of:)) == .current && repaired.map(markedCount) == 11)
-        } else { check("an older marked command reads as stale and install repairs it to current with 11 hooks", false) }
+            check("an older marked command reads as stale and install repairs it to current with 15 hooks",
+                  stale.map(HookInstaller.status(of:)) == .stale && repaired.map(HookInstaller.status(of:)) == .current && repaired.map(markedCount) == 15)
+        } else { check("an older marked command reads as stale and install repairs it to current with 15 hooks", false) }
 
         if case .object(var top) = installed, let hi = top.firstIndex(where: { $0.key == "hooks" }), case .object(let events) = top[hi].value {
             top[hi].value = .object(events.filter { !["PostCompact", "StopFailure"].contains($0.key) }.map { member in
@@ -176,7 +176,7 @@ extension SelfTest {
             })
             let eight = OrderedJSON.object(top)
             check("a previous 8-hook install reads as stale", HookInstaller.status(of: eight) == .stale)
-            check("install repairs a previous 8-hook install to 11 hooks, once", (try? HookInstaller.installing(into: eight)).map { HookInstaller.status(of: $0) == .current && markedCount($0) == 11 } == true)
+            check("install repairs a previous 8-hook install to 15 hooks, once", (try? HookInstaller.installing(into: eight)).map { HookInstaller.status(of: $0) == .current && markedCount($0) == 15 } == true)
         } else { check("a previous 8-hook install reads as stale", false) }
 
         if case .object(var top) = installed, let hi = top.firstIndex(where: { $0.key == "hooks" }), case .object(var events) = top[hi].value,

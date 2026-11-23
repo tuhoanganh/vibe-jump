@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Tests for remote-setup.sh (v7: hooks and statusLine steps) and the --tunnel VM-side script. Temp dirs only:
+# Tests for remote-setup.sh (v8: hooks and statusLine steps) and the --tunnel VM-side script. Temp dirs only:
 # every run uses a fresh HOME, nothing touches the real home or any host.
 setopt noequals
 ROOT="${0:A:h:h:h}"
@@ -34,7 +34,8 @@ CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --con
 PERMISSION_CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 86400 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @-; exit 0"""
 EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", None), ("PreToolUse", None),
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
-          ("PreCompact", None), ("PostCompact", None), ("StopFailure", None)]
+          ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
+          ("SubagentStop", None), ("TaskCreated", None), ("TaskCompleted", None)]
 FOREIGN = {
     "SessionStart": {"matcher": "startup", "hooks": [{"type": "command", "command": "/opt/tools/hello.sh --start"}]},
     "PreToolUse": {"matcher": "Bash", "hooks": [{"type": "command", "command": "/opt/tools/audit.sh"}]},
@@ -135,11 +136,11 @@ backups() { local -a b; b=( $1/.claude/settings.json.vibejump-*.bak(N) ); REPLY=
 # 1. fresh HOME
 newhome; h=$REPLY
 run_setup $h
-assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=7 tmux=" "hooks=changed" "statusline=changed"
+assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=8 tmux=" "hooks=changed" "statusline=changed"
 S="$h/.claude/settings.json"
 assert "1 settings.json is 0600" [ "$(fmode $S)" = 600 ]
-assert "1 11 of our groups, all exact" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=0" ]
-assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 7 ]
+assert "1 15 of our groups, all exact" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 8 ]
 sum1=$(sha $S); backups $h; nb1=$REPLY
 run_setup $h
 assert "1 second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
@@ -154,7 +155,7 @@ run_setup $h
 assert "2 install changed" has "$OUT" "hooks=changed"
 assert "2 still apple style" [ "$(fx style $S)" = apple ]
 assert "2 foreign groups unchanged and first" [ "$(fx foreign $S)" = yes ]
-assert "2 ours present" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=3" ]
+assert "2 ours present" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=3" ]
 backups $h; assert "2 two backups (hooks step, then statusline step)" [ $REPLY -eq 2 ]
 bk=( $h/.claude/settings.json.vibejump-*.bak ); assert "2 one backup holds original bytes" [ "$(sha $bk[1])" = "$orig2" -o "$(sha $bk[2])" = "$orig2" ]
 run_setup $h --uninstall-hooks
@@ -179,14 +180,14 @@ newhome; h=$REPLY; mkdir -p $h/.claude; S="$h/.claude/settings.json"
 fx mk-stale $S
 run_setup $h
 assert "4 install changed" has "$OUT" "hooks=changed"
-assert "4 exactly 11 of ours, all current" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=2" ]
+assert "4 exactly 15 of ours, all current" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=2" ]
 
 # 4b. a v5 install (every command discards the reply) is upgraded in place
 newhome; h=$REPLY; mkdir -p $h/.claude; S="$h/.claude/settings.json"
 fx mk-v5 $S
 run_setup $h
 assert "4b v5 install is rewritten" has "$OUT" "hooks=changed"
-assert "4b all 11 now exact, PermissionRequest passes the reply through" [ "$(fx stats $S)" = "ours=11 current=11 exact=11 foreign=0" ]
+assert "4b all 15 now exact, PermissionRequest passes the reply through" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
 run_setup $h
 assert "4b second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 
@@ -206,7 +207,7 @@ fx mk-string $h/real/settings-real.json
 ln -s ../real/settings-real.json $S
 run_setup $h
 assert "6 link is still a link" [ -L $S ]
-assert "6 target got the hooks" [ "$(fx stats $h/real/settings-real.json)" = "ours=11 current=11 exact=11 foreign=3" ]
+assert "6 target got the hooks" [ "$(fx stats $h/real/settings-real.json)" = "ours=15 current=15 exact=15 foreign=3" ]
 backups $h; assert "6 backup sits next to the target, not in .claude" [ $REPLY -eq 0 -a -n "$(print -l $h/real/settings-real.json.vibejump-*.bak(N))" ]
 
 # 7. malformed JSON
@@ -230,7 +231,7 @@ assert "8 statusline files removed" [ ! -e $h/.config/vibe-jump/statusline.sh -a
 assert "8 hook.curlrc removed" [ ! -e $h/.config/vibe-jump/hook.curlrc ]
 assert "8 .bashrc untouched" [ "$(sha $h/.bashrc)" = "$rc_sum" ]
 assert "8 .tmux.conf untouched" [ "$(sha $h/.tmux.conf)" = "$tm_sum" ]
-assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 7 ]
+assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 8 ]
 assert "8 no hooks left" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1])))' $S)" = "{}" ]
 run_setup $h --uninstall-hooks
 assert "8 second uninstall unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=skipped-no-helper" ]
@@ -240,7 +241,7 @@ newhome; h=$REPLY
 mkdir -p $T/nopy
 for tool in awk grep cat cp tail mkdir rm tr cut; do ln -sf "$(command -v $tool)" $T/nopy/$tool; done
 OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP" 2>&1)"; RC=$?
-assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=7 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3" ]
+assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=8 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
 # 10. tunnel VM-side command
@@ -458,7 +459,7 @@ assert "19 and exits 0" [ $TRC -eq 0 ]
 # 20. a failing statusline step does not fail setup
 newhome; h=$REPLY; mkdir -p $h/.config/vibe-jump/statusline.next
 run_setup $h
-assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=7" "hooks=changed" "statusline=failed-"
+assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=8" "hooks=changed" "statusline=failed-"
 assert "20 and exits 0" [ $RC -eq 0 ]
 assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
 

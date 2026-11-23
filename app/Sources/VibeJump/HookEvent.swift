@@ -53,6 +53,18 @@ struct ToolCall: Equatable, Sendable {
     let useId: String?
 }
 
+/// The subagent a tool event came from. Main-thread events carry neither field.
+struct AgentOrigin: Equatable, Sendable {
+    let id: String
+    let type: String
+}
+
+/// What TaskCreated and TaskCompleted carry. They repeat what the task tools already said, so they only accelerate.
+struct TaskNote: Equatable, Sendable {
+    let id: String
+    let subject: String
+}
+
 enum HookEventKind: Equatable, Sendable {
     case sessionStart(source: String?)
     case userPromptSubmit(prompt: String)
@@ -65,6 +77,10 @@ enum HookEventKind: Equatable, Sendable {
     case preCompact(trigger: String?)
     case postCompact(trigger: String?)
     case stopFailure(error: String?)
+    case subagentStart(AgentOrigin)
+    case subagentStop(AgentOrigin)
+    case taskCreated(TaskNote)
+    case taskCompleted(TaskNote)
     case unrecognized(name: String)
 
     var name: String {
@@ -80,6 +96,10 @@ enum HookEventKind: Equatable, Sendable {
         case .preCompact: "PreCompact"
         case .postCompact: "PostCompact"
         case .stopFailure: "StopFailure"
+        case .subagentStart: "SubagentStart"
+        case .subagentStop: "SubagentStop"
+        case .taskCreated: "TaskCreated"
+        case .taskCompleted: "TaskCompleted"
         case .unrecognized(let name): name
         }
     }
@@ -94,6 +114,8 @@ enum HookEventKind: Equatable, Sendable {
         case .sessionEnd(let reason): reason
         case .preCompact(let trigger), .postCompact(let trigger): trigger ?? ""
         case .stopFailure(let error): error ?? ""
+        case .subagentStart(let agent), .subagentStop(let agent): agent.type
+        case .taskCreated(let note), .taskCompleted(let note): note.subject
         case .unrecognized: ""
         }
     }
@@ -105,6 +127,7 @@ struct HookEvent: Equatable, Sendable {
     let transcriptPath: String
     let permissionMode: String?
     var effort: String? = nil
+    var agent: AgentOrigin? = nil
     let kind: HookEventKind
 }
 
@@ -158,6 +181,14 @@ private struct HookBody {
     func toolCall() throws -> ToolCall {
         ToolCall(name: try string("tool_name"), input: try value("tool_input"), useId: optString("tool_use_id"))
     }
+
+    func agent() throws -> AgentOrigin {
+        AgentOrigin(id: try string("agent_id"), type: try string("agent_type"))
+    }
+
+    func taskNote() throws -> TaskNote {
+        TaskNote(id: try string("task_id"), subject: try string("task_subject"))
+    }
 }
 
 extension HookEvent {
@@ -177,6 +208,10 @@ extension HookEvent {
         "PreCompact": { .preCompact(trigger: $0.optString("trigger")) },
         "PostCompact": { .postCompact(trigger: $0.optString("trigger")) },
         "StopFailure": { .stopFailure(error: $0.optString("error")) },
+        "SubagentStart": { try .subagentStart($0.agent()) },
+        "SubagentStop": { try .subagentStop($0.agent()) },
+        "TaskCreated": { try .taskCreated($0.taskNote()) },
+        "TaskCompleted": { try .taskCompleted($0.taskNote()) },
     ]
 
     static func decode(from data: Data) throws -> HookEvent {
@@ -186,8 +221,12 @@ extension HookEvent {
         let name = try body.string("hook_event_name")
         let common = (try body.string("session_id"), try body.string("cwd"), try body.string("transcript_path"))
         let kind = try kinds[name]?(body) ?? .unrecognized(name: name)
+        var agent: AgentOrigin?
+        if let id = body.optString("agent_id"), let type = body.optString("agent_type") { agent = AgentOrigin(id: id, type: type) }
+        // An agent-scoped event reports the subagent's own effort, not the session's, so only the main thread sets the badge.
+        let effort = agent == nil ? body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized) : nil
         return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
                          permissionMode: body.optString("permission_mode"),
-                         effort: body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized), kind: kind)
+                         effort: effort, agent: agent, kind: kind)
     }
 }

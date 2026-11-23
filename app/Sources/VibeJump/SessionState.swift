@@ -169,7 +169,7 @@ enum SessionPhase: Equatable {
             return self
         case .stopFailure(let error):
             return .failed(error: error ?? "unknown")
-        case .sessionStart, .unrecognized:
+        case .sessionStart, .subagentStart, .subagentStop, .taskCreated, .taskCompleted, .unrecognized:
             return self
         }
     }
@@ -186,6 +186,7 @@ struct LiveSession: Equatable, Identifiable {
     var lastPrompt: String? = nil
     var model: String? = nil
     var effort: String? = nil
+    var work = SessionWork()
 
     var id: SessionKey { key }
 }
@@ -213,7 +214,9 @@ struct SessionTable {
                                                  transcriptPath: request.event.transcriptPath,
                                                  phase: .starting, lastEventAt: request.receivedAt)
         let old = record.phase
-        record.phase = old.after(request.event.kind)
+        // An event from inside a subagent describes that subagent, not what the main thread is doing.
+        if request.event.agent == nil { record.phase = old.after(request.event.kind) }
+        record.work.apply(request.event, at: request.receivedAt)
         record.cwd = request.event.cwd
         record.transcriptPath = request.event.transcriptPath
         record.lastEventAt = request.receivedAt

@@ -367,6 +367,12 @@ private struct SessionCardView: View {
     private var inset: CGFloat { StatusIndicator.defaultWidth + 8 }
     private var canExpand: Bool { card.fullReply != nil && card.heldPrompt == nil }
 
+    /// A working session always shows its tasks and subagents. A finished one shows them with its reply, when the card is expanded.
+    private var showsWork: Bool {
+        guard !card.work.tasks.isEmpty || !card.work.subagents.isEmpty else { return false }
+        return card.status.pulses || isExpanded
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Jump gestures and the selection fill cover this block only, so the reply box below never takes either.
@@ -391,6 +397,12 @@ private struct SessionCardView: View {
                     .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
             )
             .id(CardHeader(id: card.id))
+            if showsWork {
+                WorkSections(work: card.work, cardId: card.id)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 2)
+                    .padding(.bottom, 6)
+            }
             if isExpanded, canExpand, let full = card.fullReply {
                 ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
                     .padding(.horizontal, 10)
@@ -458,6 +470,11 @@ private struct SessionCardView: View {
                 .foregroundStyle(.secondary)
                 .help(reply)
                 .reportFrame("reply")
+        } else if card.heldPrompt == nil, card.status.pulses, let activity = card.work.activity {
+            Text(activity)
+                .foregroundStyle(.secondary)
+                .help(activity)
+                .reportFrame("activity:\(card.id)")
         } else {
             detail
         }

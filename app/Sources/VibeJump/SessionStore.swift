@@ -113,11 +113,14 @@ final class SessionStore: ObservableObject {
 
     func apply(_ request: HookRequest) {
         switch request.event.kind {
-        case .userPromptSubmit: unarchive(SessionKey(request), reason: "prompt")
+        case .userPromptSubmit(let prompt) where PromptText.isUserPrompt(prompt): unarchive(SessionKey(request), reason: "prompt")
         case .permissionRequest: unarchive(SessionKey(request), reason: "permission")
         default: break
         }
+        let key = SessionKey(request)
+        let before = live.records[key]?.work
         let change = live.apply(request)
+        if let after = live.records[key]?.work { logWork(key, before, after) }
         releaseStale()
         log(change)
         if let change, change.new.isDone, !change.old.isDone { onAttention(.finished(change.key)) }
@@ -133,6 +136,14 @@ final class SessionStore: ObservableObject {
         if let old, old.receivedAt > new.receivedAt { return }
         usage[host] = new
         if old?.summary != new.summary { AppLog.write("usage \(host) \(new.summary)") }
+    }
+
+    /// Counts only. Task subjects, subagent descriptions and commands stay out of the log.
+    private func logWork(_ key: SessionKey, _ before: SessionWork?, _ after: SessionWork) {
+        let was = [before?.tasks.count ?? 0, before?.subagents.count ?? 0, before?.runningSubagents ?? 0]
+        let now = [after.tasks.count, after.subagents.count, after.runningSubagents]
+        guard was != now else { return }
+        AppLog.write("work \(key.host) \(key.sessionId.prefix(8)) tasks=\(now[0]) subagents=\(now[1]) running=\(now[2])")
     }
 
     private func log(_ change: PhaseChange?) {

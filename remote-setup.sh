@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=7
+VJ_VERSION=8
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -39,7 +39,8 @@ CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --con
 PERMISSION_CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 86400 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @-; exit 0"""
 EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", None), ("PreToolUse", None),
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
-          ("PreCompact", None), ("PostCompact", None), ("StopFailure", None)]
+          ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
+          ("SubagentStop", None), ("TaskCreated", None), ("TaskCompleted", None)]
 
 
 class Fail(Exception):

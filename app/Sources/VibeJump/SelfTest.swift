@@ -107,6 +107,9 @@ enum SelfTest {
         await checkUsage(engine)
         await checkRouterUsage()
         await checkSessionData(engine)
+        checkWork()
+        await checkWorkArchive(engine)
+        await checkWorkCard(engine)
         await checkPanelLayout(engine)
         await checkPanelBehavior(engine)
         await checkFocus(engine)
@@ -174,6 +177,7 @@ extension SelfTest {
         store.requestKill(store.filtered[0].session!)
         await snap("kill")
         await renderCards(prefix: prefix, engine: .resolve())
+        await renderWork(prefix: prefix, engine: .resolve())
         await renderFocus(prefix: prefix, engine: .resolve())
         return 0
     }

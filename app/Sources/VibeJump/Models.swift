@@ -177,6 +177,7 @@ struct SessionCard: Identifiable, Equatable {
     let model: String?
     let effortLabel: String?
     let fullReply: String?
+    let work: SessionWork
 
     var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
 
@@ -222,6 +223,7 @@ struct SessionCard: Identifiable, Equatable {
         case .polled(_, let live): record = live
         case .hookOnly(let live): record = live
         }
+        work = record?.work ?? SessionWork()
         lastPrompt = record?.lastPrompt
         model = record?.model
         effortLabel = record?.effort.map(SessionEffort.label)

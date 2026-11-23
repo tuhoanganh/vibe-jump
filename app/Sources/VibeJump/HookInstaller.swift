@@ -20,6 +20,7 @@ enum HookInstaller {
         ("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", nil), ("PreToolUse", nil), ("PermissionRequest", nil),
         ("PostToolUse", nil), ("Notification", nil), ("Stop", nil), ("SessionEnd", nil),
         ("PreCompact", nil), ("PostCompact", nil), ("StopFailure", nil),
+        ("SubagentStart", nil), ("SubagentStop", nil), ("TaskCreated", nil), ("TaskCompleted", nil),
     ]
 
     private static func desiredGroup(_ name: String, matcher: String?) -> OrderedJSON {

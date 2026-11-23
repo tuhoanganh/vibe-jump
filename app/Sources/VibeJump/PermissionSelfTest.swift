@@ -328,7 +328,7 @@ extension SelfTest {
                   && !permission.contains("/dev/null") && permission.contains("-m 86400") && permission.contains("-K \"$f\"") && permission.contains("--data-binary @-; exit 0")
                   && permission.contains("--connect-timeout 1") && permission.contains("[ -r \"$f\" ] &&") && permission.contains("-H \"X-VJ-Pid: $PPID\""))
         let others = events.filter { $0 != "PermissionRequest" }
-        check("the other ten hooks discard output, time out in 3 s and carry the pid",
+        check("the other fourteen hooks discard output, time out in 3 s and carry the pid",
               others.allSatisfy { groupHook(installed, $0)?["command"]?.stringValue == plain && groupHook(installed, $0)?["timeout"] == .number("5") }
                   && plain.contains("-o /dev/null") && plain.contains("-m 3") && plain.contains("-H \"X-VJ-Pid: $PPID\"") && plain.contains("-H \"X-VJ-Iterm: $ITERM_SESSION_ID\""))
         check("the pid header is the only difference between the legacy command and the current one", plain.replacingOccurrences(of: " -H \"X-VJ-Pid: $PPID\"", with: "") == legacyCommand)
@@ -336,7 +336,7 @@ extension SelfTest {
         guard let legacy = legacySettings() else { check("legacy install builds", false); return }
         check("an old 11-hook install reads stale", HookInstaller.status(of: legacy) == .stale)
         let upgraded = try? HookInstaller.installing(into: legacy)
-        check("install makes an old 11-hook install current with 11 hooks", upgraded.map { HookInstaller.status(of: $0) == .current && $0.rendered().components(separatedBy: HookInstaller.marker).count == 12 } == true)
+        check("install makes an old 11-hook install current with 15 hooks", upgraded.map { HookInstaller.status(of: $0) == .current && $0.rendered().components(separatedBy: HookInstaller.marker).count == 16 } == true)
         let removed = upgraded.flatMap { try? HookInstaller.uninstalling(from: $0) }
         check("uninstall removes every hook, new or old", removed?.rendered() == OrderedJSON.object([]).rendered()
               && (try? HookInstaller.uninstalling(from: legacy))?.rendered() == OrderedJSON.object([]).rendered())
