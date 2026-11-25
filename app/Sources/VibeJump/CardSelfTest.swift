@@ -12,6 +12,7 @@ extension SelfTest {
         await checkPanelSnapshot(engine)
         await checkCardClicks(engine)
         await checkRichCards(engine)
+        await checkReplySelection(engine)
     }
 
     static func loadedStore(_ engine: Engine) async -> SessionStore {

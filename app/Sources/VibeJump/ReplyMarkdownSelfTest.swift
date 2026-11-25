@@ -22,6 +22,36 @@ extension SelfTest {
     | `unit_tests` | failed on a timeout | 2 | ✅ 4 minutes |
     """
 
+    private static let everyBlock = """
+    # Release status
+
+    The pipeline is green. Read the **notes** and the *summary* before you merge, or open [the run](https://example.com/run).
+
+    ## Steps
+
+    1. Tag the build
+    2. Publish the package
+      - upload the archive
+      - update the index
+    3. Announce it
+
+    ### Caveats
+
+    > The mirror lags by about ten minutes,
+    > so links may 404 at first.
+
+    ---
+
+    ```sh
+    make release VERSION=2.0.0 CHANNEL=stable SIGN=1 NOTARIZE=1 UPLOAD=1 MIRRORS=all
+    ```
+
+    | Check | State |
+    |---|---|
+    | lint | ✅ |
+    | tests | ✅ `412` passed |
+    """
+
     static func checkReplyMarkdown() async {
         checkMarkdownBlocks()
         checkMarkdownInline()
@@ -93,7 +123,10 @@ extension SelfTest {
         let code = ReplyMarkdown.inline("see `main` now")
         let codeRuns = code.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
         check("backticks give one code run with the code text", codeRuns.count == 1 && String(code[codeRuns[0].range].characters) == "main")
-        check("the code run has the monospaced background", codeRuns.first.map { code[$0.range].backgroundColor != nil } == true)
+        let shown = ReplyText.inline("see `main` now", size: 12)
+        let codeFont = shown.attribute(.font, at: 4, effectiveRange: nil) as? NSFont
+        check("the code run shows in a monospaced font on a background", shown.attribute(.backgroundColor, at: 4, effectiveRange: nil) != nil && codeFont?.isFixedPitch == true,
+              "\(String(describing: codeFont))")
 
         let explicit = ReplyMarkdown.inline("open [the run](https://github.com/example/charts/actions/runs/123) please")
         let link = explicit.runs.first { $0.link != nil }
@@ -112,13 +145,12 @@ extension SelfTest {
     }
 
     private static func checkMarkdownRender() async {
-        func render(_ width: CGFloat, dark: Bool, text: String? = nil, frames: FrameLog? = nil) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
+        func render(_ width: CGFloat, dark: Bool, text: String? = nil) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
             let hosting = NSHostingView(rootView: ReplyMarkdownView(text: text ?? markdownSample)
                 .padding(12)
                 .frame(width: width)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, dark ? .dark : .light)
-                .environment(\.frameLog, frames))
+                .environment(\.colorScheme, dark ? .dark : .light))
             hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
             window.contentView = hosting
@@ -141,28 +173,38 @@ extension SelfTest {
         check("table cells wrap at 520 points instead of widening the view", narrow.size.height > wide.size.height, "narrow \(narrow.size.height), wide \(wide.size.height)")
         wide.window.orderOut(nil)
 
-        let mixed = FrameLog(), plain = FrameLog()
-        let mixedShot = await render(484, dark: false, text: wrappingHeader, frames: mixed)
-        let plainShot = await render(484, dark: false, text: "| a | b |\n|---|---|\n| 1 | 2 |", frames: plain)
-        let fills = (0..<4).compactMap { mixed.frames["table-header:\($0)"] }
-        let oneLine = plain.frames["table-header:0"]?.height ?? 0
+        func headerFills(_ text: String) async -> [CGRect] {
+            let shot = await render(484, dark: false, text: text)
+            defer { shot.window.orderOut(nil) }
+            guard let view = findViews(ReplyTextView.self, in: shot.hosting).first, let layout = view.layoutManager, let storage = view.textStorage else { return [] }
+            var fills: [Int: CGRect] = [:]
+            (storage.string as NSString).enumerateSubstrings(in: NSRange(location: 0, length: storage.length), options: [.byParagraphs, .substringNotRequired]) { _, _, range, _ in
+                guard let cell = (storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.last as? NSTextTableBlock,
+                      cell.startingRow == 0 else { return }
+                fills[cell.startingColumn] = layout.boundsRect(for: cell, glyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+            }
+            return fills.keys.sorted().compactMap { fills[$0] }
+        }
+        let fills = await headerFills(wrappingHeader)
+        let oneLine = await headerFills("| a | b |\n|---|---|\n| 1 | 2 |").first?.height ?? 0
         check("every header cell fills the whole header row when one header wraps to two lines",
               fills.count == 4 && (fills.map(\.height).max() ?? 0) > oneLine + 8
               && fills.allSatisfy { abs($0.minY - fills[0].minY) < 0.5 && abs($0.height - fills[0].height) < 0.5 },
               "fills \(fills.map { "y \(Int($0.minY)) h \(Int($0.height))" }), one-line header \(Int(oneLine))")
-        mixedShot.window.orderOut(nil)
-        plainShot.window.orderOut(nil)
 
         if let dir = ProcessInfo.processInfo.environment["VJ_RENDER_DIR"] {
             let dark = await render(520, dark: true)
+            let every = await render(520, dark: false, text: everyBlock), everyDark = await render(520, dark: true, text: everyBlock)
+            let rich = await render(520, dark: false, text: richReply), richDark = await render(520, dark: true, text: richReply)
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            for (name, shot) in [("markdown-sample.png", narrow), ("markdown-sample-dark.png", dark)] {
+            for (name, shot) in [("markdown-sample.png", narrow), ("markdown-sample-dark.png", dark), ("markdown-every-block.png", every), ("markdown-every-block-dark.png", everyDark),
+                                 ("markdown-rich.png", rich), ("markdown-rich-dark.png", richDark)] {
                 let rect = NSRect(origin: .zero, size: shot.size)
                 guard let rep = shot.hosting.bitmapImageRepForCachingDisplay(in: rect) else { continue }
                 shot.hosting.cacheDisplay(in: rect, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
             }
-            dark.window.orderOut(nil)
+            for shot in [dark, every, everyDark, rich, richDark] { shot.window.orderOut(nil) }
         }
         narrow.window.orderOut(nil)
     }

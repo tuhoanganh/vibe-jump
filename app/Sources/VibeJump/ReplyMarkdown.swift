@@ -76,17 +76,6 @@ enum ReplyMarkdown {
         var text = (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(raw)
         linkBareURLs(&text)
-        var code: [Range<AttributedString.Index>] = []
-        var links: [Range<AttributedString.Index>] = []
-        for run in text.runs {
-            if run.inlinePresentationIntent?.contains(.code) == true { code.append(run.range) }
-            if run.link != nil { links.append(run.range) }
-        }
-        for range in code {
-            text[range].font = .system(.callout, design: .monospaced)
-            text[range].backgroundColor = Color.primary.opacity(0.1)
-        }
-        for range in links { text[range].foregroundColor = .accentColor }
         return text
     }
 
@@ -278,102 +267,249 @@ enum ReplyMarkdown {
     }
 }
 
-struct ReplyMarkdownView: View {
-    let blocks: [ReplyBlock]
+/// One attributed string for the whole reply, so a selection can run across every block. Table cells are TextKit 1 table blocks.
+enum ReplyText {
+    private static let body = NSFont.preferredFont(forTextStyle: .callout).pointSize
+    private static let codeSize = NSFont.preferredFont(forTextStyle: .caption1).pointSize
 
-    init(text: String) { blocks = ReplyMarkdown.blocks(text) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in blockView(block) }
-        }
-        .font(.callout)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-    }
-
-    @ViewBuilder private func blockView(_ block: ReplyBlock) -> some View {
-        switch block {
-        case .paragraph(let text):
-            inlineText(text)
-        case .heading(let level, let text):
-            Text(ReplyMarkdown.inline(text))
-                .font(level == 1 ? .title3 : level == 2 ? .headline : .callout)
-                .fontWeight(.semibold)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-        case .list(let ordered, let items):
-            listView(ordered: ordered, items: items)
-        case .code(_, let text):
-            ScrollView(.horizontal) {
-                Text(text)
-                    .font(.system(.caption, design: .monospaced))
-                    .fixedSize()
-                    .padding(8)
-            }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-        case .table(let header, let rows):
-            tableView(header: header, rows: rows)
-        case .quote(let text):
-            HStack(spacing: 8) {
-                Rectangle().fill(Color.secondary.opacity(0.5)).frame(width: 3)
-                inlineText(text).foregroundStyle(.secondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        case .rule:
-            Divider()
-        }
-    }
-
-    private func inlineText(_ raw: String) -> some View {
-        Text(ReplyMarkdown.inline(raw))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func listView(ordered: Bool, items: [String]) -> some View {
-        let markers = ReplyMarkdown.listMarkers(items, ordered: ordered)
-        return VStack(alignment: .leading, spacing: 3) {
-            ForEach(items.indices, id: \.self) { k in
-                let item = ReplyMarkdown.listLevel(items[k])
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(markers[k])
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: ordered ? 20 : 10, alignment: .trailing)
-                    inlineText(item.text)
+    static func attributed(_ blocks: [ReplyBlock]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (index, block) in blocks.enumerated() {
+            var heading = false
+            if case .heading = block { heading = true }
+            if index > 0 { space(out, by: 8 + (heading ? 2 : 0)) }
+            switch block {
+            case .paragraph(let text):
+                append(inline(text, size: body), to: out, style: style())
+            case .heading(let level, let text):
+                let size = level == 1 ? NSFont.preferredFont(forTextStyle: .title3).pointSize : level == 2 ? NSFont.preferredFont(forTextStyle: .headline).pointSize : body
+                let line = style()
+                if index == 0 { line.paragraphSpacingBefore = 2 }
+                append(inline(text, size: size, weight: .semibold), to: out, style: line)
+            case .list(let ordered, let items):
+                for (k, marker) in ReplyMarkdown.listMarkers(items, ordered: ordered).enumerated() {
+                    let item = ReplyMarkdown.listLevel(items[k])
+                    let mark = NSAttributedString(string: marker, attributes: [.font: NSFont.systemFont(ofSize: body), .foregroundColor: NSColor.secondaryLabelColor])
+                    let markWidth = ceil(mark.size().width)
+                    let column = CGFloat(item.level) * 16 + max(ordered ? 20 : 10, markWidth)
+                    let line = style()
+                    line.firstLineHeadIndent = column - markWidth
+                    line.headIndent = column + 6
+                    line.tabStops = [NSTextTab(textAlignment: .left, location: column + 6)]
+                    if k > 0 { line.paragraphSpacingBefore = 3 }
+                    let content = NSMutableAttributedString(attributedString: mark)
+                    content.append(NSAttributedString(string: "\t"))
+                    content.append(inline(item.text, size: body))
+                    append(content, to: out, style: line)
                 }
-                .padding(.leading, CGFloat(item.level) * 16)
+            case .code(_, let text):
+                let block = RoundedTextBlock()
+                block.backgroundColor = faded(.labelColor, 0.07)
+                block.setWidth(8, type: .absoluteValueType, for: .padding)
+                let code = NSAttributedString(string: text, attributes: [.font: NSFont.monospacedSystemFont(ofSize: codeSize, weight: .regular), .foregroundColor: NSColor.labelColor])
+                append(code, to: out, style: style(in: block))
+            case .table(let header, let rows):
+                let table = NSTextTable()
+                table.numberOfColumns = header.count
+                table.layoutAlgorithm = .fixedLayoutAlgorithm
+                table.collapsesBorders = true
+                table.setValue(100, type: .percentageValueType, for: .width)
+                for (r, cells) in ([header] + rows).enumerated() {
+                    for (c, cell) in cells.enumerated() {
+                        let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
+                        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
+                        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
+                        block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .minY)
+                        block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .maxY)
+                        if r == 0 { block.backgroundColor = faded(.labelColor, 0.08) }
+                        if r < rows.count {
+                            block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                            block.setBorderColor(.separatorColor, for: .maxY)
+                        }
+                        append(inline(cell, size: body, weight: r == 0 ? .semibold : .regular), to: out, style: style(in: block))
+                    }
+                }
+            case .quote(let text):
+                let block = NSTextBlock()
+                block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
+                block.setBorderColor(faded(.secondaryLabelColor, 0.5), for: .minX)
+                block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minX)
+                append(inline(text, size: body, color: .secondaryLabelColor), to: out, style: style(in: block))
+            case .rule:
+                let block = NSTextBlock()
+                block.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+                block.setBorderColor(.separatorColor, for: .minY)
+                let line = style(in: block)
+                line.maximumLineHeight = 0.01
+                append(NSAttributedString(), to: out, style: line)
             }
+        }
+        if out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        return out
+    }
+
+    /// Plain text for the clipboard: the cells of a table row are joined by tabs, one row per line.
+    static func plain(_ text: NSAttributedString) -> String {
+        var lines: [String] = []
+        var row: (table: NSTextTable, index: Int)?
+        let string = text.string as NSString
+        string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: .byParagraphs) { paragraph, _, enclosing, _ in
+            let style = text.attribute(.paragraphStyle, at: enclosing.location, effectiveRange: nil) as? NSParagraphStyle
+            let cell = style?.textBlocks.last as? NSTextTableBlock
+            if let cell, let row, row.table === cell.table, row.index == cell.startingRow {
+                lines[lines.count - 1] += "\t" + (paragraph ?? "")
+            } else {
+                lines.append(paragraph ?? "")
+            }
+            row = cell.map { ($0.table, $0.startingRow) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func style(in block: NSTextBlock? = nil) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        if let block {
+            if !(block is NSTextTableBlock) { block.setValue(100, type: .percentageValueType, for: .width) }
+            style.textBlocks = [block]
+        }
+        return style
+    }
+
+    private static func append(_ content: NSAttributedString, to out: NSMutableAttributedString, style: NSParagraphStyle) {
+        let start = out.length
+        out.append(content)
+        let font = content.length > 0 ? content.attribute(.font, at: content.length - 1, effectiveRange: nil) : nil
+        out.append(NSAttributedString(string: "\n", attributes: font.map { [.font: $0] } ?? [:]))
+        out.addAttribute(.paragraphStyle, value: style.copy(), range: NSRange(location: start, length: out.length - start))
+    }
+
+    /// The gap between blocks goes below the upper block. TextKit 1 narrows a table that has a top margin and ignores its bottom margin, so below a table the last cell grows its row instead.
+    private static func space(_ out: NSMutableAttributedString, by gap: CGFloat) {
+        let last = (out.string as NSString).paragraphRange(for: NSRange(location: out.length - 1, length: 0))
+        let current = out.attribute(.paragraphStyle, at: last.location, effectiveRange: nil) as? NSParagraphStyle ?? NSParagraphStyle()
+        if let cell = current.textBlocks.first as? NSTextTableBlock {
+            cell.setWidth(cell.width(for: .padding, edge: .maxY) + gap, type: .absoluteValueType, for: .padding, edge: .maxY)
+            return
+        }
+        if let block = current.textBlocks.first {
+            block.setWidth(gap, type: .absoluteValueType, for: .margin, edge: .maxY)
+            return
+        }
+        let spaced = current.mutableCopy() as! NSMutableParagraphStyle
+        spaced.paragraphSpacing = gap
+        out.addAttribute(.paragraphStyle, value: spaced, range: last)
+    }
+
+    /// SwiftUI's `Color.primary.opacity(_:)`: a system color resolved for the appearance it is drawn in, then faded.
+    private static func faded(_ base: NSColor, _ opacity: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var color = base
+            appearance.performAsCurrentDrawingAppearance {
+                let resolved = base.usingColorSpace(.sRGB) ?? base
+                color = resolved.withAlphaComponent(resolved.alphaComponent * opacity)
+            }
+            return color
         }
     }
 
-    private func tableView(header: [String], rows: [[String]]) -> some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-            GridRow {
-                ForEach(header.indices, id: \.self) { c in
-                    // A cell keeps its own height, so fill the row height or a one-line header leaves a gap beside a wrapped one.
-                    cell(header[c], header: true)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .background(Color.primary.opacity(0.08))
-                        .reportFrame("table-header:\(c)")
-                }
+    static func inline(_ raw: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSAttributedString {
+        let parsed = ReplyMarkdown.inline(raw)
+        let out = NSMutableAttributedString()
+        for run in parsed.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if intent.contains(.code) {
+                attributes[.font] = NSFont.monospacedSystemFont(ofSize: body, weight: weight)
+                attributes[.backgroundColor] = faded(.labelColor, 0.1)
+            } else {
+                var font = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .bold : weight)
+                if intent.contains(.emphasized) { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? font }
+                attributes[.font] = font
             }
-            ForEach(rows.indices, id: \.self) { r in
-                Divider()
-                GridRow {
-                    ForEach(rows[r].indices, id: \.self) { c in cell(rows[r][c], header: false) }
-                }
-            }
+            if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let link = run.link { attributes[.link] = link }
+            out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+        }
+        return out
+    }
+}
+
+/// NSTextBlock fills a square background; code blocks get rounded corners inside their margins.
+private final class RoundedTextBlock: NSTextBlock {
+    override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView, characterRange charRange: NSRange, layoutManager: NSLayoutManager) {
+        guard let backgroundColor else { return }
+        let rect = NSRect(x: frameRect.minX, y: frameRect.minY + width(for: .margin, edge: .minY),
+                          width: frameRect.width, height: frameRect.height - width(for: .margin, edge: .minY) - width(for: .margin, edge: .maxY))
+        backgroundColor.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+/// The expanded reply as one selectable text view: a drag or Command-A selects across paragraphs, lists, code and tables.
+struct ReplyMarkdownView: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> ReplyTextView { ReplyTextView() }
+
+    func updateNSView(_ view: ReplyTextView, context: Context) {
+        guard view.markdown != text else { return }
+        view.markdown = text
+        view.textStorage?.setAttributedString(ReplyText.attributed(ReplyMarkdown.blocks(text)))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ReplyTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: view.height(forWidth: width))
+    }
+}
+
+/// TextKit 1, which lays out table blocks. A second layout manager on the same storage measures heights for SwiftUI without disturbing the shown layout.
+final class ReplyTextView: NSTextView {
+    var markdown: String?
+    private let measure = NSLayoutManager()
+    private let measureContainer = NSTextContainer()
+
+    init() {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        measureContainer.lineFragmentPadding = 0
+        measure.addTextContainer(measureContainer)
+        storage.addLayoutManager(measure)
+        super.init(frame: .zero, textContainer: container)
+        isEditable = false
+        isSelectable = true
+        drawsBackground = false
+        textContainerInset = .zero
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .cursor: NSCursor.pointingHand]
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        measureContainer.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        measure.ensureLayout(for: measureContainer)
+        return ceil(measure.usedRect(for: measureContainer).height)
+    }
+
+    /// VibeJump has no Edit menu, so no key equivalent sends Command-A and Command-C to the first responder.
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return super.keyDown(with: event) }
+        switch event.charactersIgnoringModifiers {
+        case "a": selectAll(nil)
+        case "c": copy(nil)
+        default: super.keyDown(with: event)
         }
     }
 
-    private func cell(_ raw: String, header: Bool) -> some View {
-        Text(ReplyMarkdown.inline(raw))
-            .fontWeight(header ? .semibold : nil)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .fixedSize(horizontal: false, vertical: true)
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
+        return pboard.setString(ReplyText.plain(storage.attributedSubstring(from: selectedRange())), forType: .string)
     }
 }
