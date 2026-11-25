@@ -75,6 +75,7 @@ private struct OptionRow: View {
     let picked: Bool
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.panelTheme) private var theme
 
     private var detail: String? {
         guard let text = option.description?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text != option.label else { return nil }
@@ -85,17 +86,17 @@ private struct OptionRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text("\(number)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .themeFont(.caption, weight: .semibold, monospacedDigit: true)
                     .foregroundStyle(picked ? Color.white : Color.secondary)
                     .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(picked ? Color.accentColor : Color.primary.opacity(0.08)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(picked ? theme.accent.color : Color.primary.opacity(0.08)))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.label)
-                        .font(.body.weight(picked ? .semibold : .regular))
+                        .themeFont(.body, weight: picked ? .semibold : .regular)
                         .lineLimit(2)
                     if let detail {
                         Text(detail)
-                            .font(.caption)
+                            .themeFont(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -103,14 +104,14 @@ private struct OptionRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if multi {
                     Image(systemName: picked ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(picked ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(picked ? theme.accent.color : Color.secondary)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(picked ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hovering ? 0.10 : 0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(picked ? Color.accentColor : Color.primary.opacity(hovering ? 0.25 : 0.10), lineWidth: picked ? 1.5 : 1))
+            .background(RoundedRectangle(cornerRadius: 8).fill(picked ? theme.accent.color.opacity(0.16) : Color.primary.opacity(hovering ? 0.10 : 0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(picked ? theme.accent.color : Color.primary.opacity(hovering ? 0.25 : 0.10), lineWidth: picked ? 1.5 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -144,7 +145,7 @@ struct QuestionPrompt: View {
             HStack(spacing: 6) {
                 if let header = question.header, !header.isEmpty {
                     Text(header)
-                        .font(.caption2.weight(.medium))
+                        .themeFont(.caption2, weight: .medium)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(.quaternary))
@@ -152,12 +153,12 @@ struct QuestionPrompt: View {
                 }
                 if draft.count > 1 {
                     Text("\(draft.page + 1) of \(draft.count)")
-                        .font(.caption2.monospacedDigit())
+                        .themeFont(.caption2, monospacedDigit: true)
                         .foregroundStyle(.secondary)
                 }
             }
             Text(question.question)
-                .font(.callout.weight(.semibold))
+                .themeFont(.callout, weight: .semibold)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 4) {

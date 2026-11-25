@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkey.
         if Self.supportDirOverride == nil { hotkey.register() }
+        store.theme = PanelTheme(defaults: defaults)
         store.start()
         routerPoller.start()
         preloadSounds()
@@ -484,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         closePanel()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(hotkey: hotkey, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
+                rootView: SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
                                        useNewPort: { [weak self] in self?.useNewHookPort() },
                                        settingsFile: HookInstaller.userSettingsFile)))
             window.title = "VibeJump Settings"

@@ -4,10 +4,11 @@ import SwiftUI
 
 @MainActor
 enum PanelRender {
-    static func host(_ store: SessionStore, dark: Bool = false, seed: QuestionDraft? = nil, frames: FrameLog? = nil) -> (window: NSWindow, view: NSView) {
+    static func host(_ store: SessionStore, dark: Bool = false, seed: QuestionDraft? = nil, frames: FrameLog? = nil,
+                     backdrop: NSColor? = nil) -> (window: NSWindow, view: NSView) {
         let scheme: ColorScheme = dark ? .dark : .light
         let hosting = NSHostingView(rootView: PanelView(store: store)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Color(nsColor: backdrop ?? .windowBackgroundColor))
             .environment(\.colorScheme, scheme)
             .environment(\.questionDraftSeed, seed)
             .environment(\.frameLog, frames))
@@ -18,8 +19,9 @@ enum PanelRender {
         return (window, hosting)
     }
 
-    static func png(of store: SessionStore, dark: Bool = false, seed: QuestionDraft? = nil, step: Duration = .milliseconds(150)) async -> (data: Data, size: CGSize)? {
-        let (window, hosting) = host(store, dark: dark, seed: seed)
+    static func rep(of store: SessionStore, dark: Bool = false, seed: QuestionDraft? = nil,
+                    backdrop: NSColor? = nil, step: Duration = .milliseconds(150)) async -> (rep: NSBitmapImageRep, size: CGSize)? {
+        let (window, hosting) = host(store, dark: dark, seed: seed, backdrop: backdrop)
         for _ in 0..<3 {
             hosting.layoutSubtreeIfNeeded()
             try? await Task.sleep(for: step)
@@ -31,7 +33,13 @@ enum PanelRender {
         try? await Task.sleep(for: step)
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return nil }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        guard let data = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (rep, size)
+    }
+
+    static func png(of store: SessionStore, dark: Bool = false, seed: QuestionDraft? = nil,
+                    step: Duration = .milliseconds(150)) async -> (data: Data, size: CGSize)? {
+        guard let (rep, size) = await rep(of: store, dark: dark, seed: seed, step: step),
+              let data = rep.representation(using: .png, properties: [:]) else { return nil }
         return (data, size)
     }
 }

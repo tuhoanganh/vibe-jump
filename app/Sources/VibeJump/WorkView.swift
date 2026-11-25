@@ -40,9 +40,9 @@ private struct WorkBox<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.caption).foregroundStyle(.secondary) }
-                Text(title).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                Text(detail).font(.caption).foregroundStyle(.tertiary)
+                if let symbol { Image(systemName: symbol).themeFont(.caption).foregroundStyle(.secondary) }
+                Text(title).themeFont(.callout, weight: .semibold).foregroundStyle(.secondary)
+                Text(detail).themeFont(.caption).foregroundStyle(.tertiary)
             }
             content()
         }
@@ -56,6 +56,8 @@ private struct WorkBox<Content: View>: View {
 private struct TaskRow: View {
     let task: TaskItem
 
+    @Environment(\.panelTheme) private var theme
+
     private var symbol: String {
         switch task.state {
         case .inProgress: "circle.fill"
@@ -66,7 +68,7 @@ private struct TaskRow: View {
 
     private var tint: AnyShapeStyle {
         switch task.state {
-        case .inProgress: AnyShapeStyle(Color.accentColor)
+        case .inProgress: AnyShapeStyle(theme.accent.color)
         case .pending: AnyShapeStyle(.secondary)
         case .completed: AnyShapeStyle(.tertiary)
         }
@@ -75,11 +77,11 @@ private struct TaskRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: task.state == .inProgress ? 8 : 11))
+                .themeFont(size: task.state == .inProgress ? 8 : 11)
                 .foregroundStyle(tint)
                 .frame(width: 12)
             Text(task.subject)
-                .font(.callout)
+                .themeFont(.callout)
                 .strikethrough(task.state == .completed)
                 .foregroundStyle(task.state == .completed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 .lineLimit(1)
@@ -94,24 +96,26 @@ private struct SubagentRow: View {
     let run: SubagentRun
     let now: Date
 
+    @Environment(\.panelTheme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Circle()
-                    .fill(run.isRunning ? Color.accentColor : Color.green)
+                    .fill(run.isRunning ? theme.accent.color : Color.green)
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 Text(run.title)
-                    .font(.callout)
+                    .themeFont(.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(run.stateLine(now: now))
-                    .font(.callout.monospacedDigit())
+                    .themeFont(.callout, monospacedDigit: true)
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 Spacer(minLength: 6)
                 if let badge = run.badge {
-                    Text(badge).font(.caption).foregroundStyle(.tertiary).fixedSize()
+                    Text(badge).themeFont(.caption).foregroundStyle(.tertiary).fixedSize()
                 }
             }
             if run.isRunning, let command = run.lastCommand {
@@ -119,7 +123,7 @@ private struct SubagentRow: View {
                     Text("└").foregroundStyle(.tertiary)
                     Text(command).lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
                 }
-                .font(.system(.caption, design: .monospaced))
+                .themeFont(.caption, design: .monospaced)
                 .padding(.leading, 12)
             }
         }

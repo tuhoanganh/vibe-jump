@@ -8,7 +8,7 @@ struct PromptLine: View {
             Text("You:").foregroundStyle(.secondary).fixedSize()
             Text(prompt).lineLimit(1).truncationMode(.tail)
         }
-        .font(.callout)
+        .themeFont(.callout)
     }
 }
 
@@ -24,7 +24,7 @@ struct ReplyBox: View {
             HStack(spacing: 8) {
                 if let prompt { PromptLine(prompt: prompt) }
                 Spacer(minLength: 8)
-                Text(status).font(.callout).foregroundStyle(.secondary).fixedSize()
+                Text(status).themeFont(.callout).foregroundStyle(.secondary).fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

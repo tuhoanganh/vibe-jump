@@ -51,6 +51,7 @@ final class SessionStore: ObservableObject {
     @Published private(set) var scrollRequest: ScrollRequest?
     @Published private(set) var pendingAction: PendingAction?
     @Published var banner: String?
+    @Published var theme = PanelTheme()
     @Published var route: Route = .list
     @Published var pendingKill: Session?
     @Published var draft = NewSessionDraft()

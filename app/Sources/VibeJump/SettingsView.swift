@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var hotkey: HotkeyManager
+    @ObservedObject var store: SessionStore
     let enginePath: String
     @ObservedObject var eventLog: HookEventLog
     let defaults: UserDefaults
@@ -31,6 +32,21 @@ struct SettingsView: View {
             }
             if let error = hotkey.error {
                 Text(error).font(.caption).foregroundStyle(.red)
+            }
+
+            Section("Panel appearance") {
+                Picker("Accent color", selection: themeBinding(\.accent)) {
+                    ForEach(ThemeAccent.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Background", selection: themeBinding(\.background)) {
+                    ForEach(ThemeBackground.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Text size", selection: themeBinding(\.textSize)) {
+                    ForEach(ThemeTextSize.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Density", selection: themeBinding(\.density)) {
+                    ForEach(ThemeDensity.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
             }
 
             Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
@@ -107,6 +123,17 @@ struct SettingsView: View {
         Binding(get: { policy[keyPath: path] }, set: {
             policy[keyPath: path] = $0
             defaults.set($0, forKey: key)
+        })
+    }
+
+    /// Writes the open panel's theme and the saved copy together.
+    private func themeBinding<T: Equatable>(_ path: WritableKeyPath<PanelTheme, T>) -> Binding<T> {
+        Binding(get: { store.theme[keyPath: path] }, set: { value in
+            var theme = store.theme
+            theme[keyPath: path] = value
+            guard theme != store.theme else { return }
+            store.theme = theme
+            theme.save(to: defaults)
         })
     }
 

@@ -22,6 +22,26 @@ struct PanelView: View {
                 KillConfirmation(store: store, session: session)
             }
         }
+        .modifier(PanelThemeChrome(theme: store.theme))
+    }
+}
+
+private struct PanelThemeChrome: ViewModifier {
+    let theme: PanelTheme
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let themed = content
+            .background {
+                if theme.background.opacity > 0 {
+                    Color(nsColor: .windowBackgroundColor).opacity(theme.background.opacity)
+                }
+            }
+            .environment(\.panelTheme, theme)
+        if theme.accent == .system {
+            themed
+        } else {
+            themed.tint(theme.accent.color)
+        }
     }
 }
 
@@ -89,7 +109,7 @@ private struct SessionListPane: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Filter sessions…", text: $store.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .themeFont(size: 14)
                 .focused($searchFocused)
             if !store.query.isEmpty {
                 Button { store.query = "" } label: {
@@ -226,14 +246,16 @@ private struct ShowHiddenRow: View {
     let count: Int
     let action: () -> Void
 
+    @Environment(\.panelTheme) private var theme
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "eye")
                 Text("Show all hidden sessions (\(count))")
             }
-            .font(.callout.weight(.medium))
-            .foregroundStyle(Color.accentColor)
+            .themeFont(.callout, weight: .medium)
+            .foregroundStyle(theme.accent.color)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .contentShape(Rectangle())
@@ -249,14 +271,14 @@ private struct HostHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(group.label)
-                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                .themeFont(.caption, weight: .semibold, design: .monospaced)
                 .foregroundStyle(.secondary)
             if !group.reachable {
                 Label("unreachable", systemImage: "wifi.slash")
-                    .font(.caption2)
+                    .themeFont(.caption2)
                     .foregroundStyle(.tertiary)
             } else if group.cards.isEmpty && group.key != SessionKey.local {
-                Text("no sessions").font(.caption2).foregroundStyle(.tertiary)
+                Text("no sessions").themeFont(.caption2).foregroundStyle(.tertiary)
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
             Spacer()
@@ -275,7 +297,7 @@ private struct UsageMeterView: View {
         let now = Date()
         if let text = UsageMeter.text(usage, now: now), let level = UsageMeter.level(usage, now: now) {
             Text(text)
-                .font(.caption.monospacedDigit())
+                .themeFont(.caption, monospacedDigit: true)
                 .foregroundStyle(level == .critical ? Color.red : level == .high ? Color.orange : Color.secondary)
                 .help(UsageMeter.tooltip(usage, now: now))
                 .reportFrame("usage")
@@ -305,7 +327,7 @@ private struct TunnelBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(look.color).frame(width: 6, height: 6)
-            Text(look.label).font(.caption2).foregroundStyle(.secondary)
+            Text(look.label).themeFont(.caption2).foregroundStyle(.secondary)
         }
         .help(look.help)
     }
@@ -370,7 +392,7 @@ private struct AgeText: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             Text(shortAge(since: since, now: context.date))
-                .font(.caption.monospacedDigit())
+                .themeFont(.caption, monospacedDigit: true)
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 30, alignment: .trailing)
         }
@@ -391,6 +413,8 @@ private struct CompactCardRow: View {
     let onToggleExpand: () -> Void
     let onOpen: () -> Void
 
+    @Environment(\.panelTheme) private var theme
+
     var body: some View {
         HStack(spacing: 8) {
             Circle()
@@ -400,7 +424,7 @@ private struct CompactCardRow: View {
                 .frame(width: StatusIndicator.defaultWidth)
                 .accessibilityLabel(card.status.label.isEmpty ? "no status" : card.status.label)
             Text(card.title)
-                .font(.system(size: 13, weight: .medium))
+                .themeFont(size: 13, weight: .medium)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .reportFrame("compact-title:\(card.id)")
@@ -419,7 +443,7 @@ private struct CompactCardRow: View {
         .onTapGesture(perform: onSelect)
         .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen))
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 5 * theme.density.spacing)
         .id(CardHeader(id: card.id))
         .reportFrame("compact:\(card.id)")
         .padding(.horizontal, 4)
@@ -432,7 +456,7 @@ private struct Badge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .themeFont(size: 11, weight: .semibold)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
@@ -455,6 +479,8 @@ private struct SessionCardView: View {
     let onChoose: ([QuestionChoice]) -> Void
     let onTyping: (Bool) -> Void
 
+    @Environment(\.panelTheme) private var theme
+
     private var inset: CGFloat { StatusIndicator.defaultWidth + 8 }
 
     /// A working session always shows its tasks and subagents. A finished one shows them with its reply, when the card is expanded.
@@ -472,7 +498,7 @@ private struct SessionCardView: View {
                     PromptLine(prompt: prompt).padding(.leading, inset)
                 }
                 preview
-                    .font(.callout)
+                    .themeFont(.callout)
                     .lineLimit(1)
                     .padding(.leading, inset)
                 heldPrompt
@@ -481,10 +507,10 @@ private struct SessionCardView: View {
             .onTapGesture(perform: onSelect)
             .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion ? .subviews : .all)
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 6 * theme.density.spacing)
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
+                    .fill(isSelected ? theme.accent.color.opacity(0.18) : .clear)
             )
             .id(CardHeader(id: card.id))
             if showsWork {
@@ -508,7 +534,7 @@ private struct SessionCardView: View {
         HStack(spacing: 8) {
             StatusIndicator(status: card.status, since: card.since, seed: card.id.utf8.reduce(0) { $0 + Int($1) })
             Text(card.title)
-                .font(.system(size: 14, weight: .bold))
+                .themeFont(size: 14, weight: .bold)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .reportFrame("title:\(card.id)")
@@ -518,7 +544,7 @@ private struct SessionCardView: View {
                 if let text = card.targetBadge { Badge(text: text).reportFrame("badge-target:\(card.id)") }
                 if card.session?.attached == true {
                     Text("attached")
-                        .font(.caption2)
+                        .themeFont(.caption2)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(.quaternary))
@@ -567,7 +593,7 @@ private struct SessionCardView: View {
         case .permission(let preview)?:
             HStack(spacing: 6) {
                 Text(preview)
-                    .font(.system(.caption, design: .monospaced))
+                    .themeFont(.caption, design: .monospaced)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -626,7 +652,7 @@ private struct FooterView: View {
                 }
             }
         }
-        .font(.caption2)
+        .themeFont(.caption2)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
@@ -645,14 +671,14 @@ struct BannerView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(text).font(.caption).fixedSize(horizontal: false, vertical: true)
+            Text(text).themeFont(.caption).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let retry {
-                Button("Retry", action: retry).buttonStyle(.link).font(.caption)
+                Button("Retry", action: retry).buttonStyle(.link).themeFont(.caption)
             }
             if let onDismiss {
                 Button(action: onDismiss) { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).font(.caption)
+                    .buttonStyle(.plain).themeFont(.caption)
             }
         }
         .padding(.horizontal, 12)
@@ -680,10 +706,10 @@ private struct CenteredMessage<Actions: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             if spinner { ProgressView().controlSize(.small) }
-            if let icon { Image(systemName: icon).font(.title2).foregroundStyle(.tertiary) }
-            Text(title).font(.callout.weight(.medium))
+            if let icon { Image(systemName: icon).themeFont(.title2).foregroundStyle(.tertiary) }
+            Text(title).themeFont(.callout, weight: .medium)
             if let detail {
-                Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(detail).themeFont(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             actions()
         }
@@ -707,12 +733,12 @@ private struct KillConfirmation: View {
         ZStack {
             Color.black.opacity(0.25)
             VStack(spacing: 12) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.title).foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").themeFont(.title).foregroundStyle(.orange)
                 Text("End '\(session.name)' on \(session.hostLabel)?")
-                    .font(.headline)
+                    .themeFont(.headline)
                     .multilineTextAlignment(.center)
                 Text("This kills its tmux pane and Claude process.")
-                    .font(.callout)
+                    .themeFont(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 HStack {

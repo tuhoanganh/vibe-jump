@@ -269,10 +269,14 @@ enum ReplyMarkdown {
 
 /// One attributed string for the whole reply, so a selection can run across every block. Table cells are TextKit 1 table blocks.
 enum ReplyText {
-    private static let body = NSFont.preferredFont(forTextStyle: .callout).pointSize
-    private static let codeSize = NSFont.preferredFont(forTextStyle: .caption1).pointSize
+    private static let baseBody = NSFont.preferredFont(forTextStyle: .callout).pointSize
+    private static let baseCode = NSFont.preferredFont(forTextStyle: .caption1).pointSize
+    private static let baseTitle3 = NSFont.preferredFont(forTextStyle: .title3).pointSize
+    private static let baseHeadline = NSFont.preferredFont(forTextStyle: .headline).pointSize
 
-    static func attributed(_ blocks: [ReplyBlock]) -> NSAttributedString {
+    static func attributed(_ blocks: [ReplyBlock], scale: CGFloat = 1) -> NSAttributedString {
+        let body = baseBody * scale
+        let codeSize = baseCode * scale
         let out = NSMutableAttributedString()
         for (index, block) in blocks.enumerated() {
             var heading = false
@@ -280,12 +284,12 @@ enum ReplyText {
             if index > 0 { space(out, by: 8 + (heading ? 2 : 0)) }
             switch block {
             case .paragraph(let text):
-                append(inline(text, size: body), to: out, style: style())
+                append(inline(text, body: body), to: out, style: style())
             case .heading(let level, let text):
-                let size = level == 1 ? NSFont.preferredFont(forTextStyle: .title3).pointSize : level == 2 ? NSFont.preferredFont(forTextStyle: .headline).pointSize : body
+                let size = level == 1 ? baseTitle3 * scale : level == 2 ? baseHeadline * scale : body
                 let line = style()
                 if index == 0 { line.paragraphSpacingBefore = 2 }
-                append(inline(text, size: size, weight: .semibold), to: out, style: line)
+                append(inline(text, body: body, size: size, weight: .semibold), to: out, style: line)
             case .list(let ordered, let items):
                 for (k, marker) in ReplyMarkdown.listMarkers(items, ordered: ordered).enumerated() {
                     let item = ReplyMarkdown.listLevel(items[k])
@@ -299,7 +303,7 @@ enum ReplyText {
                     if k > 0 { line.paragraphSpacingBefore = 3 }
                     let content = NSMutableAttributedString(attributedString: mark)
                     content.append(NSAttributedString(string: "\t"))
-                    content.append(inline(item.text, size: body))
+                    content.append(inline(item.text, body: body))
                     append(content, to: out, style: line)
                 }
             case .code(_, let text):
@@ -326,7 +330,7 @@ enum ReplyText {
                             block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
                             block.setBorderColor(.separatorColor, for: .maxY)
                         }
-                        append(inline(cell, size: body, weight: r == 0 ? .semibold : .regular), to: out, style: style(in: block))
+                        append(inline(cell, body: body, weight: r == 0 ? .semibold : .regular), to: out, style: style(in: block))
                     }
                 }
             case .quote(let text):
@@ -334,7 +338,7 @@ enum ReplyText {
                 block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
                 block.setBorderColor(faded(.secondaryLabelColor, 0.5), for: .minX)
                 block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minX)
-                append(inline(text, size: body, color: .secondaryLabelColor), to: out, style: style(in: block))
+                append(inline(text, body: body, color: .secondaryLabelColor), to: out, style: style(in: block))
             case .rule:
                 let block = NSTextBlock()
                 block.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
@@ -412,7 +416,10 @@ enum ReplyText {
         }
     }
 
-    static func inline(_ raw: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSAttributedString {
+    /// Text draws at `size`, which defaults to `body`. Code always draws at `body`, so a heading's code matches the paragraphs around it.
+    static func inline(_ raw: String, body: CGFloat = baseBody, size: CGFloat? = nil, weight: NSFont.Weight = .regular,
+                       color: NSColor = .labelColor) -> NSAttributedString {
+        let size = size ?? body
         let parsed = ReplyMarkdown.inline(raw)
         let out = NSMutableAttributedString()
         for run in parsed.runs {
@@ -449,12 +456,16 @@ private final class RoundedTextBlock: NSTextBlock {
 struct ReplyMarkdownView: NSViewRepresentable {
     let text: String
 
+    @Environment(\.panelTheme) private var theme
+
     func makeNSView(context: Context) -> ReplyTextView { ReplyTextView() }
 
     func updateNSView(_ view: ReplyTextView, context: Context) {
-        guard view.markdown != text else { return }
+        view.linkTextAttributes = [.foregroundColor: theme.accent.nsColor, .cursor: NSCursor.pointingHand]
+        guard view.markdown != text || view.scale != theme.textSize.scale else { return }
         view.markdown = text
-        view.textStorage?.setAttributedString(ReplyText.attributed(ReplyMarkdown.blocks(text)))
+        view.scale = theme.textSize.scale
+        view.textStorage?.setAttributedString(ReplyText.attributed(ReplyMarkdown.blocks(text), scale: theme.textSize.scale))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ReplyTextView, context: Context) -> CGSize? {
@@ -466,6 +477,7 @@ struct ReplyMarkdownView: NSViewRepresentable {
 /// TextKit 1, which lays out table blocks. A second layout manager on the same storage measures heights for SwiftUI without disturbing the shown layout.
 final class ReplyTextView: NSTextView {
     var markdown: String?
+    var scale: CGFloat = 1
     private let measure = NSLayoutManager()
     private let measureContainer = NSTextContainer()
 

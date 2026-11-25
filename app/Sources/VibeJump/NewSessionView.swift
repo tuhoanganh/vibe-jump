@@ -9,7 +9,7 @@ struct NewSessionPane: View {
             HStack {
                 Button { store.closeNewSession() } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.borderless)
-                Text("New session").font(.headline)
+                Text("New session").themeFont(.headline)
                 Spacer()
             }
             if let banner = store.banner {
@@ -18,7 +18,7 @@ struct NewSessionPane: View {
             }
             if store.reachableHosts.isEmpty {
                 Text("No reachable VMs. Refresh and try again.")
-                    .font(.callout)
+                    .themeFont(.callout)
                     .foregroundStyle(.secondary)
             } else {
                 Picker("VM", selection: $store.draft.host) {
@@ -37,7 +37,7 @@ struct NewSessionPane: View {
                     folderRow
                 } else {
                     Text("Opens a shell in the VM's home folder.")
-                        .font(.callout)
+                        .themeFont(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
