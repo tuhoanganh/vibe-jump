@@ -62,6 +62,8 @@ final class SessionStore: ObservableObject {
     @Published private(set) var archived: Set<SessionKey> = []
     @Published private(set) var expanded: Set<SessionCard.ID> = []
     @Published private(set) var scope = ListScope.all
+    /// The clock compaction reads. The refresh timer advances it, so a card crossing the threshold compacts while the panel is open.
+    @Published var now = Date()
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
@@ -205,7 +207,7 @@ final class SessionStore: ObservableObject {
     var groups: [HostGroup] {
         HostGroup.build(
             hosts: snapshot?.hosts ?? [],
-            cards: scope.apply(to: cards, query: query),
+            cards: Compaction.order(scope.apply(to: cards, query: query), now: now),
             includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
             usage: usage
@@ -219,6 +221,10 @@ final class SessionStore: ObservableObject {
     var hiddenCount: Int { scope.hiddenCount(cards: cards, query: query) }
 
     func showAll() { scope = .all }
+
+    func isCompact(_ card: SessionCard) -> Bool {
+        Compaction.isCompact(card, now: now, selected: selection == card.id, expanded: expanded.contains(card.id))
+    }
 
     var reachableHosts: [HostInfo] { snapshot?.hosts.filter(\.reachable) ?? [] }
 
@@ -267,6 +273,7 @@ final class SessionStore: ObservableObject {
     }
 
     func resetForOpen() {
+        now = Date()
         route = .list
         pendingKill = nil
         banner = nil
@@ -325,7 +332,10 @@ final class SessionStore: ObservableObject {
         timer?.invalidate()
         let interval: TimeInterval = panelVisible ? 5 : 60
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                self?.now = Date()
+                self?.refresh()
+            }
         }
     }
 

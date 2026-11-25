@@ -158,19 +158,31 @@ private struct SessionListPane: View {
                         ForEach(store.groups) { group in
                             HostHeader(group: group)
                             ForEach(group.cards) { card in
-                                SessionCardView(
-                                    card: card,
-                                    isSelected: store.selection == card.id,
-                                    isPending: isPending(card),
-                                    isExpanded: store.expanded.contains(card.id),
-                                    onSelect: { store.selection = card.id },
-                                    onToggleExpand: { store.toggleExpanded(card.id) },
-                                    onOpen: { store.open(card) },
-                                    onArchive: { card.sessionKey.map { store.archive($0) } },
-                                    onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
-                                    onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
-                                    onTyping: { store.answerFieldFocused = $0 }
-                                )
+                                Group {
+                                    if store.isCompact(card) {
+                                        CompactCardRow(
+                                            card: card,
+                                            isPending: isPending(card),
+                                            onSelect: { store.selection = card.id },
+                                            onToggleExpand: { store.toggleExpanded(card.id) },
+                                            onOpen: { store.open(card) }
+                                        )
+                                    } else {
+                                        SessionCardView(
+                                            card: card,
+                                            isSelected: store.selection == card.id,
+                                            isPending: isPending(card),
+                                            isExpanded: store.expanded.contains(card.id),
+                                            onSelect: { store.selection = card.id },
+                                            onToggleExpand: { store.toggleExpanded(card.id) },
+                                            onOpen: { store.open(card) },
+                                            onArchive: { card.sessionKey.map { store.archive($0) } },
+                                            onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
+                                            onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
+                                            onTyping: { store.answerFieldFocused = $0 }
+                                        )
+                                    }
+                                }
                                 .contextMenu {
                                     switch card.target {
                                     case .pane(let session):
@@ -325,6 +337,8 @@ extension SessionCard {
         }
     }
 
+    var canExpand: Bool { fullReply != nil && heldPrompt == nil }
+
     var promptLine: String? {
         let flat = lastPrompt?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return flat?.isEmpty == false ? flat : nil
@@ -334,6 +348,83 @@ extension SessionCard {
 enum ExpandIcon {
     static func symbol(expanded: Bool) -> String { expanded ? "rectangle.compress.vertical" : "rectangle.ratio.16.to.9" }
     static func help(expanded: Bool) -> String { expanded ? "Hide reply" : "Show reply" }
+}
+
+private struct ExpandButton: View {
+    let isExpanded: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: ExpandIcon.symbol(expanded: isExpanded))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(ExpandIcon.help(expanded: isExpanded))
+    }
+}
+
+private struct AgeText: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            Text(shortAge(since: since, now: context.date))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 30, alignment: .trailing)
+        }
+    }
+}
+
+private struct PendingSpinner: View {
+    var body: some View {
+        ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+    }
+}
+
+/// A dormant session on one line, with the same insets as a full card's header so the titles line up.
+private struct CompactCardRow: View {
+    let card: SessionCard
+    let isPending: Bool
+    let onSelect: () -> Void
+    let onToggleExpand: () -> Void
+    let onOpen: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color(nsColor: card.status.tint))
+                .frame(width: 6, height: 6)
+                .opacity(card.status.restingOpacity)
+                .frame(width: StatusIndicator.defaultWidth)
+                .accessibilityLabel(card.status.label.isEmpty ? "no status" : card.status.label)
+            Text(card.title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .reportFrame("compact-title:\(card.id)")
+            Spacer(minLength: 4)
+            Group {
+                if let text = card.targetBadge { Badge(text: text) }
+                if isPending { PendingSpinner() }
+                if card.canExpand {
+                    ExpandButton(isExpanded: false, action: onToggleExpand).reportFrame("compact-expand:\(card.id)")
+                }
+            }
+            .layoutPriority(1)
+            AgeText(since: card.since)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .id(CardHeader(id: card.id))
+        .reportFrame("compact:\(card.id)")
+        .padding(.horizontal, 4)
+        .help("\(card.cwd)\n\(card.session?.title ?? "")")
+    }
 }
 
 private struct Badge: View {
@@ -365,7 +456,6 @@ private struct SessionCardView: View {
     let onTyping: (Bool) -> Void
 
     private var inset: CGFloat { StatusIndicator.defaultWidth + 8 }
-    private var canExpand: Bool { card.fullReply != nil && card.heldPrompt == nil }
 
     /// A working session always shows its tasks and subagents. A finished one shows them with its reply, when the card is expanded.
     private var showsWork: Bool {
@@ -403,7 +493,7 @@ private struct SessionCardView: View {
                     .padding(.top, 2)
                     .padding(.bottom, 6)
             }
-            if isExpanded, canExpand, let full = card.fullReply {
+            if isExpanded, card.canExpand, let full = card.fullReply {
                 ReplyBox(prompt: card.promptLine, status: card.status.label.prefix(1).uppercased() + card.status.label.dropFirst(), text: full)
                     .padding(.horizontal, 10)
                     .padding(.top, 2)
@@ -434,17 +524,9 @@ private struct SessionCardView: View {
                         .background(Capsule().fill(.quaternary))
                         .foregroundStyle(.secondary)
                 }
-                if isPending {
-                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
-                }
-                if canExpand {
-                    Button(action: onToggleExpand) {
-                        Image(systemName: ExpandIcon.symbol(expanded: isExpanded))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(ExpandIcon.help(expanded: isExpanded))
-                    .reportFrame("expand:\(card.id)")
+                if isPending { PendingSpinner() }
+                if card.canExpand {
+                    ExpandButton(isExpanded: isExpanded, action: onToggleExpand).reportFrame("expand:\(card.id)")
                 }
                 if card.sessionKey != nil, card.heldPrompt == nil {
                     Button(action: onArchive) { Image(systemName: "archivebox") }
@@ -455,12 +537,7 @@ private struct SessionCardView: View {
                 }
             }
             .layoutPriority(1)
-            TimelineView(.periodic(from: .now, by: 15)) { context in
-                Text(shortAge(since: card.since, now: context.date))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 30, alignment: .trailing)
-            }
+            AgeText(since: card.since)
         }
     }
 
