@@ -175,48 +175,10 @@ private struct SessionListPane: View {
                         } else if store.filtered.isEmpty {
                             CenteredMessage(icon: "magnifyingglass", title: "No matches for “\(store.query)”.", detail: nil)
                         }
-                        ForEach(store.groups) { group in
-                            HostHeader(group: group)
-                            ForEach(group.cards) { card in
-                                Group {
-                                    if store.isCompact(card) {
-                                        CompactCardRow(
-                                            card: card,
-                                            isPending: isPending(card),
-                                            onSelect: { store.selection = card.id },
-                                            onToggleExpand: { store.toggleExpanded(card.id) },
-                                            onOpen: { store.open(card) }
-                                        )
-                                    } else {
-                                        SessionCardView(
-                                            card: card,
-                                            isSelected: store.selection == card.id,
-                                            isPending: isPending(card),
-                                            isExpanded: store.expanded.contains(card.id),
-                                            onSelect: { store.selection = card.id },
-                                            onToggleExpand: { store.toggleExpanded(card.id) },
-                                            onOpen: { store.open(card) },
-                                            onArchive: { card.sessionKey.map { store.archive($0) } },
-                                            onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
-                                            onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
-                                            onTyping: { store.answerFieldFocused = $0 }
-                                        )
-                                    }
-                                }
-                                .contextMenu {
-                                    switch card.target {
-                                    case .pane(let session):
-                                        Button("Attach") { store.open(card) }
-                                        Divider()
-                                        Button("End session…", role: .destructive) { store.requestKill(session) }
-                                    case .iterm:
-                                        Button("Show in iTerm2") { store.open(card) }
-                                    case .background:
-                                        Button("Open in iTerm2") { store.open(card) }
-                                    case .none:
-                                        EmptyView()
-                                    }
-                                }
+                        ForEach(store.sections) { section in
+                            sectionHeader(section)
+                            ForEach(section.cards) { card in
+                                cardView(card)
                             }
                         }
                     }
@@ -237,8 +199,81 @@ private struct SessionListPane: View {
         }
     }
 
+    @ViewBuilder private func sectionHeader(_ section: PanelSection) -> some View {
+        if let host = section.host {
+            HostHeader(
+                group: host,
+                rename: store.renaming == .host(host.key) ? RenameField(store: store) : nil,
+                hasCustomName: store.names.host(host.key) != nil,
+                onRename: { store.beginRename(.host(host.key)) },
+                onClearName: { store.clearName(.host(host.key)) }
+            )
+        } else {
+            ProjectHeader(label: section.label)
+        }
+    }
+
+    private func cardView(_ card: SessionCard) -> some View {
+        Group {
+            if store.isCompact(card) {
+                CompactCardRow(
+                    card: card,
+                    grouping: store.grouping,
+                    rename: renameField(for: card),
+                    isPending: isPending(card),
+                    onSelect: { store.selection = card.id },
+                    onToggleExpand: { store.toggleExpanded(card.id) },
+                    onOpen: { store.open(card) }
+                )
+            } else {
+                SessionCardView(
+                    card: card,
+                    grouping: store.grouping,
+                    rename: renameField(for: card),
+                    isSelected: store.selection == card.id,
+                    isPending: isPending(card),
+                    isExpanded: store.expanded.contains(card.id),
+                    onSelect: { store.selection = card.id },
+                    onToggleExpand: { store.toggleExpanded(card.id) },
+                    onOpen: { store.open(card) },
+                    onArchive: { card.sessionKey.map { store.archive($0) } },
+                    onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
+                    onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
+                    onTyping: { store.answerFieldFocused = $0 }
+                )
+            }
+        }
+        .contextMenu { cardMenu(for: card) }
+    }
+
+    @ViewBuilder private func cardMenu(for card: SessionCard) -> some View {
+        Button("Rename…") { store.beginRename(.session(card.nameKey)) }
+        Button("Rename host…") { store.beginRename(.host(card.host)) }
+        if card.customTitle != nil || store.names.host(card.host) != nil {
+            Divider()
+            if card.customTitle != nil {
+                Button("Use the session's default name") { store.clearName(.session(card.nameKey)) }
+            }
+            if store.names.host(card.host) != nil {
+                Button("Use the host's default name") { store.clearName(.host(card.host)) }
+            }
+        }
+        if let action = card.targetAction {
+            Divider()
+            Button(action) { store.open(card) }
+        }
+        if case .pane(let session) = card.target {
+            Divider()
+            Button("End session…", role: .destructive) { store.requestKill(session) }
+        }
+    }
+
     private func isPending(_ card: SessionCard) -> Bool {
         store.pendingAction == .attach(card.id) || store.pendingAction == .kill(card.id)
+    }
+
+    private func renameField(for card: SessionCard) -> RenameField? {
+        store.renaming == .session(card.nameKey) ? RenameField(store: store) : nil
     }
 }
 
@@ -267,12 +302,20 @@ private struct ShowHiddenRow: View {
 
 private struct HostHeader: View {
     let group: HostGroup
+    let rename: RenameField?
+    let hasCustomName: Bool
+    let onRename: () -> Void
+    let onClearName: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(group.label)
-                .themeFont(.caption, weight: .semibold, design: .monospaced)
-                .foregroundStyle(.secondary)
+            if let field = rename {
+                field.frame(maxWidth: 220)
+            } else {
+                Text(group.label)
+                    .themeFont(.caption, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(.secondary)
+            }
             if !group.reachable {
                 Label("unreachable", systemImage: "wifi.slash")
                     .themeFont(.caption2)
@@ -287,6 +330,44 @@ private struct HostHeader: View {
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 2)
+        .contextMenu {
+            Button("Rename host…", action: onRename)
+            if hasCustomName {
+                Button("Use the host's default name", action: onClearName)
+            }
+        }
+    }
+}
+
+private struct ProjectHeader: View {
+    let label: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .themeFont(.caption, weight: .semibold, design: .monospaced)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+    }
+}
+
+private struct RenameField: View {
+    @ObservedObject var store: SessionStore
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Name", text: $store.renameDraft)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .focused($focused)
+            .onSubmit { store.commitRename() }
+            .onExitCommand { store.cancelRename() }
+            .onAppear { DispatchQueue.main.async { focused = true } }
+            .reportFrame("rename")
     }
 }
 
@@ -343,8 +424,6 @@ private extension CardStatus {
 }
 
 extension SessionCard {
-    var title: String { project.isEmpty || project == name ? name : "\(project) · \(name)" }
-
     var modelBadge: String? {
         let text = [model, effortLabel].compactMap { $0 }.joined(separator: " · ")
         return text.isEmpty ? nil : text
@@ -355,6 +434,15 @@ extension SessionCard {
         case .iterm: "iTerm2"
         case .pane: "tmux"
         case .background: "Background"
+        case .none: nil
+        }
+    }
+
+    var targetAction: String? {
+        switch target {
+        case .pane: "Attach"
+        case .iterm: "Show in iTerm2"
+        case .background: "Open in iTerm2"
         case .none: nil
         }
     }
@@ -408,6 +496,8 @@ private struct PendingSpinner: View {
 /// A dormant session on one line, with the same insets as a full card's header so the titles line up.
 private struct CompactCardRow: View {
     let card: SessionCard
+    let grouping: Grouping
+    let rename: RenameField?
     let isPending: Bool
     let onSelect: () -> Void
     let onToggleExpand: () -> Void
@@ -423,11 +513,15 @@ private struct CompactCardRow: View {
                 .opacity(card.status.restingOpacity)
                 .frame(width: StatusIndicator.defaultWidth)
                 .accessibilityLabel(card.status.label.isEmpty ? "no status" : card.status.label)
-            Text(card.title)
-                .themeFont(size: 13, weight: .medium)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .reportFrame("compact-title:\(card.id)")
+            if let field = rename {
+                field.frame(maxWidth: 260)
+            } else {
+                Text(card.title(grouping))
+                    .themeFont(size: 13, weight: .medium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .reportFrame("compact-title:\(card.id)")
+            }
             Spacer(minLength: 4)
             Group {
                 if let text = card.targetBadge { Badge(text: text) }
@@ -468,6 +562,8 @@ private struct Badge: View {
 
 private struct SessionCardView: View {
     let card: SessionCard
+    let grouping: Grouping
+    let rename: RenameField?
     let isSelected: Bool
     let isPending: Bool
     let isExpanded: Bool
@@ -533,11 +629,15 @@ private struct SessionCardView: View {
     private var header: some View {
         HStack(spacing: 8) {
             StatusIndicator(status: card.status, since: card.since, seed: card.id.utf8.reduce(0) { $0 + Int($1) })
-            Text(card.title)
-                .themeFont(size: 14, weight: .bold)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .reportFrame("title:\(card.id)")
+            if let field = rename {
+                field.frame(maxWidth: 260)
+            } else {
+                Text(card.title(grouping))
+                    .themeFont(size: 14, weight: .bold)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .reportFrame("title:\(card.id)")
+            }
             Spacer(minLength: 4)
             Group {
                 if let text = card.modelBadge { Badge(text: text).reportFrame("badge-model:\(card.id)") }
@@ -729,12 +829,18 @@ private struct KillConfirmation: View {
     @ObservedObject var store: SessionStore
     let session: Session
 
+    private var name: String {
+        store.cards.first { $0.id == session.id }?.customTitle ?? session.name
+    }
+
+    private var hostLabel: String { store.names.host(session.host) ?? session.hostLabel }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.25)
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill").themeFont(.title).foregroundStyle(.orange)
-                Text("End '\(session.name)' on \(session.hostLabel)?")
+                Text("End '\(name)' on \(hostLabel)?")
                     .themeFont(.headline)
                     .multilineTextAlignment(.center)
                 Text("This kills its tmux pane and Claude process.")

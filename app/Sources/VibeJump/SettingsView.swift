@@ -49,6 +49,16 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Sessions") {
+                Picker("Group sessions by", selection: Binding(get: { store.grouping }, set: { store.setGrouping($0) })) {
+                    ForEach(Grouping.allCases) { Text($0.label).tag($0) }
+                }
+                Button("Reset custom names") { store.resetNames() }
+                    .disabled(store.names.isEmpty)
+                Text("Rename a session or a host from its context menu in the panel. An empty name restores the default.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
             if let loginError {
                 Text(loginError).font(.caption).foregroundStyle(.red)

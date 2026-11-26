@@ -115,6 +115,7 @@ enum SelfTest {
         await checkFocus(engine)
         await checkCompaction(engine)
         await checkTheme(engine)
+        await checkNaming(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -183,6 +184,7 @@ extension SelfTest {
         await renderFocus(prefix: prefix, engine: .resolve())
         await renderCompaction(prefix: prefix, engine: .resolve())
         await renderTheme(prefix: prefix, engine: .resolve())
+        await renderNaming(prefix: prefix, engine: .resolve())
         return 0
     }
 }

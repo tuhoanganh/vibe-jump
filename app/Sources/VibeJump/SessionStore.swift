@@ -52,6 +52,10 @@ final class SessionStore: ObservableObject {
     @Published private(set) var pendingAction: PendingAction?
     @Published var banner: String?
     @Published var theme = PanelTheme()
+    @Published private(set) var grouping: Grouping
+    @Published private(set) var names: DisplayNames
+    @Published private(set) var renaming: RenameTarget?
+    @Published var renameDraft = ""
     @Published var route: Route = .list
     @Published var pendingKill: Session?
     @Published var draft = NewSessionDraft()
@@ -71,6 +75,7 @@ final class SessionStore: ObservableObject {
     private(set) var refreshTask: Task<Void, Never>?
 
     private let engine: Engine
+    private let defaults: UserDefaults?
     private var refreshQueued = false
     private var timer: Timer?
     private var panelVisible = false
@@ -78,8 +83,11 @@ final class SessionStore: ObservableObject {
     private var answeredAt: [SessionKey: Date] = [:]
     static let openGrace: TimeInterval = 0.6
 
-    init(engine: Engine = .resolve()) {
+    init(engine: Engine = .resolve(), defaults: UserDefaults? = nil) {
         self.engine = engine
+        self.defaults = defaults
+        grouping = defaults.map { Grouping(defaults: $0) } ?? .host
+        names = defaults.map { DisplayNames(defaults: $0) } ?? DisplayNames()
     }
 
     var snapshot: Snapshot? { state.snapshot }
@@ -87,7 +95,7 @@ final class SessionStore: ObservableObject {
     var cards: [SessionCard] {
         let labels = Dictionary(snapshot?.hosts.map { ($0.key, $0.label) } ?? [], uniquingKeysWith: { first, _ in first })
         return live.rows(snapshot: snapshot)
-            .map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held) }
+            .map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held, names: names) }
             .filter { $0.sessionKey.map { !archived.contains($0) } ?? true }
     }
 
@@ -205,17 +213,85 @@ final class SessionStore: ObservableObject {
 
     nonisolated static func processAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
 
+    private var orderedCards: [SessionCard] {
+        Compaction.order(scope.apply(to: cards, query: query), now: now)
+    }
+
     var groups: [HostGroup] {
         HostGroup.build(
             hosts: snapshot?.hosts ?? [],
-            cards: Compaction.order(scope.apply(to: cards, query: query), now: now),
+            cards: orderedCards,
             includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
-            usage: usage
+            usage: usage,
+            names: names
         )
     }
 
-    var filtered: [SessionCard] { groups.flatMap(\.cards) }
+    var sections: [PanelSection] {
+        switch grouping {
+        case .host:
+            return groups.map { PanelSection(key: $0.key, label: $0.label, cards: $0.cards, host: $0) }
+        case .project:
+            return projectSections
+        }
+    }
+
+    /// Named projects alphabetically, case-insensitive, then the cards with no project.
+    private var projectSections: [PanelSection] {
+        let byProject = Dictionary(grouping: orderedCards, by: \.project)
+        let named = byProject.keys.filter { !$0.isEmpty }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return (byProject[""] == nil ? named : named + [""]).map {
+            PanelSection(key: $0, label: $0.isEmpty ? "No project" : $0, cards: byProject[$0] ?? [], host: nil)
+        }
+    }
+
+    var filtered: [SessionCard] { sections.flatMap(\.cards) }
+
+    func setGrouping(_ new: Grouping) {
+        guard new != grouping else { return }
+        grouping = new
+        cancelRename()
+        if let defaults { new.save(to: defaults) }
+    }
+
+    func resetNames() {
+        names = DisplayNames()
+        saveNames()
+        cancelRename()
+    }
+
+    func beginRename(_ target: RenameTarget) {
+        renaming = target
+        renameDraft = switch target {
+        case .session(let key): names.session(key) ?? ""
+        case .host(let key): names.host(key) ?? ""
+        }
+        answerFieldFocused = true
+    }
+
+    func commitRename() {
+        guard let target = renaming else { return }
+        names.rename(renameDraft, for: target)
+        saveNames()
+        cancelRename()
+    }
+
+    func clearName(_ target: RenameTarget) {
+        names.rename("", for: target)
+        saveNames()
+    }
+
+    func cancelRename() {
+        renaming = nil
+        renameDraft = ""
+        answerFieldFocused = false
+    }
+
+    private func saveNames() {
+        if let defaults { names.save(to: defaults) }
+    }
 
     var focusActive: Bool { scope.isFocusing(cards: cards, query: query) }
 
@@ -275,6 +351,7 @@ final class SessionStore: ObservableObject {
 
     func resetForOpen() {
         now = Date()
+        cancelRename()
         route = .list
         pendingKill = nil
         banner = nil
@@ -379,7 +456,7 @@ final class SessionStore: ObservableObject {
                 try await jump()
                 onCommand(.closePanel)
             } catch {
-                report("Couldn't open \(card.name)", error)
+                report("Couldn't open \(card.customTitle ?? card.name)", error)
             }
         }
     }

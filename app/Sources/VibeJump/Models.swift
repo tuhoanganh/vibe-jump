@@ -165,6 +165,7 @@ struct SessionCard: Identifiable, Equatable {
     let host: String
     let hostLabel: String
     let name: String
+    let customTitle: String?
     let cwd: String
     let status: CardStatus
     let since: Date
@@ -185,13 +186,15 @@ struct SessionCard: Identifiable, Equatable {
         if case .pane(let session) = target { session } else { nil }
     }
 
-    init(row: SessionRow, hostLabels: [String: String], agents: [String: LocalAgent] = [:], held: [SessionKey: HeldAsk] = [:]) {
+    init(row: SessionRow, hostLabels: [String: String], agents: [String: LocalAgent] = [:], held: [SessionKey: HeldAsk] = [:],
+         names: DisplayNames = DisplayNames()) {
         switch row {
         case .polled(let session, let live):
             id = session.id
             host = session.host
-            hostLabel = hostLabels[session.host] ?? session.hostLabel
+            hostLabel = names.host(session.host) ?? hostLabels[session.host] ?? session.hostLabel
             name = session.name
+            customTitle = names.session(NameKey.pane(host: session.host, session: session.session))
             cwd = session.cwd
             status = live.map { CardStatus(phase: $0.phase) } ?? CardStatus(polled: session.status)
             since = max(live?.lastEventAt ?? .distantPast, session.activity)
@@ -201,7 +204,9 @@ struct SessionCard: Identifiable, Equatable {
         case .hookOnly(let live):
             id = "hook|\(live.key.host)|\(live.key.sessionId)"
             host = live.key.host
-            hostLabel = live.key.host == SessionKey.local ? SessionKey.localLabel : hostLabels[live.key.host] ?? live.key.host
+            let listedLabel = live.key.host == SessionKey.local ? SessionKey.localLabel : hostLabels[live.key.host] ?? live.key.host
+            hostLabel = names.host(live.key.host) ?? listedLabel
+            customTitle = names.session(NameKey.hook(host: live.key.host, sessionId: live.key.sessionId))
             let agent = live.key.host == SessionKey.local ? agents[live.key.sessionId] : nil
             let listed = agent?.name.flatMap { $0.isEmpty ? nil : $0 }
             name = listed ?? Self.project(of: live.cwd) ?? String(live.key.sessionId.prefix(8))
@@ -265,7 +270,8 @@ enum SessionFilter {
         let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return cards }
         return cards.filter { c in
-            let haystack = [c.name, c.hostLabel, c.session?.session ?? "", c.cwd, c.session?.title ?? ""].joined(separator: "\u{1}")
+            let haystack = [c.name, c.customTitle ?? "", c.hostLabel, c.session?.session ?? "", c.cwd, c.session?.title ?? ""]
+                .joined(separator: "\u{1}")
             return tokens.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }
@@ -282,7 +288,7 @@ struct HostGroup: Identifiable {
     var id: String { key }
 
     static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:],
-                      usage: [String: HostUsage] = [:]) -> [HostGroup] {
+                      usage: [String: HostUsage] = [:], names: DisplayNames = DisplayNames()) -> [HostGroup] {
         let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
         for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }
@@ -294,7 +300,7 @@ struct HostGroup: Identifiable {
             guard !mine.isEmpty || (includeEmpty && (snapshotKeys.contains(key) || meterOnly)) else { return nil }
             return HostGroup(
                 key: key,
-                label: info?.label ?? mine.first?.hostLabel ?? (key == SessionKey.local ? SessionKey.localLabel : key),
+                label: names.host(key) ?? info?.label ?? mine.first?.hostLabel ?? (key == SessionKey.local ? SessionKey.localLabel : key),
                 reachable: info?.reachable ?? true,
                 cards: mine,
                 tunnel: tunnels[key],

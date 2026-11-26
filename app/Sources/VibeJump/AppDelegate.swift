@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let engine = Engine.resolve()
-    private lazy var store = SessionStore(engine: engine)
+    private lazy var store = SessionStore(engine: engine, defaults: defaults)
     private let hotkey = HotkeyManager()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
@@ -388,6 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             default: return false
             }
         }
+
+        if store.renaming != nil, plain, keyCode == 53 { store.cancelRename(); return true }
 
         if AnswerKeys.fieldOwns(keyCode: keyCode, typing: store.answerFieldFocused && plain) { return false }
 
