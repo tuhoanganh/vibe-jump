@@ -52,15 +52,14 @@ extension SelfTest {
 
         press(window, at: first)
         try? await Task.sleep(for: .milliseconds(100))
-        typeCommand(window, "a", keyCode: 0)
-        try? await Task.sleep(for: .milliseconds(100))
+        let selectAll = menuAction("a").map { window.firstResponder?.tryToPerform($0, with: nil) ?? false } ?? false
         let all = selected()
         let copied = NSPasteboard(name: NSPasteboard.Name("vj-selftest-\(getpid())"))
         defer { copied.releaseGlobally() }
         copied.clearContents()
         let wrote = (window.firstResponder as? NSTextView)?.writeSelection(to: copied, types: [.string]) ?? false
         check("Command-A in the reply selects the whole reply and copies it as plain text",
-              wrote && copied.string(forType: .string) == selectionPlain,
+              selectAll && wrote && copied.string(forType: .string) == selectionPlain,
               "first responder \(all.responder), selected \(all.text.debugDescription), copied \(String(describing: copied.string(forType: .string)?.debugDescription))")
     }
 
@@ -73,13 +72,5 @@ extension SelfTest {
         for point in steps { if let moved = event(.leftMouseDragged, point) { NSApp.postEvent(moved, atStart: false) } }
         if let up = event(.leftMouseUp, end) { NSApp.postEvent(up, atStart: false) }
         if let down = event(.leftMouseDown, start) { window.sendEvent(down) }
-    }
-
-    /// The way NSApplication delivers a Command key to its key window: key equivalents first, then the first responder.
-    private static func typeCommand(_ window: NSWindow, _ key: String, keyCode: UInt16) {
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
-                                           isARepeat: false, keyCode: keyCode) else { return }
-        if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
     }
 }

@@ -116,6 +116,7 @@ enum SelfTest {
         await checkCompaction(engine)
         await checkTheme(engine)
         await checkSettings()
+        await checkEditMenu()
         await checkNaming(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")

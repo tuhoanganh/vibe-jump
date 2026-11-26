@@ -510,16 +510,6 @@ final class ReplyTextView: NSTextView {
         return ceil(measure.usedRect(for: measureContainer).height)
     }
 
-    /// VibeJump has no Edit menu, so no key equivalent sends Command-A and Command-C to the first responder.
-    override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return super.keyDown(with: event) }
-        switch event.charactersIgnoringModifiers {
-        case "a": selectAll(nil)
-        case "c": copy(nil)
-        default: super.keyDown(with: event)
-        }
-    }
-
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
         return pboard.setString(ReplyText.plain(storage.attributedSubstring(from: selectedRange())), forType: .string)

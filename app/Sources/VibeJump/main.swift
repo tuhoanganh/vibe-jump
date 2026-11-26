@@ -4,6 +4,8 @@ if let flag = CommandLine.arguments.firstIndex(of: "--hooks") {
     exit(HookInstaller.runCommandLine(Array(CommandLine.arguments[(flag + 1)...]), supportDir: MainActor.assumeIsolated { AppDelegate.supportDir }))
 }
 
+MainActor.assumeIsolated { NSApplication.shared.mainMenu = MainMenu.make() }
+
 if CommandLine.arguments.contains("--selftest") {
     // Overlay scrollers, as with Automatic scroll bars on a trackpad, whether or not a mouse is attached; the scroller checks need that worst case.
     let given = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
