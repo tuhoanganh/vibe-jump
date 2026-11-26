@@ -105,7 +105,7 @@ enum SelfTest {
         checkIndicator()
         await checkReplies(engine)
         await checkUsage(engine)
-        await checkRouterUsage()
+        await checkRouterUsage(engine)
         await checkSessionData(engine)
         checkWork()
         await checkWorkArchive(engine)
@@ -187,6 +187,7 @@ extension SelfTest {
         await renderCompaction(prefix: prefix, engine: .resolve())
         await renderTheme(prefix: prefix, engine: .resolve())
         await renderNaming(prefix: prefix, engine: .resolve())
+        await renderUsageAccounts(prefix: prefix)
         return 0
     }
 }

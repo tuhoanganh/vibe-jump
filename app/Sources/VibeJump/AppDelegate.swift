@@ -17,8 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
     private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
-    private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] usage in
-        self?.store.applyUsage(usage, host: SessionKey.local)
+    private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] accounts in
+        self?.store.applyRouterAccounts(accounts)
     }
     private var sounds: [AttentionSound: NSSound] = [:]
     private var stateObserver: AnyCancellable?

@@ -325,7 +325,11 @@ private struct HostHeader: View {
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
             Spacer()
-            if let usage = group.usage { UsageMeterView(usage: usage) }
+            if let accounts = group.accounts {
+                RouterUsageMeterView(accounts: accounts)
+            } else if let usage = group.usage {
+                UsageMeterView(usage: usage)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
@@ -381,6 +385,22 @@ private struct UsageMeterView: View {
                 .themeFont(.caption, monospacedDigit: true)
                 .foregroundStyle(level == .critical ? Color.red : level == .high ? Color.orange : Color.secondary)
                 .help(UsageMeter.tooltip(usage, now: now))
+                .reportFrame("usage")
+        }
+    }
+}
+
+/// This Mac's meter: the tightest OmniRoute account, with every account in the tooltip.
+private struct RouterUsageMeterView: View {
+    let accounts: RouterAccounts
+
+    var body: some View {
+        let now = Date()
+        if let text = AccountMeter.text(accounts, now: now), let level = AccountMeter.level(accounts, now: now) {
+            Text(text)
+                .themeFont(.caption, monospacedDigit: true)
+                .foregroundStyle(level == .critical ? Color.red : level == .high ? Color.orange : Color.secondary)
+                .help(AccountMeter.tooltip(accounts, now: now))
                 .reportFrame("usage")
         }
     }

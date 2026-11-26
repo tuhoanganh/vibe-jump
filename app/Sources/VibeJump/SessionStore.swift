@@ -64,6 +64,8 @@ final class SessionStore: ObservableObject {
     @Published private(set) var agents: [String: LocalAgent] = [:]
     @Published var tunnels: [String: TunnelPhase] = [:]
     @Published private(set) var usage: [String: HostUsage] = [:]
+    /// OmniRoute's accounts for This Mac. Nil until a fetch answers with at least one account, and again once the key is removed.
+    @Published private(set) var routerAccounts: RouterAccounts?
     @Published private(set) var archived: Set<SessionKey> = []
     @Published private(set) var expanded: Set<SessionCard.ID> = []
     @Published private(set) var scope = ListScope.all
@@ -149,6 +151,10 @@ final class SessionStore: ObservableObject {
         if old?.summary != new.summary { AppLog.write("usage \(host) \(new.summary)") }
     }
 
+    func applyRouterAccounts(_ new: RouterAccounts?) {
+        routerAccounts = new
+    }
+
     /// Counts only. Task subjects, subagent descriptions and commands stay out of the log.
     private func logWork(_ key: SessionKey, _ before: SessionWork?, _ after: SessionWork) {
         let was = [before?.tasks.count ?? 0, before?.subagents.count ?? 0, before?.runningSubagents ?? 0]
@@ -224,6 +230,7 @@ final class SessionStore: ObservableObject {
             includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
             usage: usage,
+            accounts: routerAccounts,
             names: names
         )
     }

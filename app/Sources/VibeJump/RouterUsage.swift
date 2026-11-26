@@ -4,8 +4,8 @@ import Security
 enum RouterUsageStatus: Equatable {
     case notConfigured
     case checking
-    case ok(HostUsage)
-    case noClaudeData
+    case ok(RouterAccounts)
+    case noAccounts
     case keyRejected
     case usageNotAllowed
     case unreachable
@@ -17,7 +17,7 @@ enum RouterUsageStatus: Equatable {
         case .notConfigured: "not-configured"
         case .checking: "checking"
         case .ok: "ok"
-        case .noClaudeData: "no-claude-data"
+        case .noAccounts: "no-accounts"
         case .keyRejected: "key-rejected"
         case .usageNotAllowed: "usage-not-allowed"
         case .unreachable: "unreachable"
@@ -25,17 +25,117 @@ enum RouterUsageStatus: Equatable {
         }
     }
 
-    var message: String {
+    var message: String { message(now: Date()) }
+
+    func message(now: Date) -> String {
         switch self {
-        case .notConfigured: "Not set up. Save an API key to show the Claude plan limits for This Mac."
+        case .notConfigured: "Not set up. Save an API key to show the plan limits for This Mac."
         case .checking: "Checking…"
-        case .ok(let usage): "Connected. \(UsageMeter.text(usage, now: Date()) ?? "No Claude limit window is active.")"
-        case .noClaudeData: "Connected, but OmniRoute has no Claude quota yet. It appears after a Claude request goes through it."
+        case .ok(let accounts): "Connected, \(AccountMeter.summary(accounts, now: now))"
+        case .noAccounts: "Connected, but OmniRoute reports no account limits yet. They appear after a request goes through it."
         case .keyRejected: "OmniRoute rejected this key. Save a valid key."
         case .usageNotAllowed: "This key is missing \"allow usage command\". Turn it on in OmniRoute's API key manager."
         case .unreachable: "Can't reach OmniRoute at this URL."
         case .badResponse(let code): "OmniRoute sent an unexpected response (HTTP \(code))."
         }
+    }
+}
+
+/// One quota window on one OmniRoute connection. `usedPercent` is derived at parse time.
+struct AccountWindow: Equatable, Sendable {
+    let label: String
+    let usedPercent: Double
+    let resetsAt: Date?
+
+    var percent: Int { Int(usedPercent.rounded()) }
+    var remaining: Int { 100 - percent }
+
+    /// "session (5h)" reads as "5h"; a label with no window hint is shown whole.
+    var shortLabel: String {
+        guard let open = label.lastIndex(of: "("), label.hasSuffix(")") else { return label }
+        return String(label[label.index(after: open)..<label.index(before: label.endIndex)])
+    }
+}
+
+/// One OmniRoute connection with its headline windows and the rest.
+struct RouterAccount: Equatable, Sendable {
+    let id: String
+    let kind: String
+    let plan: String?
+    let label: String
+    let headline: [AccountWindow]
+    let extras: [AccountWindow]
+}
+
+struct RouterAccounts: Equatable, Sendable {
+    /// OmniRoute's order, which breaks ties.
+    let accounts: [RouterAccount]
+
+    var count: Int { accounts.count }
+
+    /// The account whose headline is closest to a limit. Expired windows do not count.
+    func tightest(now: Date) -> RouterAccount? {
+        var best: RouterAccount?
+        var bestUsed = -1.0
+        for account in accounts {
+            guard let used = liveWindows(account.headline, now: now).map(\.usedPercent).max(), used > bestUsed else { continue }
+            best = account
+            bestUsed = used
+        }
+        return best
+    }
+}
+
+/// A window whose reset time has passed is stale, as in `UsageMeter`. One with no reset is live.
+private func liveWindows(_ windows: [AccountWindow], now: Date) -> [AccountWindow] {
+    windows.filter { $0.resetsAt.map { $0 > now } ?? true }
+}
+
+enum AccountMeter {
+    /// The tightest account's headline, plus its place among the accounts.
+    static func text(_ accounts: RouterAccounts, now: Date) -> String? {
+        guard let tightest = accounts.tightest(now: now) else { return nil }
+        let count = accounts.count > 1 ? " (1 of \(accounts.count))" : ""
+        return windowText(liveWindows(tightest.headline, now: now), short: true) + count
+    }
+
+    static func level(_ accounts: RouterAccounts, now: Date) -> UsageLevel? {
+        guard let tightest = accounts.tightest(now: now) else { return nil }
+        return liveWindows(tightest.headline, now: now).map(\.remaining).min().map(UsageLevel.init(remaining:))
+    }
+
+    /// One line per account with a live headline, each followed by its other windows.
+    static func tooltip(_ accounts: RouterAccounts, now: Date) -> String {
+        accounts.accounts.compactMap { account in
+            guard let line = line(account, now: now) else { return nil }
+            let extras = liveWindows(account.extras, now: now)
+            return extras.isEmpty ? line : line + "\n  also " + windowText(extras, short: false)
+        }.joined(separator: "\n")
+    }
+
+    /// The settings status line: how many accounts there are and which one is closest to a limit.
+    static func summary(_ accounts: RouterAccounts, now: Date) -> String {
+        let total = accounts.count == 1 ? "1 account" : "\(accounts.count) accounts"
+        guard let tightest = accounts.tightest(now: now), let line = line(tightest, now: now) else {
+            return "\(total). No limit window is active."
+        }
+        return accounts.count == 1 ? "\(total). \(line)." : "\(total). Closest to a limit is \(line)."
+    }
+
+    /// "Claude Max: 5h 60% left · 7d 93% left, resets 14:02", or nil once every headline window has reset.
+    private static func line(_ account: RouterAccount, now: Date) -> String? {
+        let head = liveWindows(account.headline, now: now)
+        guard !head.isEmpty else { return nil }
+        let text = "\(account.label): \(windowText(head, short: true))"
+        guard let reset = head.compactMap(\.resetsAt).min() else { return text }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = Calendar.current.isDate(reset, inSameDayAs: now) ? "HH:mm" : "EEE HH:mm"
+        return "\(text), resets \(formatter.string(from: reset))"
+    }
+
+    private static func windowText(_ windows: [AccountWindow], short: Bool) -> String {
+        windows.map { "\(short ? $0.shortLabel : $0.label) \($0.remaining)% left" }.joined(separator: " · ")
     }
 }
 
@@ -52,8 +152,8 @@ struct RouterLogGate {
 enum OmniRouteUsage {
     static let path = "/api/usage/om-usage?format=json"
     static let maxBody = 1_000_000
-    private static let fiveHourLabel = "session (5h)"
-    private static let sevenDayLabel = "weekly (7d)"
+    private static let claudeWindows = ["session (5h)", "weekly (7d)"]
+    private static let codexWindows = ["session", "weekly"]
 
     static func normalizedBase(_ text: String) -> String? {
         var base = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,49 +173,119 @@ enum OmniRouteUsage {
         case 403: return .usageNotAllowed
         case 200:
             guard body.count <= maxBody, let reply = Reply(body) else { return .badResponse(200) }
-            let five = window(reply.quotas[fiveHourLabel]), seven = window(reply.quotas[sevenDayLabel])
-            guard five != nil || seven != nil else { return .noClaudeData }
-            return .ok(HostUsage(fiveHour: five, sevenDay: seven, receivedAt: now))
+            guard !reply.accounts.accounts.isEmpty else { return .noAccounts }
+            return .ok(reply.accounts)
         default: return .badResponse(httpStatus)
         }
     }
 
-    /// Label names and counts only, so the first live fetch can confirm the shape without logging a value.
+    /// Kind names, per-kind counts and label names, so the first live fetch confirms the shape without logging a value or an id.
     static func shape(of body: Data) -> String? {
-        Reply(body).map { "keys=\($0.quotas.keys.sorted().joined(separator: ",")) claude=\($0.claude) providers=\($0.providers)" }
+        guard let reply = Reply(body) else { return nil }
+        let accounts = reply.accounts.accounts
+        let kinds = Dictionary(grouping: accounts, by: \.kind)
+            .map { "\($0.key):\($0.value.count)" }.sorted().joined(separator: ",")
+        let labels = Set(accounts.flatMap { $0.headline.map(\.label) + $0.extras.map(\.label) }).sorted()
+        return "kinds=\(kinds) labels=\(labels.joined(separator: ",")) providers=\(reply.snapshots)"
     }
 
     private struct Reply {
-        let providers: Int
-        let claude: Int
-        let quotas: [String: JSONValue]
+        let snapshots: Int
+        let accounts: RouterAccounts
 
         init?(_ body: Data) {
-            guard case .object(let top)? = try? JSONDecoder().decode(JSONValue.self, from: body), case .bool(true)? = top["allowed"] else { return nil }
-            func claude(_ value: JSONValue?) -> [String: JSONValue]? {
-                guard case .object(let fields)? = value, case .string("claude")? = fields["provider"] else { return nil }
-                return fields
-            }
+            guard case .object(let top)? = try? JSONDecoder().decode(JSONValue.self, from: body),
+                  case .bool(true)? = top["allowed"] else { return nil }
             var listed: [JSONValue] = []
             if case .array(let all)? = top["providers"] { listed = all }
-            let claudeListed = listed.compactMap(claude)
-            let single = claude(top["provider"])
-            let chosen = single ?? claudeListed.first
-            providers = listed.count
-            self.claude = claudeListed.isEmpty && single != nil ? 1 : claudeListed.count
-            if case .object(let found)? = chosen?["quotas"] { quotas = found } else { quotas = [:] }
+            if listed.isEmpty, let single = top["provider"], case .object = single { listed = [single] }
+            snapshots = listed.count
+            accounts = parse(listed)
         }
     }
 
-    private static func window(_ value: JSONValue?) -> UsageWindow? {
-        guard case .object(let fields)? = value else { return nil }
+    /// Accounts that share a label are numbered in OmniRoute's order: "Claude Max", "Claude Max (2)".
+    private static func parse(_ snapshots: [JSONValue]) -> RouterAccounts {
+        var accounts: [RouterAccount] = []
+        var seen: [String: Int] = [:]
+        for snapshot in snapshots {
+            guard case .object(let fields) = snapshot,
+                  case .string(let kind)? = fields["provider"], !kind.isEmpty,
+                  case .object(let quotas)? = fields["quotas"] else { continue }
+            let windows = quotas.compactMap { window(label: $0.key, quota: $0.value, kind: kind) }.sorted { $0.label < $1.label }
+            let headline = headline(kind: kind, windows: windows)
+            guard !headline.isEmpty else { continue }
+            let extras = windows.filter { window in !headline.contains { $0.label == window.label } }
+            let id: String = if case .string(let value)? = fields["connectionId"] { value } else { "" }
+            let plan = planText(fields["plan"])
+            let label = displayLabel(kind: kind, plan: plan)
+            let number = (seen[label] ?? 0) + 1
+            seen[label] = number
+            accounts.append(RouterAccount(id: id, kind: kind, plan: plan, label: number == 1 ? label : "\(label) (\(number))",
+                                          headline: headline, extras: extras))
+        }
+        return RouterAccounts(accounts: accounts)
+    }
+
+    /// Claude and Codex name their two headline windows; every other kind shows its most-used one.
+    private static func headline(kind: String, windows: [AccountWindow]) -> [AccountWindow] {
+        let named: [AccountWindow] = switch kind {
+        case "claude": claudeWindows.compactMap { label in windows.first { $0.label == label } }
+        case "codex": codexWindows.compactMap { label in windows.first { $0.label == label } }
+        default: []
+        }
+        if !named.isEmpty { return named }
+        return windows.max { $0.usedPercent < $1.usedPercent }.map { [$0] } ?? []
+    }
+
+    private static func window(label: String, quota: JSONValue, kind: String) -> AccountWindow? {
+        guard case .object(let fields) = quota else { return nil }
+        if case .bool(true)? = fields["unlimited"] { return nil }
+        if kind == "codex" && label.hasPrefix("reserve_") { return nil }
         let used: Double
-        if case .number(let left)? = fields["remainingPercentage"], left.isFinite { used = 100 - left }
-        else if case .number(let spent)? = fields["used"], spent.isFinite { used = spent }
-        else { return nil }
+        if case .number(let left)? = fields["remainingPercentage"], left.isFinite {
+            used = 100 - left
+        } else if case .number(let spent)? = fields["used"], spent.isFinite,
+                  case .number(let total)? = fields["total"], total.isFinite, total > 0 {
+            used = spent / total * 100
+        } else {
+            return nil
+        }
         var resets: Date?
         if case .string(let text)? = fields["resetAt"] { resets = date(text) }
-        return UsageWindow(usedPercent: min(100, max(0, used)), resetsAt: resets)
+        return AccountWindow(label: label, usedPercent: min(100, max(0, used)), resetsAt: resets)
+    }
+
+    private static func planText(_ value: JSONValue?) -> String? {
+        switch value {
+        case .string(let text)?:
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case .number(let number)? where number.isFinite:
+            return number == number.rounded() ? String(Int(number)) : String(number)
+        default: return nil
+        }
+    }
+
+    /// OmniRoute passes the upstream plan through, as in "max_5x", "default_claude_max_20x", "plus",
+    /// "API key", "unknown" or "OpenRouter (Free Tier)", so the kind's own name and "default" are dropped.
+    private static func displayLabel(kind: String, plan: String?) -> String {
+        let name = switch kind {
+        case "claude": "Claude"
+        case "anthropic": "Anthropic"
+        case "codex": "Codex"
+        case "openrouter": "OpenRouter"
+        default: kind.prefix(1).uppercased() + String(kind.dropFirst())
+        }
+        let words = (plan ?? "").replacingOccurrences(of: "_", with: " ").split(separator: " ")
+            .filter { !["default", kind.lowercased()].contains($0.lowercased()) }
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        let shown = words.joined(separator: " ")
+        switch shown.lowercased() {
+        case "", "unknown": return name
+        case "api key": return "\(name) API"
+        default: return "\(name) \(shown)"
+        }
     }
 
     private static func date(_ text: String) -> Date? {
@@ -205,7 +375,7 @@ final class RouterUsagePoller: ObservableObject {
     private let readKey: (String) -> String?
     private let fetch: Fetch
     private let now: () -> Date
-    private let onUsage: (HostUsage) -> Void
+    private let onAccounts: (RouterAccounts?) -> Void
     private var key: String?
     private var lastAttempt: Date?
     private var generation = 0
@@ -215,12 +385,12 @@ final class RouterUsagePoller: ObservableObject {
 
     init(defaults: UserDefaults, readKey: @escaping (String) -> String? = { RouterKeychain.read($0) },
          fetch: @escaping Fetch = OmniRouteUsage.liveFetch, now: @escaping () -> Date = Date.init,
-         onUsage: @escaping (HostUsage) -> Void) {
+         onAccounts: @escaping (RouterAccounts?) -> Void) {
         self.defaults = defaults
         self.readKey = readKey
         self.fetch = fetch
         self.now = now
-        self.onUsage = onUsage
+        self.onAccounts = onAccounts
     }
 
     var baseURL: String? { OmniRouteUsage.normalizedBase(defaults.string(forKey: Self.urlKey) ?? Self.defaultURL) }
@@ -300,11 +470,17 @@ final class RouterUsagePoller: ObservableObject {
     private func finish(_ next: RouterUsageStatus, shape: String? = nil) {
         status = next
         if logGate.shouldLog(next.logLabel) { AppLog.write("router usage \(next.logLabel)") }
-        guard case .ok(let usage) = next else { return }
-        if !loggedShape, let shape {
-            loggedShape = true
-            AppLog.write("router usage \(shape)")
+        switch next {
+        case .ok(let accounts):
+            if !loggedShape, let shape {
+                loggedShape = true
+                AppLog.write("router usage \(shape)")
+            }
+            onAccounts(accounts)
+        case .notConfigured:
+            onAccounts(nil)
+        default:
+            break
         }
-        onUsage(usage)
     }
 }

@@ -2,7 +2,7 @@
 """A stand-in for OmniRoute's usage endpoint, for live checks of VibeJump without the real router.
 
 Usage: omniroute-stub.py --port N --mode-file PATH
-The mode is read from PATH on every request: ok, 401, 403, noclaude, slow or redirect.
+The mode is read from PATH on every request: ok, multi, 401, 403, noclaude, slow or redirect.
 Only the dummy key vj-stub-key is accepted.
 """
 import argparse
@@ -47,6 +47,47 @@ def ok_body(with_claude):
     return {"allowed": True, "personal": None, "provider": snaps[0], "providers": snaps}
 
 
+def count_quota(used, total):
+    return {"used": used, "total": total, "resetAt": None, "unlimited": False}
+
+
+def unlimited_quota():
+    return {"used": 0, "total": 100, "resetAt": None, "unlimited": True}
+
+
+def multi_body():
+    """Five connections: two Claude Max, an Anthropic API key, a Codex plan and OpenRouter."""
+    soon, week = iso(timedelta(hours=2)), iso(timedelta(days=3))
+    snaps = [
+        {"connectionId": "stub-claude-1", "provider": "claude", "plan": "max_20x", "quotas": {
+            "session (5h)": quota(40, soon),
+            "weekly (7d)": quota(7, week),
+            "weekly opus (7d)": quota(55, week),
+        }},
+        {"connectionId": "stub-claude-2", "provider": "claude", "plan": "default_claude_max_20x", "quotas": {
+            "session (5h)": quota(96, soon),
+            "weekly (7d)": quota(50, week),
+        }},
+        {"connectionId": "stub-anthropic", "provider": "anthropic", "plan": "API key", "quotas": {
+            "requests": count_quota(30, 100),
+            "input_tokens": count_quota(40000, 100000),
+            "output_tokens": unlimited_quota(),
+            "tokens": count_quota(0, 0),
+        }},
+        {"connectionId": "stub-codex", "provider": "codex", "plan": "plus", "quotas": {
+            "session": count_quota(90, 100),
+            "weekly": dict(count_quota(10, 100), resetAt=week),
+            "code_review_weekly": count_quota(1, 4),
+            "reserve_credits": count_quota(1, 2),
+        }},
+        {"connectionId": "stub-openrouter", "provider": "openrouter", "plan": "OpenRouter (Free Tier)", "quotas": {
+            "free_daily": count_quota(5, 50),
+            "credits": count_quota(1, 10),
+        }},
+    ]
+    return {"allowed": True, "personal": None, "provider": snaps[0], "providers": snaps}
+
+
 class Handler(BaseHTTPRequestHandler):
     mode_file = ""
 
@@ -80,6 +121,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(307, None, {"Location": "/elsewhere"})
         if mode == "slow":
             time.sleep(8)
+        if mode == "multi":
+            return self.send(200, multi_body())
         self.send(200, ok_body(mode != "noclaude"))
 
     def log_message(self, *args):

@@ -15,7 +15,7 @@ enum SettingsRender {
                      step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
-        let router = RouterUsagePoller(defaults: defaults, readKey: { _ in nil }, onUsage: { _ in })
+        let router = RouterUsagePoller(defaults: defaults, readKey: { _ in nil }, onAccounts: { _ in })
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: HotkeyManager(), store: store, enginePath: engine.path, eventLog: HookEventLog(),
                          defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile)

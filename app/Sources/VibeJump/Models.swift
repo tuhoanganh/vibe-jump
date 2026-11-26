@@ -284,19 +284,22 @@ struct HostGroup: Identifiable {
     let cards: [SessionCard]
     let tunnel: TunnelPhase?
     let usage: HostUsage?
+    /// Router accounts for This Mac, when OmniRoute answered.
+    let accounts: RouterAccounts?
 
     var id: String { key }
 
     static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:],
-                      usage: [String: HostUsage] = [:], names: DisplayNames = DisplayNames()) -> [HostGroup] {
+                      usage: [String: HostUsage] = [:], accounts: RouterAccounts? = nil, names: DisplayNames = DisplayNames()) -> [HostGroup] {
         let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
         for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }
-        if cards.contains(where: { $0.host == SessionKey.local }) || (includeEmpty && usage[SessionKey.local] != nil) { order.append(SessionKey.local) }
+        let localShown = usage[SessionKey.local] != nil || accounts != nil
+        if cards.contains(where: { $0.host == SessionKey.local }) || (includeEmpty && localShown) { order.append(SessionKey.local) }
         return order.compactMap { key in
             let info = hosts.first { $0.key == key }
             let mine = cards.filter { $0.host == key }
-            let meterOnly = key == SessionKey.local && usage[key] != nil
+            let meterOnly = key == SessionKey.local && localShown
             guard !mine.isEmpty || (includeEmpty && (snapshotKeys.contains(key) || meterOnly)) else { return nil }
             return HostGroup(
                 key: key,
@@ -304,7 +307,8 @@ struct HostGroup: Identifiable {
                 reachable: info?.reachable ?? true,
                 cards: mine,
                 tunnel: tunnels[key],
-                usage: usage[key]
+                usage: usage[key],
+                accounts: key == SessionKey.local ? accounts : nil
             )
         }
     }
