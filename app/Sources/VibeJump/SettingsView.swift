@@ -2,6 +2,8 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    static let size = CGSize(width: 720, height: 540)
+
     @ObservedObject var hotkey: HotkeyManager
     @ObservedObject var store: SessionStore
     let enginePath: String
@@ -10,6 +12,7 @@ struct SettingsView: View {
     @ObservedObject var router: RouterUsagePoller
     let useNewPort: () -> Void
     let settingsFile: URL
+    @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
     @State private var hookBackup: String?
     @State private var hookError: String?
@@ -25,15 +28,118 @@ struct SettingsView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
-    var body: some View {
-        Form {
-            Picker("Global shortcut", selection: Binding(get: { hotkey.preset }, set: { hotkey.select($0) })) {
-                ForEach(HotkeyPreset.allCases) { Text($0.label).tag($0) }
-            }
-            if let error = hotkey.error {
-                Text(error).font(.caption).foregroundStyle(.red)
-            }
+    /// The window, not the view, sets the size. A hosting controller would fit the area below the
+    /// titlebar to the view, which leaves the full-size content view taller than the view.
+    static func makeWindow<Root: View>(_ root: Root) -> NSWindow {
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.setContentSize(size)
+        return window
+    }
 
+    var body: some View {
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                sidebar(titlebar: proxy.safeAreaInsets.top)
+                Divider()
+                detail(titlebar: proxy.safeAreaInsets.top)
+            }
+            .ignoresSafeArea()
+        }
+        .onAppear {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+            policy = AttentionPolicy(defaults: defaults)
+            routerURL = defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL
+            refreshHookStatus()
+        }
+    }
+
+    private var selected: SettingsPane { pane ?? SettingsPane.stored(in: defaults) }
+
+    private var selection: Binding<SettingsPane?> {
+        Binding(get: { selected }, set: { new in
+            guard let new, new != selected else { return }
+            pane = new
+            new.store(in: defaults)
+        })
+    }
+
+    private func sidebar(titlebar: CGFloat) -> some View {
+        List(selection: selection) {
+            ForEach(SettingsPaneGroup.allCases) { group in
+                if let title = group.title {
+                    Section(title) { sidebarRows(group) }
+                } else {
+                    sidebarRows(group)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: titlebar) }
+        .frame(width: 196)
+    }
+
+    @ViewBuilder private func sidebarRows(_ group: SettingsPaneGroup) -> some View {
+        ForEach(SettingsPane.panes(in: group)) { pane in
+            HStack(spacing: 8) {
+                SettingsIcon(symbol: pane.symbol, tint: pane.tint)
+                Text(pane.title).font(.system(size: 13))
+            }
+            .tag(pane)
+        }
+    }
+
+    private func detail(titlebar: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                SettingsIcon(symbol: selected.symbol, tint: selected.tint, size: 22)
+                Text(selected.title).font(.system(size: 17, weight: .semibold))
+            }
+            .padding(.horizontal, 20)
+            .frame(height: titlebar)
+
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch selected {
+        case .general: generalPane
+        case .appearance: appearancePane
+        case .sessions: sessionsPane
+        case .notifications: notificationsPane
+        case .sound: soundPane
+        case .shortcuts: shortcutsPane
+        case .claudeCode: claudeCodePane
+        case .usage: usagePane
+        case .about: aboutPane
+        }
+    }
+
+    private var generalPane: some View {
+        Form {
+            Section("Startup") {
+                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                if let loginError {
+                    Text(loginError).font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private var appearancePane: some View {
+        Form {
             Section("Panel appearance") {
                 Picker("Accent color", selection: themeBinding(\.accent)) {
                     ForEach(ThemeAccent.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -48,8 +154,12 @@ struct SettingsView: View {
                     ForEach(ThemeDensity.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
             }
+        }
+    }
 
-            Section("Sessions") {
+    private var sessionsPane: some View {
+        Form {
+            Section("Session list") {
                 Picker("Group sessions by", selection: Binding(get: { store.grouping }, set: { store.setGrouping($0) })) {
                     ForEach(Grouping.allCases) { Text($0.label).tag($0) }
                 }
@@ -58,40 +168,76 @@ struct SettingsView: View {
                 Text("Rename a session or a host from its context menu in the panel. An empty name restores the default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
 
-            Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
-            if let loginError {
-                Text(loginError).font(.caption).foregroundStyle(.red)
+    private var notificationsPane: some View {
+        Form {
+            Section("Opening") {
+                Toggle("Open the panel when a session asks for permission or asks a question", isOn: policyBinding(\.openOnAsk, AttentionPolicy.openOnAskKey))
+                Toggle("Open the panel when a session finishes", isOn: policyBinding(\.openOnDone, AttentionPolicy.openOnDoneKey))
             }
+            Section("Closing") {
+                Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
+                    policy.closeDelay = $0
+                    defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
+                })) {
+                    ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                }
+                Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
 
-            Toggle("Open the panel when a session asks for permission or asks a question", isOn: policyBinding(\.openOnAsk, AttentionPolicy.openOnAskKey))
-            Toggle("Play a sound when a session asks for permission or asks a question", isOn: policyBinding(\.soundOnAsk, AttentionPolicy.soundOnAskKey))
-            Toggle("Open the panel when a session finishes", isOn: policyBinding(\.openOnDone, AttentionPolicy.openOnDoneKey))
-            Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
-                policy.closeDelay = $0
-                defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
-            })) {
-                ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+    private var soundPane: some View {
+        Form {
+            Section("Sounds") {
+                Toggle("Play a sound when a session asks for permission or asks a question", isOn: policyBinding(\.soundOnAsk, AttentionPolicy.soundOnAskKey))
+                Toggle("Play a sound when a session finishes", isOn: policyBinding(\.soundOnDone, AttentionPolicy.soundOnDoneKey))
             }
-            Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Play a sound when a session finishes", isOn: policyBinding(\.soundOnDone, AttentionPolicy.soundOnDoneKey))
+        }
+    }
 
-            Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
-            Text(hookCaption).font(.caption).foregroundStyle(.secondary)
-            if let hookBackup {
-                Text("Backup saved as \(hookBackup)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+    private var shortcutsPane: some View {
+        Form {
+            Section("Shortcut") {
+                Picker("Global shortcut", selection: Binding(get: { hotkey.preset }, set: { hotkey.select($0) })) {
+                    ForEach(HotkeyPreset.allCases) { Text($0.label).tag($0) }
+                }
+                if let error = hotkey.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
             }
-            if let hookError {
-                Text(hookError).font(.caption).foregroundStyle(.red)
-            }
-            hookServerRow
+        }
+    }
 
+    private var claudeCodePane: some View {
+        Form {
+            Section("Session reporting") {
+                Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
+                Text(hookCaption).font(.caption).foregroundStyle(.secondary)
+                if let hookBackup {
+                    Text("Backup saved as \(hookBackup)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let hookError {
+                    Text(hookError).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Section("Connection") {
+                hookServerRow
+            }
+        }
+    }
+
+    private var usagePane: some View {
+        Form {
             Section("OmniRoute quota for This Mac") {
                 TextField("URL", text: $routerURL)
                     .focused($routerURLFocused)
                     .onSubmit(commitRouterURL)
                     .onChange(of: routerURLFocused) { _, focused in if !focused { commitRouterURL() } }
+                    .onDisappear(perform: commitRouterURL)
                 SecureField("API key", text: $routerKey)
                 HStack {
                     Button("Save key", action: saveRouterKey)
@@ -106,26 +252,25 @@ struct SettingsView: View {
                 Text("Create a separate API key in OmniRoute's API key manager and turn on 'allow usage command' for it. VibeJump keeps the key in your login Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-
-            LabeledContent("Log") {
-                Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
-            }
-            LabeledContent("Version", value: version)
-            LabeledContent("Engine") {
-                Text(enginePath)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .multilineTextAlignment(.trailing)
-            }
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .onAppear {
-            launchAtLogin = SMAppService.mainApp.status == .enabled
-            policy = AttentionPolicy(defaults: defaults)
-            routerURL = defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL
-            refreshHookStatus()
+    }
+
+    private var aboutPane: some View {
+        Form {
+            Section("Build") {
+                LabeledContent("Version", value: version)
+                LabeledContent("Engine") {
+                    Text(enginePath)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            Section("Logs") {
+                LabeledContent("Log") {
+                    Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
+                }
+            }
         }
     }
 

@@ -486,12 +486,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showSettings() {
         closePanel()
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
-                                       useNewPort: { [weak self] in self?.useNewHookPort() },
-                                       settingsFile: HookInstaller.userSettingsFile)))
+            let window = SettingsView.makeWindow(
+                SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
+                             useNewPort: { [weak self] in self?.useNewHookPort() },
+                             settingsFile: HookInstaller.userSettingsFile))
             window.title = "VibeJump Settings"
-            window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window

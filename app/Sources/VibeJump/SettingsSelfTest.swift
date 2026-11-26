@@ -1,0 +1,160 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+enum SettingsRender {
+    struct Shot {
+        let window: NSWindow
+        /// The content view alone, so an undrawn strip shows up as transparent pixels.
+        let content: NSBitmapImageRep
+        /// The whole window, titlebar buttons included.
+        let frame: NSBitmapImageRep
+    }
+
+    static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false,
+                     step: Duration = .milliseconds(150)) async -> Shot? {
+        let engine = Engine.resolve()
+        let store = SessionStore(engine: engine, defaults: defaults)
+        let router = RouterUsagePoller(defaults: defaults, readKey: { _ in nil }, onUsage: { _ in })
+        let window = SettingsView.makeWindow(
+            SettingsView(hotkey: HotkeyManager(), store: store, enginePath: engine.path, eventLog: HookEventLog(),
+                         defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile)
+                // An offscreen window never becomes key, so draw what a key window shows.
+                .environment(\.controlActiveState, .key))
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        guard let content = window.contentView, let frameView = content.superview else { return nil }
+        for _ in 0..<3 {
+            frameView.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: step)
+        }
+        frameView.layoutSubtreeIfNeeded()
+        guard let contentRep = cache(content), let frameRep = cache(frameView) else { return nil }
+        return Shot(window: window, content: contentRep, frame: frameRep)
+    }
+
+    private static func cache(_ view: NSView) -> NSBitmapImageRep? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+}
+
+extension SelfTest {
+    static func checkSettings() async {
+        let titles = SettingsPane.allCases.map(\.title)
+        check("every settings pane has a title and an SF Symbol",
+              SettingsPane.allCases.allSatisfy { !$0.title.isEmpty && NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil },
+              "\(SettingsPane.allCases.map { "\($0.title)/\($0.symbol)" })")
+        check("every sidebar group holds at least one pane",
+              SettingsPaneGroup.allCases.allSatisfy { !SettingsPane.panes(in: $0).isEmpty })
+        check("the sidebar lists every pane once, General first",
+              SettingsPaneGroup.allCases.flatMap(SettingsPane.panes(in:)).map(\.title) == titles && titles.first == "General",
+              "\(SettingsPaneGroup.allCases.flatMap { SettingsPane.panes(in: $0) }.map(\.rawValue))")
+
+        let suite = "local.vibejump.selftest.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        check("a missing stored pane falls back to General", SettingsPane.stored(in: defaults) == .general)
+        SettingsPane.usage.store(in: defaults)
+        check("a stored pane round-trips", SettingsPane.stored(in: defaults) == .usage)
+        defaults.set("summary", forKey: SettingsPane.defaultsKey)
+        check("an unknown stored pane falls back to General", SettingsPane.stored(in: defaults) == .general)
+
+        let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-settings-\(getpid()).json")
+        var rendered: [(SettingsPane, NSBitmapImageRep)] = []
+        for pane in SettingsPane.allCases {
+            let paneSuite = "local.vibejump.selftest.settings.\(pane.rawValue).\(UUID().uuidString)"
+            let paneDefaults = UserDefaults(suiteName: paneSuite)!
+            defer { paneDefaults.removePersistentDomain(forName: paneSuite) }
+            pane.store(in: paneDefaults)
+            guard let shot = await SettingsRender.shot(defaults: paneDefaults, settingsFile: settingsFile, step: .milliseconds(60)) else {
+                check("the \(pane.title) pane renders", false, "no bitmap")
+                continue
+            }
+            let window = shot.window.frame.size, content = shot.window.contentView?.frame.size ?? .zero
+            check("the \(pane.title) pane's window is the fixed size and its content covers it",
+                  window == SettingsView.size && content == SettingsView.size,
+                  "window \(Int(window.width))x\(Int(window.height)), content \(Int(content.width))x\(Int(content.height))")
+            let blank = undrawnBottomRows(shot.content)
+            check("the \(pane.title) pane draws down to the window's bottom edge", blank == 0, "\(blank) undrawn rows at the bottom")
+            let colors = distinctColors(shot.content)
+            check("the \(pane.title) pane draws its form", colors >= 6, "\(colors) sampled colors")
+            rendered.append((pane, shot.content))
+        }
+
+        var collisions: [String] = []
+        for i in rendered.indices {
+            for j in rendered.indices where j > i {
+                if identical(rendered[i].1, rendered[j].1) { collisions.append("\(rendered[i].0.title)=\(rendered[j].0.title)") }
+            }
+        }
+        check("the stored pane selects a different form in each pane", rendered.count == SettingsPane.allCases.count && collisions.isEmpty,
+              "\(collisions)")
+
+        let darkSuite = "local.vibejump.selftest.settings.dark.\(UUID().uuidString)"
+        let darkDefaults = UserDefaults(suiteName: darkSuite)!
+        defer { darkDefaults.removePersistentDomain(forName: darkSuite) }
+        SettingsPane.general.store(in: darkDefaults)
+        if let shot = await SettingsRender.shot(defaults: darkDefaults, settingsFile: settingsFile, dark: true, step: .milliseconds(60)) {
+            check("the General pane renders in dark mode", distinctColors(shot.content) >= 6)
+        } else {
+            check("the General pane renders in dark mode", false, "no bitmap")
+        }
+    }
+
+    static func renderSettings(into directory: String) async -> Int32 {
+        let dir = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "local.vibejump.render.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settingsFile = AppDelegate.supportDir.appendingPathComponent("render-settings.json")
+
+        for pane in SettingsPane.allCases {
+            pane.store(in: defaults)
+            for dark in [false, true] where !dark || pane == .general {
+                guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark),
+                      let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+                let name = "render-settings-\(pane.rawValue)\(dark ? "-dark" : "").png"
+                try? data.write(to: dir.appendingPathComponent(name))
+                let size = shot.window.frame.size
+                print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
+            }
+        }
+        return 0
+    }
+
+    private static func identical(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let da = a.bitmapData, let db = b.bitmapData else { return false }
+        return memcmp(da, db, a.bytesPerRow * a.pixelsHigh) == 0
+    }
+
+    private static func undrawnBottomRows(_ rep: NSBitmapImageRep) -> Int {
+        var rows = 0
+        for y in stride(from: rep.pixelsHigh - 1, through: 0, by: -1) {
+            let undrawn = stride(from: 0, to: rep.pixelsWide, by: max(1, rep.pixelsWide / 40)).allSatisfy {
+                (rep.colorAt(x: $0, y: y)?.alphaComponent ?? 0) < 0.5
+            }
+            guard undrawn else { break }
+            rows += 1
+        }
+        return rows
+    }
+
+    private static func distinctColors(_ rep: NSBitmapImageRep) -> Int {
+        var seen = Set<String>()
+        let stepX = max(1, rep.pixelsWide / 60)
+        let stepY = max(1, rep.pixelsHigh / 45)
+        for y in stride(from: 0, to: rep.pixelsHigh, by: stepY) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: stepX) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                seen.insert("\(Int(color.redComponent * 255)),\(Int(color.greenComponent * 255)),\(Int(color.blueComponent * 255))")
+            }
+        }
+        return seen.count
+    }
+}

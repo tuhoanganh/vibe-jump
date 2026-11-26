@@ -26,6 +26,16 @@ if let flag = CommandLine.arguments.firstIndex(of: "--render-panel"), CommandLin
     }
 }
 
+if let flag = CommandLine.arguments.firstIndex(of: "--render-settings"), CommandLine.arguments.count > flag + 1 {
+    let dir = CommandLine.arguments[flag + 1]
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in exit(await SelfTest.renderSettings(into: dir)) }
+        app.run()
+    }
+}
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
