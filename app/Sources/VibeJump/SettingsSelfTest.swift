@@ -11,14 +11,17 @@ enum SettingsRender {
         let frame: NSBitmapImageRep
     }
 
-    static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false,
-                     step: Duration = .milliseconds(150)) async -> Shot? {
+    /// `omniRoute` answers the usage fetch, so the Usage pane shows accounts; without it the pane is not set up.
+    static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
+                     accountHover: String? = nil, scrollToEnd: Bool = false, step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
-        let router = RouterUsagePoller(defaults: defaults, readKey: { _ in nil }, onAccounts: { _ in })
+        if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
+        let router = RouterUsagePoller(defaults: defaults, readKey: { _ in omniRoute == nil ? nil : "render-key" },
+                                       fetch: { _ in (200, omniRoute ?? Data()) }, onReport: { store.applyRouterReport($0) })
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: HotkeyManager(), store: store, enginePath: engine.path, eventLog: HookEventLog(),
-                         defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile)
+                         defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover)
                 // An offscreen window never becomes key, so draw what a key window shows.
                 .environment(\.controlActiveState, .key))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -28,8 +31,26 @@ enum SettingsRender {
             try? await Task.sleep(for: step)
         }
         frameView.layoutSubtreeIfNeeded()
+        if scrollToEnd, let scroller = detailScrollView(in: content), let document = scroller.documentView {
+            let end = max(0, document.frame.height - scroller.contentView.bounds.height)
+            scroller.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? end : 0))
+            scroller.reflectScrolledClipView(scroller.contentView)
+            try? await Task.sleep(for: step)
+            frameView.layoutSubtreeIfNeeded()
+        }
         guard let contentRep = cache(content), let frameRep = cache(frameView) else { return nil }
         return Shot(window: window, content: contentRep, frame: frameRep)
+    }
+
+    /// The detail form's scroll view: the one right of the sidebar.
+    static func detailScrollView(in view: NSView) -> NSScrollView? {
+        var found: [NSScrollView] = []
+        func walk(_ v: NSView) {
+            if let scroll = v as? NSScrollView { found.append(scroll) }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return found.filter { $0.convert($0.bounds, to: nil).minX > 150 }.max { $0.bounds.height < $1.bounds.height }
     }
 
     private static func cache(_ view: NSView) -> NSBitmapImageRep? {
@@ -123,6 +144,19 @@ extension SelfTest {
                 let size = shot.window.frame.size
                 print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
             }
+        }
+
+        let now = Date()
+        SettingsPane.usage.store(in: defaults)
+        for (end, dark) in [(false, false), (false, true), (true, false), (true, true)] {
+            RouterFixture.labels.save(to: defaults)
+            RouterFixture.roster(now: now).save(to: defaults)
+            guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark, omniRoute: RouterFixture.multi(now: now),
+                                                       accountHover: end ? nil : RouterFixture.pro, scrollToEnd: end),
+                  let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+            let name = "render-settings-usage-accounts\(end ? "-end" : "")\(dark ? "-dark" : "").png"
+            try? data.write(to: dir.appendingPathComponent(name))
+            print("wrote \(name)")
         }
         return 0
     }

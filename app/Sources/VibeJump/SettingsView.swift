@@ -12,6 +12,8 @@ struct SettingsView: View {
     @ObservedObject var router: RouterUsagePoller
     let useNewPort: () -> Void
     let settingsFile: URL
+    /// Shows the rename pencil on this account, as the pointer would. For renders.
+    var accountHover: String?
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
     @State private var hookBackup: String?
@@ -105,8 +107,10 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .frame(height: titlebar)
 
+            // A form's scroll view reaches up under the pane title; clipping keeps scrolled rows from drawing over it.
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -232,6 +236,32 @@ struct SettingsView: View {
 
     private var usagePane: some View {
         Form {
+            Section {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let report = store.routerReport {
+                        UsageListView(board: UsageBoard(report: report, labels: store.accountLabels, now: context.date), now: context.date,
+                                      nameWidth: 156, hovered: accountHover, onRename: { store.renameAccount($0, to: $1) },
+                                      checkAgain: { router.refresh() })
+                    } else {
+                        Text("Save an OmniRoute API key below to list the accounts and their limits here.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Limits")
+                    Spacer()
+                    if store.routerReport != nil {
+                        Text("Hover a name to rename it").font(.caption).fontWeight(.regular).foregroundStyle(.tertiary)
+                    }
+                }
+            } footer: {
+                Text("OmniRoute refreshes Claude limits about every 70 minutes unless its dashboard is open, so a number can lag behind your real usage.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Section("OmniRoute quota for This Mac") {
                 TextField("URL", text: $routerURL)
                     .focused($routerURLFocused)
@@ -253,6 +283,8 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .onAppear { router.setVisible(.settings, true) }
+        .onDisappear { router.setVisible(.settings, false) }
     }
 
     private var aboutPane: some View {

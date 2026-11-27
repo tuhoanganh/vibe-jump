@@ -76,9 +76,35 @@ struct DisplayNames: Equatable {
         names.compactMapValues(Self.trimmed)
     }
 
-    private static func trimmed(_ raw: String) -> String? {
+    static func trimmed(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
+    }
+}
+
+/// Names for OmniRoute accounts, kept on this Mac and keyed by OmniRoute's connection id, which is all OmniRoute sends to tell accounts apart.
+struct AccountLabels: Equatable {
+    static let key = "names.accounts"
+
+    private(set) var labels: [String: String]
+
+    init(_ labels: [String: String] = [:]) {
+        self.labels = labels.compactMapValues(DisplayNames.trimmed)
+    }
+
+    init(defaults: UserDefaults) {
+        self.init(defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:])
+    }
+
+    func label(_ id: String) -> String? { labels[id] }
+
+    /// A blank name removes the label.
+    mutating func rename(_ id: String, to raw: String) {
+        labels[id] = DisplayNames.trimmed(raw)
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(labels, forKey: Self.key)
     }
 }
 

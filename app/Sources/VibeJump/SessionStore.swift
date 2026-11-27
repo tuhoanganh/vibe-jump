@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 enum PanelCommand {
-    case closePanel, openSettings, quit
+    case closePanel, openSettings, quit, refreshUsage
 }
 
 enum PermissionDecision: Sendable {
@@ -64,8 +64,11 @@ final class SessionStore: ObservableObject {
     @Published private(set) var agents: [String: LocalAgent] = [:]
     @Published var tunnels: [String: TunnelPhase] = [:]
     @Published private(set) var usage: [String: HostUsage] = [:]
-    /// OmniRoute's accounts for This Mac. Nil until a fetch answers with at least one account, and again once the key is removed.
-    @Published private(set) var routerAccounts: RouterAccounts?
+    /// OmniRoute's last answer for This Mac. Nil until a fetch answers, and again once the key is removed.
+    @Published private(set) var routerReport: RouterReport?
+    @Published private(set) var accountLabels: AccountLabels
+    /// The account list popover on the This Mac header.
+    @Published var showingAccounts = false
     @Published private(set) var archived: Set<SessionKey> = []
     @Published private(set) var expanded: Set<SessionCard.ID> = []
     @Published private(set) var scope = ListScope.all
@@ -90,6 +93,7 @@ final class SessionStore: ObservableObject {
         self.defaults = defaults
         grouping = defaults.map { Grouping(defaults: $0) } ?? .host
         names = defaults.map { DisplayNames(defaults: $0) } ?? DisplayNames()
+        accountLabels = defaults.map { AccountLabels(defaults: $0) } ?? AccountLabels()
     }
 
     var snapshot: Snapshot? { state.snapshot }
@@ -151,8 +155,18 @@ final class SessionStore: ObservableObject {
         if old?.summary != new.summary { AppLog.write("usage \(host) \(new.summary)") }
     }
 
-    func applyRouterAccounts(_ new: RouterAccounts?) {
-        routerAccounts = new
+    func applyRouterReport(_ new: RouterReport?) {
+        routerReport = new
+        if new == nil { showingAccounts = false }
+    }
+
+    var usageBoard: UsageBoard? {
+        routerReport.map { UsageBoard(report: $0, labels: accountLabels, now: now) }
+    }
+
+    func renameAccount(_ id: String, to name: String) {
+        accountLabels.rename(id, to: name)
+        if let defaults { accountLabels.save(to: defaults) }
     }
 
     /// Counts only. Task subjects, subagent descriptions and commands stay out of the log.
@@ -230,7 +244,7 @@ final class SessionStore: ObservableObject {
             includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
             usage: usage,
-            accounts: routerAccounts,
+            accounts: usageBoard,
             names: names
         )
     }
@@ -367,6 +381,7 @@ final class SessionStore: ObservableObject {
         selection = filtered.first?.id
         scrollRequest = nil
         expanded = []
+        showingAccounts = false
     }
 
     func refresh() {

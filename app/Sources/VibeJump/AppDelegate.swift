@@ -17,8 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
     private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
-    private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] accounts in
-        self?.store.applyRouterAccounts(accounts)
+    private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] report in
+        self?.store.applyRouterReport(report)
     }
     private var sounds: [AttentionSound: NSSound] = [:]
     private var stateObserver: AnyCancellable?
@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let pulseView = NSImageView()
     private var blankIcon: NSImage?
     private var buttonFrameObserver: NSObjectProtocol?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var panelFrameObservers: [NSObjectProtocol] = []
     private weak var panelAnchorView: NSView?
     private var anchorBottomEdge: CGFloat? { panelAnchorView?.window?.frame.minY }
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case .closePanel: self?.closePanel()
             case .openSettings: self?.showSettings()
             case .quit: NSApp.terminate(nil)
+            case .refreshUsage: self?.routerPoller.refresh()
             }
         }
 
@@ -168,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.setPanelVisible(true)
         installKeyMonitor()
-        routerPoller.panelOpened()
+        routerPoller.setVisible(.panel, true)
     }
 
     // Cocoa coordinates. top above anchorBottom means the panel overlaps the menu bar.
@@ -332,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         AppLog.write("panel closed auto=\(panelAutoOpened)")
         panelAutoOpened = false
         store.setPanelVisible(false)
+        routerPoller.setVisible(.panel, false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
@@ -390,6 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         if store.renaming != nil, plain, keyCode == 53 { store.cancelRename(); return true }
+        if store.showingAccounts, plain, keyCode == 53 { store.showingAccounts = false; return true }
 
         if AnswerKeys.fieldOwns(keyCode: keyCode, typing: store.answerFieldFocused && plain) { return false }
 
@@ -494,7 +498,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
+            settingsCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.routerPoller.setVisible(.settings, false) }
+            }
         }
+        if SettingsPane.stored(in: defaults) == .usage { routerPoller.setVisible(.settings, true) }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }

@@ -284,13 +284,13 @@ struct HostGroup: Identifiable {
     let cards: [SessionCard]
     let tunnel: TunnelPhase?
     let usage: HostUsage?
-    /// Router accounts for This Mac, when OmniRoute answered.
-    let accounts: RouterAccounts?
+    /// OmniRoute's accounts for This Mac, when OmniRoute answered.
+    let accounts: UsageBoard?
 
     var id: String { key }
 
     static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:],
-                      usage: [String: HostUsage] = [:], accounts: RouterAccounts? = nil, names: DisplayNames = DisplayNames()) -> [HostGroup] {
+                      usage: [String: HostUsage] = [:], accounts: UsageBoard? = nil, names: DisplayNames = DisplayNames()) -> [HostGroup] {
         let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
         for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }

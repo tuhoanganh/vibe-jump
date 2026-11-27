@@ -203,6 +203,9 @@ private struct SessionListPane: View {
         if let host = section.host {
             HostHeader(
                 group: host,
+                now: store.now,
+                showingAccounts: $store.showingAccounts,
+                checkAgain: { store.onCommand(.refreshUsage) },
                 rename: store.renaming == .host(host.key) ? RenameField(store: store) : nil,
                 hasCustomName: store.names.host(host.key) != nil,
                 onRename: { store.beginRename(.host(host.key)) },
@@ -302,6 +305,9 @@ private struct ShowHiddenRow: View {
 
 private struct HostHeader: View {
     let group: HostGroup
+    let now: Date
+    @Binding var showingAccounts: Bool
+    let checkAgain: () -> Void
     let rename: RenameField?
     let hasCustomName: Bool
     let onRename: () -> Void
@@ -324,9 +330,24 @@ private struct HostHeader: View {
                 Text("no sessions").themeFont(.caption2).foregroundStyle(.tertiary)
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
-            Spacer()
-            if let accounts = group.accounts {
-                RouterUsageMeterView(accounts: accounts)
+            Spacer(minLength: 8)
+            if let board = group.accounts {
+                RouterUsageMeterView(board: board)
+                Button { showingAccounts.toggle() } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 13))
+                        .frame(width: 20, height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Show OmniRoute accounts")
+                .accessibilityLabel("Show OmniRoute accounts")
+                .reportFrame("usage-info")
+                .popover(isPresented: $showingAccounts, arrowEdge: .bottom) {
+                    UsagePopover(board: board, now: now, checkAgain: checkAgain)
+                }
             } else if let usage = group.usage {
                 UsageMeterView(usage: usage)
             }
@@ -390,18 +411,28 @@ private struct UsageMeterView: View {
     }
 }
 
-/// This Mac's meter: the tightest OmniRoute account, with every account in the tooltip.
+/// This Mac's meter: the account closest to a limit, in OmniRoute's words. Only a window near its limit is colored.
 private struct RouterUsageMeterView: View {
-    let accounts: RouterAccounts
+    let board: UsageBoard
 
     var body: some View {
-        let now = Date()
-        if let text = AccountMeter.text(accounts, now: now), let level = AccountMeter.level(accounts, now: now) {
-            Text(text)
-                .themeFont(.caption, monospacedDigit: true)
-                .foregroundStyle(level == .critical ? Color.red : level == .high ? Color.orange : Color.secondary)
-                .help(AccountMeter.tooltip(accounts, now: now))
-                .reportFrame("usage")
+        if let headline = board.headline {
+            headline.windows.reduce(Text(headline.name)) { text, shown in
+                text + Text(" · \(shown.title) ") + value(shown)
+            }
+            .themeFont(.caption, monospacedDigit: true)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .reportFrame("usage")
+        }
+    }
+
+    private func value(_ shown: ShownWindow) -> Text {
+        switch shown.level {
+        case .critical?: Text(shown.value).fontWeight(.semibold).foregroundStyle(.red)
+        case .high?: Text(shown.value).fontWeight(.semibold).foregroundStyle(.orange)
+        default: Text(shown.value)
         }
     }
 }

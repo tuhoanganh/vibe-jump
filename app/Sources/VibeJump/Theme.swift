@@ -227,7 +227,7 @@ extension View {
         modifier(ThemeFontModifier(style: style, size: 0, weight: weight, design: design, monospacedDigit: monospacedDigit))
     }
 
-    func themeFont(size: CGFloat, weight: Font.Weight? = nil, design: Font.Design = .default) -> some View {
-        modifier(ThemeFontModifier(style: nil, size: size, weight: weight, design: design, monospacedDigit: false))
+    func themeFont(size: CGFloat, weight: Font.Weight? = nil, design: Font.Design = .default, monospacedDigit: Bool = false) -> some View {
+        modifier(ThemeFontModifier(style: nil, size: size, weight: weight, design: design, monospacedDigit: monospacedDigit))
     }
 }
