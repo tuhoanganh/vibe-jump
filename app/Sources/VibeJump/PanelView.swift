@@ -206,6 +206,7 @@ private struct SessionListPane: View {
                 now: store.now,
                 showingAccounts: $store.showingAccounts,
                 checkAgain: { store.onCommand(.refreshUsage) },
+                pinAccount: { store.pinAccount($0, $1) },
                 rename: store.renaming == .host(host.key) ? RenameField(store: store) : nil,
                 hasCustomName: store.names.host(host.key) != nil,
                 onRename: { store.beginRename(.host(host.key)) },
@@ -308,6 +309,7 @@ private struct HostHeader: View {
     let now: Date
     @Binding var showingAccounts: Bool
     let checkAgain: () -> Void
+    let pinAccount: (String, Bool) -> Void
     let rename: RenameField?
     let hasCustomName: Bool
     let onRename: () -> Void
@@ -346,7 +348,7 @@ private struct HostHeader: View {
                 .accessibilityLabel("Show OmniRoute accounts")
                 .reportFrame("usage-info")
                 .popover(isPresented: $showingAccounts, arrowEdge: .bottom) {
-                    UsagePopover(board: board, now: now, checkAgain: checkAgain)
+                    UsagePopover(board: board, now: now, onPin: pinAccount, checkAgain: checkAgain)
                 }
             } else if let usage = group.usage {
                 UsageMeterView(usage: usage)

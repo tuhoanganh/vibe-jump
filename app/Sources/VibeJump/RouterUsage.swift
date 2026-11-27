@@ -314,6 +314,7 @@ final class RouterUsagePoller: ObservableObject {
     private let now: () -> Date
     private let onReport: (RouterReport?) -> Void
     private var roster: AccountRoster
+    private var use: AccountUse
     private var key: String?
     private var lastAttempt: Date?
     private var generation = 0
@@ -330,6 +331,7 @@ final class RouterUsagePoller: ObservableObject {
         self.now = now
         self.onReport = onReport
         roster = AccountRoster(defaults: defaults)
+        use = AccountUse(defaults: defaults)
     }
 
     var baseURL: String? { OmniRouteUsage.normalizedBase(defaults.string(forKey: Self.urlKey) ?? Self.defaultURL) }
@@ -410,14 +412,23 @@ final class RouterUsagePoller: ObservableObject {
     private func forgetAccounts() {
         roster = AccountRoster()
         roster.save(to: defaults)
+        use = AccountUse()
+        use.save(to: defaults)
     }
 
     private func finish(_ next: RouterUsageStatus, shape: String? = nil) {
         var next = next
         if case .ok(var report) = next {
             report.server = baseURL.map(OmniRouteUsage.hostLabel) ?? ""
-            next = .ok(roster.record(report))
+            report = roster.record(report)
+            for (id, windows) in use.record(report, kept: Set(roster.seen.map(\.id))) {
+                let kind = report.accounts.first { $0.id == id }?.kind ?? "unknown"
+                AppLog.write("usage used \(kind) \(windows.joined(separator: ","))")
+            }
+            report.lastUsed = use.lastUsed
+            next = .ok(report)
             roster.save(to: defaults)
+            use.save(to: defaults)
         }
         status = next
         if logGate.shouldLog(next.logLabel) { AppLog.write("router usage \(next.logLabel)") }

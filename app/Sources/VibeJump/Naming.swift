@@ -108,6 +108,31 @@ struct AccountLabels: Equatable {
     }
 }
 
+/// OmniRoute accounts pinned to the top of the account list, in the order they were pinned, by connection id.
+/// A pin outlives its account leaving OmniRoute, so the account comes back pinned.
+struct AccountPins: Equatable {
+    static let key = "usage.pinned"
+
+    private(set) var ids: [String]
+
+    init(_ ids: [String] = []) { self.ids = ids }
+
+    init(defaults: UserDefaults) {
+        self.init(defaults.stringArray(forKey: Self.key) ?? [])
+    }
+
+    func contains(_ id: String) -> Bool { ids.contains(id) }
+
+    mutating func set(_ id: String, pinned: Bool) {
+        if !pinned { ids.removeAll { $0 == id } }
+        else if !ids.contains(id) { ids.append(id) }
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(ids, forKey: Self.key)
+    }
+}
+
 struct PanelSection: Identifiable {
     let key: String
     let label: String

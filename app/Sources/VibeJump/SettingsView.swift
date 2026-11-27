@@ -261,8 +261,9 @@ struct SettingsView: View {
             Section {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     if let report = store.routerReport {
-                        UsageListView(board: UsageBoard(report: report, labels: store.accountLabels, now: context.date), now: context.date,
-                                      nameWidth: 156, hovered: accountHover, onRename: { store.renameAccount($0, to: $1) },
+                        UsageListView(board: UsageBoard(report: report, labels: store.accountLabels, pins: store.accountPins, now: context.date),
+                                      now: context.date, nameWidth: 156, hovered: accountHover, onRename: { store.renameAccount($0, to: $1) },
+                                      onPin: { store.pinAccount($0, $1) },
                                       checkAgain: { router.refresh() })
                     } else {
                         Text("Save an OmniRoute API key below to list the accounts and their limits here.")

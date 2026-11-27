@@ -72,6 +72,8 @@ struct RouterReport: Equatable, Sendable {
     /// OmniRoute's order.
     var accounts: [RouterAccount] = []
     var missing: [SeenAccount] = []
+    /// When VibeJump last saw each account's limits go down, from `AccountUse`.
+    var lastUsed: [String: Date] = [:]
     var fetchedAt: Date
     /// The server asked, as in "localhost:20128".
     var server = ""
@@ -105,5 +107,90 @@ struct AccountRoster {
         var report = report
         report.missing = missing
         return report
+    }
+}
+
+/// When each account was last used. OmniRoute sends no last-used time, so an account counts as used at a fetch
+/// where any of its windows has less left than at the fetch before. The poller asks OmniRoute only while the panel's
+/// usage view or Settings is open, so the first fetch after a gap compares against the last look and dates the use to that fetch.
+struct AccountUse {
+    static let recent: TimeInterval = 24 * 3600
+    static let defaultsKey = "usage.recent"
+
+    /// What is left in one window. A percent never compares with a balance, nor one currency with another.
+    enum Left: Codable, Equatable {
+        case percent(Double)
+        case balance(Double, currency: String)
+    }
+
+    struct Reading: Codable, Equatable {
+        let left: Left
+        let resetAt: Date?
+
+        /// Nil for a window with no number to compare: unknown, unlimited, or past its reset time.
+        init?(_ window: AccountWindow, at now: Date) {
+            let window = window.current(now: now)
+            if case .balance(let amount, let currency) = window.value {
+                left = .balance(amount, currency: currency)
+            } else if let percent = window.percentLeft {
+                left = .percent(percent)
+            } else {
+                return nil
+            }
+            resetAt = if case .at(let date) = window.refill { date } else { nil }
+        }
+
+        /// A rise is a refill. A window whose reset time passed since `old` may have refilled and been used again, so it never counts.
+        func wentDown(from old: Reading, at now: Date) -> Bool {
+            if let reset = old.resetAt, reset <= now { return false }
+            switch (old.left, left) {
+            case (.percent(let before), .percent(let after)): return after < before
+            case (.balance(let before, let a), .balance(let after, let b)): return a == b && after < before
+            default: return false
+            }
+        }
+    }
+
+    struct Memory: Codable, Equatable {
+        /// The last fetch's readings, by window key.
+        var readings: [String: Reading]
+        var lastUsedAt: Date?
+    }
+
+    private(set) var accounts: [String: Memory] = [:]
+
+    init(accounts: [String: Memory] = [:]) { self.accounts = accounts }
+
+    init(defaults: UserDefaults) {
+        let stored = defaults.data(forKey: Self.defaultsKey).flatMap { try? JSONDecoder().decode([String: Memory].self, from: $0) }
+        self.init(accounts: stored ?? [:])
+    }
+
+    func save(to defaults: UserDefaults) {
+        if accounts.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) }
+        else if let data = try? JSONEncoder().encode(accounts) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+
+    var lastUsed: [String: Date] { accounts.compactMapValues(\.lastUsedAt) }
+
+    /// Compares the report with the last readings and returns, per account used at this fetch, the keys of the windows that went down.
+    /// Memory for an account outside `kept` is forgotten.
+    mutating func record(_ report: RouterReport, kept: Set<String>) -> [(id: String, windows: [String])] {
+        let now = report.fetchedAt
+        var used: [(id: String, windows: [String])] = []
+        for account in report.accounts {
+            let old = accounts[account.id]
+            var readings: [String: Reading] = [:]
+            var dropped: [String] = []
+            for window in account.windows {
+                guard let reading = Reading(window, at: now) else { continue }
+                readings[window.key] = reading
+                if let before = old?.readings[window.key], reading.wentDown(from: before, at: now) { dropped.append(window.key) }
+            }
+            accounts[account.id] = Memory(readings: readings, lastUsedAt: dropped.isEmpty ? old?.lastUsedAt : now)
+            if !dropped.isEmpty { used.append((account.id, dropped)) }
+        }
+        accounts = accounts.filter { kept.contains($0.key) }
+        return used
     }
 }

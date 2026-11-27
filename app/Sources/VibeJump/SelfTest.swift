@@ -106,6 +106,7 @@ enum SelfTest {
         await checkReplies(engine)
         await checkUsage(engine)
         await checkRouterUsage(engine)
+        await checkUsageSections()
         await checkSessionData(engine)
         checkWork()
         await checkWorkArchive(engine)

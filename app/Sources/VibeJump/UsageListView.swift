@@ -7,6 +7,7 @@ struct UsageListView: View {
     let nameWidth: CGFloat
     /// Settings passes this to make names editable; the popover does not.
     let onRename: ((String, String) -> Void)?
+    let onPin: ((String, Bool) -> Void)?
     let checkAgain: () -> Void
 
     @State private var hovered: String?
@@ -14,11 +15,12 @@ struct UsageListView: View {
     @State private var draft = ""
 
     init(board: UsageBoard, now: Date, nameWidth: CGFloat = 148, hovered: String? = nil,
-         onRename: ((String, String) -> Void)? = nil, checkAgain: @escaping () -> Void) {
+         onRename: ((String, String) -> Void)? = nil, onPin: ((String, Bool) -> Void)? = nil, checkAgain: @escaping () -> Void) {
         self.board = board
         self.now = now
         self.nameWidth = nameWidth
         self.onRename = onRename
+        self.onPin = onPin
         self.checkAgain = checkAgain
         _hovered = State(initialValue: hovered)
     }
@@ -26,24 +28,19 @@ struct UsageListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let key = board.key {
-                row(key, first: true)
+                row(key, pinned: false, first: true)
             }
             if board.reporting == 0 {
                 UsageEmptyState(checkAgain: checkAgain)
                     .overlay(alignment: .top) { if board.key != nil { Divider() } }
             }
-            if !board.accounts.isEmpty {
-                if board.key != nil || board.reporting == 0 {
-                    Text("Accounts")
-                        .themeFont(size: 11, weight: .semibold)
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 9)
-                        .padding(.bottom, 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .top) { Divider() }
+            ForEach(board.sections) { section in
+                if headed {
+                    UsageSectionHeader(title: board.sections.count == 1 && section.kind == .all ? "Accounts" : section.title)
+                        .reportFrame("usage-section-\(section.kind.rawValue)")
                 }
-                ForEach(Array(board.accounts.enumerated()), id: \.element.id) { index, account in
-                    row(account, first: index == 0)
+                ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, account in
+                    row(account, pinned: section.kind == .pinned, first: index == 0)
                 }
             }
             HStack(spacing: 12) {
@@ -59,7 +56,10 @@ struct UsageListView: View {
         }
     }
 
-    private func row(_ row: UsageRow, first: Bool) -> some View {
+    /// A lone All accounts section with nothing above it needs no header.
+    private var headed: Bool { board.sections.count > 1 || board.key != nil || board.reporting == 0 }
+
+    private func row(_ row: UsageRow, pinned: Bool, first: Bool) -> some View {
         UsageRowView(row: row, now: now, nameWidth: nameWidth,
                      showsPencil: onRename != nil && hovered == row.id && editing == nil && row.id != UsageBoard.keyID,
                      rename: editing == row.id ? $draft : nil,
@@ -72,10 +72,16 @@ struct UsageListView: View {
                 if inside { hovered = row.id } else if hovered == row.id { hovered = nil }
             }
             .contextMenu {
-                if onRename != nil && row.id != UsageBoard.keyID {
-                    Button("Rename…") { begin(row) }
-                    if row.labeled {
-                        Button("Use the default name") { onRename?(row.id, "") }
+                if row.id != UsageBoard.keyID {
+                    if onRename != nil {
+                        Button("Rename…") { begin(row) }
+                        if row.labeled {
+                            Button("Use the default name") { onRename?(row.id, "") }
+                        }
+                    }
+                    if let onPin {
+                        if onRename != nil { Divider() }
+                        Button(pinned ? "Unpin" : "Pin to top") { onPin(row.id, !pinned) }
                     }
                 }
             }
@@ -165,6 +171,14 @@ private struct UsageRowView: View {
                         .fixedSize()
                         .help("OmniRoute is holding this account back right now")
                 }
+            }
+            if let used = row.lastUsed {
+                Text("used \(UsageBoard.ago(used, now: now))")
+                    .themeFont(size: 11)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help("A limit on this account went down at \(UsageBoard.clock(used, now: now))")
+                    .reportFrame("usage-used-\(row.id)")
             }
         }
         .opacity(row.isStale ? 0.55 : 1)
@@ -260,6 +274,20 @@ private struct WindowView: View {
     }
 }
 
+private struct UsageSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .textRole(.section)
+            .foregroundStyle(Ink.tertiary)
+            .padding(.top, 9)
+            .padding(.bottom, 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Divider() }
+    }
+}
+
 /// Diagonal stripes for a window OmniRoute did not report: neither full nor empty.
 private struct Hatch: View {
     var body: some View {
@@ -307,6 +335,7 @@ private struct UsageEmptyState: View {
 struct UsagePopover: View {
     let board: UsageBoard
     let now: Date
+    var onPin: ((String, Bool) -> Void)?
     let checkAgain: () -> Void
 
     static let width: CGFloat = 440
@@ -320,7 +349,7 @@ struct UsagePopover: View {
             }
             .padding(.bottom, 8)
             Divider()
-            UsageListView(board: board, now: now, checkAgain: checkAgain)
+            UsageListView(board: board, now: now, onPin: onPin, checkAgain: checkAgain)
                 .padding(.top, 1)
         }
         .padding(.horizontal, 14)

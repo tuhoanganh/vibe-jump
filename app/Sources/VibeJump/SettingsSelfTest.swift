@@ -168,6 +168,17 @@ extension SelfTest {
             try? data.write(to: dir.appendingPathComponent(name))
             print("wrote \(name)")
         }
+
+        RouterFixture.pins.save(to: defaults)
+        AccountUse(accounts: RouterFixture.lastUsed(now: now).mapValues { AccountUse.Memory(readings: [:], lastUsedAt: $0) }).save(to: defaults)
+        for dark in [false, true] {
+            RouterFixture.roster(now: now).save(to: defaults)
+            guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark, omniRoute: RouterFixture.multi(now: now)),
+                  let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+            let name = "render-settings-usage-sections\(dark ? "-dark" : "").png"
+            try? data.write(to: dir.appendingPathComponent(name))
+            print("wrote \(name)")
+        }
         return 0
     }
 

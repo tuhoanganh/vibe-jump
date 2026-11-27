@@ -130,5 +130,11 @@ extension SelfTest {
             try? data.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
             print("wrote \(prefix)-\(name).png \(Int(size.width))x\(Int(size.height))")
         }
+        if let sections = RouterFixture.sectionsBoard(now: now) {
+            for dark in [false, true] {
+                UsageRender.write(await UsageRender.popover(sections, now: now.addingTimeInterval(61), dark: dark)?.rep,
+                                  "\(prefix)-usage-sections\(dark ? "-dark" : "").png")
+            }
+        }
     }
 }

@@ -68,6 +68,8 @@ struct UsageRow: Equatable, Identifiable {
     let limited: Bool
     var closest = false
     let content: Content
+    /// Set on rows in Recently used only.
+    var lastUsed: Date?
 
     var windows: [ShownWindow] {
         if case .windows(let windows) = content { windows } else { [] }
@@ -78,20 +80,42 @@ struct UsageRow: Equatable, Identifiable {
     }
 }
 
-/// The account list both the panel popover and Settings show: This key first, then OmniRoute's order, then accounts without data.
+struct UsageSection: Equatable, Identifiable {
+    enum Kind: String {
+        case pinned, recent, all
+    }
+
+    let kind: Kind
+    let rows: [UsageRow]
+
+    var id: Kind { kind }
+
+    var title: String {
+        switch kind {
+        case .pinned: "Pinned"
+        case .recent: "Recently used"
+        case .all: "All accounts"
+        }
+    }
+}
+
+/// The account list both the panel popover and Settings show: This key, then the pinned accounts in pin order,
+/// the ones used in the last day newest first, and the rest in OmniRoute's order with accounts without data last.
+/// Each account sits in one section, and an empty section is left out.
 struct UsageBoard: Equatable {
     let key: UsageRow?
-    let accounts: [UsageRow]
+    let sections: [UsageSection]
     let fetchedAt: Date
     /// The server, as in "localhost:20128".
     let server: String
 
     static let keyID = "this-key"
 
+    var accounts: [UsageRow] { sections.flatMap(\.rows) }
     var reporting: Int { accounts.filter { !$0.isStale }.count }
     var closest: UsageRow? { accounts.first(where: \.closest) }
 
-    init(report: RouterReport, labels: AccountLabels, now: Date) {
+    init(report: RouterReport, labels: AccountLabels, pins: AccountPins = AccountPins(), now: Date) {
         fetchedAt = report.fetchedAt
         server = report.server
         key = report.budget.isEmpty ? nil : UsageRow(
@@ -122,7 +146,25 @@ struct UsageBoard: Equatable {
             return UsageRow(id: seen.id, name: shownName, labeled: labeled, meta: Self.meta(kind: seen.kind, plan: seen.plan),
                             limited: false, content: .stale(lastSeen: seen.lastSeen))
         }
-        accounts = rows
+        sections = Self.sections(rows, pins: pins, lastUsed: report.lastUsed, now: now)
+    }
+
+    /// Pinned wins over Recently used. An account OmniRoute left out stays in All accounts however recently it was used.
+    private static func sections(_ rows: [UsageRow], pins: AccountPins, lastUsed: [String: Date], now: Date) -> [UsageSection] {
+        let pinned = pins.ids.compactMap { id in rows.first { $0.id == id } }
+        let recent = rows.enumerated().compactMap { index, row -> (index: Int, used: Date, row: UsageRow)? in
+            guard !pins.contains(row.id), !row.isStale, let used = lastUsed[row.id],
+                  now.timeIntervalSince(used) < AccountUse.recent else { return nil }
+            var row = row
+            row.lastUsed = used
+            return (index, used, row)
+        }
+        .sorted { $0.used != $1.used ? $0.used > $1.used : $0.index < $1.index }
+        .map(\.row)
+        let placed = Set((pinned + recent).map(\.id))
+        return [UsageSection(kind: .pinned, rows: pinned), UsageSection(kind: .recent, rows: recent),
+                UsageSection(kind: .all, rows: rows.filter { !placed.contains($0.id) })]
+            .filter { !$0.rows.isEmpty }
     }
 
     /// Levels from VibeJump's thresholds. A Limited account's lowest window is critical whatever its percent.

@@ -70,6 +70,7 @@ final class SessionStore: ObservableObject {
     /// OmniRoute's last answer for This Mac. Nil until a fetch answers, and again once the key is removed.
     @Published private(set) var routerReport: RouterReport?
     @Published private(set) var accountLabels: AccountLabels
+    @Published private(set) var accountPins: AccountPins
     /// The account list popover on the This Mac header.
     @Published var showingAccounts = false
     @Published private(set) var archived: Set<SessionKey> = []
@@ -97,6 +98,7 @@ final class SessionStore: ObservableObject {
         grouping = defaults.map { Grouping(defaults: $0) } ?? .host
         names = defaults.map { DisplayNames(defaults: $0) } ?? DisplayNames()
         accountLabels = defaults.map { AccountLabels(defaults: $0) } ?? AccountLabels()
+        accountPins = defaults.map { AccountPins(defaults: $0) } ?? AccountPins()
     }
 
     var snapshot: Snapshot? { state.snapshot }
@@ -167,7 +169,12 @@ final class SessionStore: ObservableObject {
     }
 
     var usageBoard: UsageBoard? {
-        routerReport.map { UsageBoard(report: $0, labels: accountLabels, now: now) }
+        routerReport.map { UsageBoard(report: $0, labels: accountLabels, pins: accountPins, now: now) }
+    }
+
+    func pinAccount(_ id: String, _ pinned: Bool) {
+        accountPins.set(id, pinned: pinned)
+        if let defaults { accountPins.save(to: defaults) }
     }
 
     func renameAccount(_ id: String, to name: String) {
