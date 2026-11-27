@@ -31,11 +31,6 @@ extension CardStatus {
     }
 }
 
-enum Pulse {
-    static let period = 1.3
-    static let low = 0.4
-}
-
 extension IndicatorState {
     /// A status written as a word or a value. Light takes a darker shade, because amber and green fall below 4.5 to 1 on the light material.
     var textColor: NSColor {

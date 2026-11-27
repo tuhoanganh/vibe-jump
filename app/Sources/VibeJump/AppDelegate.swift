@@ -39,9 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var tunnelObserver: AnyCancellable?
     private var lookObserver: AnyCancellable?
     private var appliedLook: MenuBarLook?
-    private let pulseView = NSImageView()
-    private var blankIcon: NSImage?
-    private var buttonFrameObserver: NSObjectProtocol?
+    private var menuBarGlyph: MenuBarGlyph?
     private var settingsCloseObserver: NSObjectProtocol?
     private var panelFrameObservers: [NSObjectProtocol] = []
     private weak var panelAnchorView: NSView?
@@ -71,19 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.imagePosition = .imageLeading
         statusItem = item
 
-        Glyph.shared = Glyph.load(from: supportDir)
-        if let glyph = Glyph.shared {
-            installPulseView(on: item.button!)
-            lookObserver = Publishers.MergeMany(
-                store.$state.map { _ in () }.eraseToAnyPublisher(),
-                store.$live.map { _ in () }.eraseToAnyPublisher(),
-                store.$agents.map { _ in () }.eraseToAnyPublisher())
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateGlyphItem(glyph) } }
-        }
+        menuBarGlyph = MenuBarGlyph(button: item.button!)
+        lookObserver = Publishers.MergeMany(
+            store.$state.map { _ in () }.eraseToAnyPublisher(),
+            store.$live.map { _ in () }.eraseToAnyPublisher(),
+            store.$agents.map { _ in () }.eraseToAnyPublisher())
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateMenuBar() } }
 
         stateObserver = store.$state.sink { [weak self] state in
-            if Glyph.shared == nil { self?.updateStatusItem(state) }
             if case .loaded(let snapshot) = state { self?.tunnelManager.setHosts(snapshot.hosts.map(\.key)) }
         }
         tunnelObserver = tunnelManager.$phases.sink { [weak self] phases in
@@ -507,71 +501,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    private func updateGlyphItem(_ glyph: NSImage) {
+    private func updateMenuBar() {
         guard let button = statusItem?.button else { return }
         let look = MenuBarLook.make(cards: store.cards, state: store.state)
         guard look != appliedLook else { return }
         appliedLook = look
         button.attributedTitle = look.attributedTitle()
-        guard look.pulses else {
-            pulseView.layer?.removeAnimation(forKey: "pulse")
-            pulseView.isHidden = true
-            button.image = look.icon(glyph)
-            return
-        }
-        let blank = blankIcon ?? NSImage(size: glyph.size, flipped: false) { _ in true }
-        blankIcon = blank
-        button.image = blank
-        pulseView.image = look.icon(glyph)
-        pulseView.isHidden = false
-        placePulseView()
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1.0
-        fade.toValue = Pulse.low
-        fade.duration = Pulse.period
-        fade.autoreverses = true
-        fade.repeatCount = .infinity
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        pulseView.layer?.add(fade, forKey: "pulse")
-    }
-
-    private func installPulseView(on button: NSStatusBarButton) {
-        pulseView.wantsLayer = true
-        pulseView.isHidden = true
-        button.addSubview(pulseView)
-        button.postsFrameChangedNotifications = true
-        buttonFrameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.placePulseView() }
-        }
-    }
-
-    private func placePulseView() {
-        guard let button = statusItem?.button, let cell = button.cell as? NSButtonCell else { return }
-        pulseView.frame = cell.imageRect(forBounds: button.bounds)
-    }
-
-    private func updateStatusItem(_ state: LoadState) {
-        guard let button = statusItem?.button else { return }
-        let symbol = NSImage(systemSymbolName: "terminal", accessibilityDescription: "VibeJump")
-        symbol?.isTemplate = true
-        button.image = symbol
-
-        let title = NSMutableAttributedString()
-        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        switch (state.snapshot, state) {
-        case (nil, .failed):
-            title.append(NSAttributedString(string: " !", attributes: [.font: font]))
-        case (let snapshot?, _):
-            title.append(NSAttributedString(string: " \(snapshot.sessions.count)", attributes: [.font: font]))
-            if snapshot.sessions.contains(where: { $0.status == .working }) {
-                title.append(NSAttributedString(string: " ●", attributes: [
-                    .font: NSFont.systemFont(ofSize: 7),
-                    .foregroundColor: NSColor.systemGreen,
-                    .baselineOffset: 3,
-                ]))
-            }
-        default: break
-        }
-        button.attributedTitle = title
+        menuBarGlyph?.show(look.glyph)
+        AppLog.write("menu bar \(look.glyph)\(look.title)")
     }
 }

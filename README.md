@@ -61,9 +61,9 @@ Vibe Island removes a remote session from its list after 2 hours without hook ev
 On the VM: `command claude ...` or `VIBE_JUMP_NO_TMUX=1 claude ...` run Claude directly. The wrapper also skips
 non-interactive use (`-p`, `--version`, subcommands like `mcp`, ...) and when already inside tmux.
 
-## Custom menu bar glyph
+## Menu bar creature
 
-To use your own menu bar glyph, place `glyph@1x.png` and `glyph@2x.png` (black on transparent, about 18 pt tall) in `~/Library/Application Support/VibeJump/menubar-icon/`. The app tints it with the most urgent session status and draws the same glyph on each card. Without these files the default icon and round dots are used.
+The menu bar shows the same pixel creature as the session cards, for the most urgent session status, next to the session count. With nothing urgent it sleeps in the menu bar's own text color. Other states use the card colors and play the card animation. With Reduce Motion on, it holds still.
 
 ## Debugging
 

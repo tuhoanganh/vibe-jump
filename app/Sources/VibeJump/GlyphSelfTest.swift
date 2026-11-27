@@ -3,18 +3,16 @@ import Foundation
 
 extension SelfTest {
     private enum Case: CaseIterable {
-        case none, permission, question, waiting, working, thinking, compacting, starting
+        case none, permission, question, waiting, error, compacting, working, thinking, starting
 
-        var label: String {
+        var glyph: IndicatorState {
             switch self {
-            case .none: "no attention"
-            case .permission: "permission"
-            case .question: "question"
-            case .waiting: "waiting"
-            case .working: "working, pulses"
-            case .thinking: "thinking, pulses"
-            case .compacting: "compacting, pulses"
-            case .starting: "starting, pulses"
+            case .none, .starting: .idle
+            case .permission, .question, .waiting: .waiting
+            case .error: .error
+            case .compacting: .compacting
+            case .working: .working
+            case .thinking: .thinking
             }
         }
 
@@ -26,6 +24,7 @@ extension SelfTest {
             case .permission: return [[.permissionRequest(tool("Bash"), suggestions: [])], [prompt]]
             case .question: return [[.permissionRequest(tool("AskUserQuestion", input: ask("Q?")), suggestions: [])], ended]
             case .waiting: return [[prompt, .notification(message: "m", type: "idle_prompt")], [prompt]]
+            case .error: return [[prompt, .stopFailure(error: "server_error")], [prompt]]
             case .working: return [[.preToolUse(tool("Bash"))], ended]
             case .thinking: return [[prompt], ended]
             case .compacting: return [[prompt, .preCompact(trigger: "auto")], ended]
@@ -46,7 +45,9 @@ extension SelfTest {
         checkAttentionPriority()
         checkMenuBarLook()
         await checkMenuBarCount(engine)
-        checkGlyphLoader()
+        checkGlyphTimeline()
+        checkGlyphImage()
+        await checkMenuBarGlyph()
     }
 
     private static func checkAttentionPriority() {
@@ -82,18 +83,12 @@ extension SelfTest {
     }
 
     private static func checkMenuBarLook() {
-        func look(_ test: Case) -> MenuBarLook { MenuBarLook.make(cards: localStore(test.events).cards, state: .idle) }
-        check("menu bar look with no attention is a template", look(.none).tint == nil && !look(.none).pulses, "\(look(.none))")
-        check("menu bar look for working tints green and pulses", look(.working).tint == CardStatus.working.tint && look(.working).pulses)
-        check("menu bar look for thinking tints purple and pulses", look(.thinking).tint == CardStatus.thinking.tint && look(.thinking).pulses)
-        check("menu bar look for compacting tints cyan and pulses", look(.compacting).tint == CardStatus.compacting.tint && look(.compacting).pulses)
-        check("menu bar look for rate-limited and error does not pulse", !CardStatus.rateLimited.pulses && !CardStatus.error("x").pulses)
-        check("menu bar look for starting tints gray and pulses", look(.starting).tint == CardStatus.starting.tint && look(.starting).pulses)
-        check("menu bar look for question tints purple and does not pulse", look(.question).tint == CardStatus.question.tint && !look(.question).pulses)
-        check("menu bar look for permission tints orange and does not pulse", look(.permission).tint == CardStatus.permission(tool: "x").tint && !look(.permission).pulses)
-        check("menu bar look for waiting tints blue and does not pulse", look(.waiting).tint == CardStatus.waiting.tint && !look(.waiting).pulses)
+        for test in Case.allCases {
+            let look = MenuBarLook.make(cards: localStore(test.events).cards, state: .idle)
+            check("menu bar shows the \(test.glyph) creature for \(test)", look.glyph == test.glyph, "\(look)")
+        }
         let failed = MenuBarLook.make(cards: [], state: .failed(message: "boom", previous: nil))
-        check("menu bar look shows ! when refresh failed with no snapshot", failed.title == " !" && failed.tint == nil, "\(failed)")
+        check("menu bar look shows ! and the idle creature when refresh failed with no snapshot", failed.title == " !" && failed.glyph == .idle, "\(failed)")
         check("menu bar title is empty before anything is known", MenuBarLook.make(cards: [], state: .idle).title == "")
     }
 
@@ -107,59 +102,132 @@ extension SelfTest {
         check("menu bar count is polled plus local cards", look.title == " \(polled + 1)" && store.cards.count == polled + 1, "\(look.title) polled \(polled)")
     }
 
-    private static func pngData(width: Int, height: Int, alpha: UInt8 = 255) -> Data? {
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
-                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let data = rep.bitmapData else { return nil }
-        for i in 0..<(rep.bytesPerRow * height) { data[i] = i % 4 == 3 ? alpha : 0 }
-        return rep.representation(using: .png, properties: [:])
+    private static func everyFrame(_ timeline: GlyphTimeline) -> [[IndicatorDot]] {
+        (timeline.entry + timeline.loop).map(\.dots)
     }
 
-    private static func checkGlyphLoader() {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-glyph-\(getpid())", isDirectory: true)
-        let icon = dir.appendingPathComponent("menubar-icon", isDirectory: true)
-        try? FileManager.default.removeItem(at: dir)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        check("glyph loader returns nil when the folder is missing", Glyph.load(from: dir) == nil)
-        try? FileManager.default.createDirectory(at: icon, withIntermediateDirectories: true)
-        try? pngData(width: 10, height: 6)?.write(to: icon.appendingPathComponent("glyph@1x.png"))
-        check("glyph loader returns nil when @2x is missing", Glyph.load(from: dir) == nil)
-        try? Data("not a png".utf8).write(to: icon.appendingPathComponent("glyph@2x.png"))
-        check("glyph loader returns nil when @2x is unreadable", Glyph.load(from: dir) == nil)
-        try? pngData(width: 19, height: 12)?.write(to: icon.appendingPathComponent("glyph@2x.png"))
-        let image = Glyph.load(from: dir)
-        check("glyph loader sizes the image in points from the @1x pixels", image?.size == NSSize(width: 10, height: 6), "\(String(describing: image?.size))")
-        check("glyph loader keeps both representations and marks it a template", image?.representations.count == 2 && image?.isTemplate == true)
+    private static func checkGlyphTimeline() {
+        for state in IndicatorState.allCases where IndicatorFrame.entryDuration(state) == 0 {
+            let timeline = GlyphTimeline(state, reduceMotion: false)
+            let span = 2 * IndicatorFrame.loopFrames(state)
+            check("menu bar \(state) plays the panel frames across the loop wrap", (0..<span).allSatisfy {
+                timeline.frame(at: $0).dots == IndicatorFrame.dots(state, elapsed: Double($0) / IndicatorFrame.fps, reduceMotion: false)
+            })
+        }
+        for state in [IndicatorState.done, .error] {
+            let timeline = GlyphTimeline(state, reduceMotion: false)
+            let entry = IndicatorFrame.entryFrames(state)
+            check("menu bar \(state) plays its entry once, then loops at rest", (0..<entry).allSatisfy {
+                timeline.frame(at: $0).dots == IndicatorFrame.dots(state, elapsed: Double($0) / IndicatorFrame.fps, reduceMotion: false)
+            } && (0..<IndicatorFrame.loopFrames(state) * 2).allSatisfy {
+                timeline.frame(at: entry + $0).dots == IndicatorFrame.dots(state, elapsed: Double($0) / IndicatorFrame.fps, reduceMotion: true)
+            })
+        }
 
-        guard let image else { return }
-        try? pngData(width: 60, height: 40)?.write(to: icon.appendingPathComponent("glyph@1x.png"))
-        try? pngData(width: 120, height: 80)?.write(to: icon.appendingPathComponent("glyph@2x.png"))
-        let tall = Glyph.load(from: dir)
-        check("glyph loader clamps a 60x40 glyph to 16 pt tall and keeps the aspect ratio", tall?.size == NSSize(width: 24, height: 16), "\(String(describing: tall?.size))")
-        try? pngData(width: 20, height: 11)?.write(to: icon.appendingPathComponent("glyph@1x.png"))
-        try? pngData(width: 40, height: 22)?.write(to: icon.appendingPathComponent("glyph@2x.png"))
-        let small = Glyph.load(from: dir)
-        check("glyph loader leaves a 20x11 glyph unchanged", small?.size == NSSize(width: 20, height: 11), "\(String(describing: small?.size))")
-        let red = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 10, pixelsHigh: 6, bitsPerSample: 8, samplesPerPixel: 4,
-                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        guard let rep, let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        let idle = GlyphTimeline(.idle, reduceMotion: false)
+        var wakes: [Int] = []
+        var step = 0
+        while wakes.count < 4, let next = idle.frame(at: step).next { wakes.append(next); step = next }
+        check("idle wakes only when a z appears or leaves, never at the loop wrap", wakes == [12, 48, 84, 108], "\(wakes)")
+        let working = GlyphTimeline(.working, reduceMotion: false)
+        check("working wakes every frame", (0..<30).allSatisfy { working.frame(at: $0).next == $0 + 1 })
+        check("a wake always changes the picture", IndicatorState.allCases.allSatisfy { state in
+            let timeline = GlyphTimeline(state, reduceMotion: false)
+            return (0..<200).allSatisfy { step in timeline.frame(at: step).next.map { timeline.frame(at: $0).dots != timeline.frame(at: step).dots } ?? true }
+        })
+
+        for state in IndicatorState.allCases {
+            let still = GlyphTimeline(state, reduceMotion: true)
+            let rest = IndicatorFrame.dots(state, elapsed: Double(IndicatorFrame.restFrame) / IndicatorFrame.fps, reduceMotion: true)
+            check("reduce motion holds \(state) on its rest frame with no wake", [0, 1, 7, 500].allSatisfy { still.frame(at: $0).dots == rest && still.frame(at: $0).next == nil })
+        }
+
+        let shown = Set(Case.allCases.map(\.glyph))
+        let frames = shown.flatMap { [GlyphTimeline($0, reduceMotion: false), GlyphTimeline($0, reduceMotion: true)] }.flatMap(everyFrame)
+        check("every frame the menu bar can show fits the 16 pt crop", frames.allSatisfy { $0.allSatisfy { (MenuBarGlyph.topRow..<IndicatorFrame.rows).contains($0.row) && (0..<IndicatorFrame.cols).contains($0.col) } })
+    }
+
+    /// Draws the image at 2x into an sRGB bitmap the way a menu bar of that appearance would, and returns its RGBA bytes.
+    private static func drawn(_ image: NSImage?, dark: Bool = false) -> [UInt8]? {
+        guard let image else { return nil }
+        let size = MenuBarGlyph.size
+        let context = CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: Int(size.width) * 8,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.scaleBy(x: 2, y: 2)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        image.tinted(red, opacity: 0.5).draw(in: NSRect(x: 0, y: 0, width: 10, height: 6))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { image.draw(in: NSRect(origin: .zero, size: size)) }
         NSGraphicsContext.restoreGraphicsState()
-        let pixel = rep.colorAt(x: 5, y: 3)?.usingColorSpace(.sRGB)
-        check("tinted glyph takes the color and scales the alpha mask", (pixel?.alphaComponent ?? 0) > 0.4 && (pixel?.alphaComponent ?? 1) < 0.6
-              && (pixel?.redComponent ?? 0) > 0.9 && (pixel?.greenComponent ?? 1) < 0.1,
-              "\(String(describing: pixel))")
+        return context.data.map { [UInt8](UnsafeBufferPointer(start: $0.assumingMemoryBound(to: UInt8.self), count: context.bytesPerRow * context.height)) }
+    }
+
+    private static func litPixels(_ image: NSImage?) -> Int {
+        guard let bytes = drawn(image) else { return -1 }
+        return stride(from: 3, to: bytes.count, by: 4).filter { bytes[$0] > 0 }.count
+    }
+
+    private static func opaqueColor(_ image: NSImage?, dark: Bool = false) -> [Int]? {
+        guard let bytes = drawn(image, dark: dark) else { return nil }
+        return stride(from: 0, to: bytes.count - 3, by: 4).first { bytes[$0 + 3] == 255 }.map { bytes[$0..<$0 + 3].map(Int.init) }
+    }
+
+    private static func expected(_ state: IndicatorState, dark: Bool) -> [Int] {
+        var out: [Int] = []
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            let c = state.color.usingColorSpace(.sRGB)!
+            out = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        return out
+    }
+
+    private static func checkGlyphImage() {
+        let dots = GlyphTimeline(.waiting, reduceMotion: false).frame(at: 0).dots
+        let image = MenuBarGlyph.image(dots, state: .waiting)
+        check("menu bar creature is 28 by 16 pt", image.size == MenuBarGlyph.size && MenuBarGlyph.size.height <= 16, "\(image.size)")
+        let crisp = Set(Case.allCases.map(\.glyph)).allSatisfy { state in
+            everyFrame(GlyphTimeline(state, reduceMotion: false)).prefix(40).allSatisfy { litPixels(MenuBarGlyph.image($0, state: state)) == 9 * $0.count }
+        }
+        check("every dot the menu bar can show is a whole 3 by 3 pixel block", crisp)
+    }
+
+    private static func checkMenuBarGlyph() async {
+        let button = NSButton()
+        button.appearance = NSAppearance(named: .aqua)
+        let glyph = MenuBarGlyph(button: button, reduceMotion: false)
+        glyph.show(.idle)
+        let idleWake = glyph.nextWake?.timeIntervalSinceNow ?? -1
+        check("idle creature is a template image", button.image?.isTemplate == true && button.image?.size == MenuBarGlyph.size)
+        check("idle sleeps about 1 s until its first z", idleWake > 0.8 && idleWake <= 1.05, "\(idleWake)")
+
+        glyph.show(.working)
+        let first = button.image
+        check("working creature is drawn in the working color, not as a template", first?.isTemplate == false && opaqueColor(first) == expected(.working, dark: false),
+              "\(String(describing: opaqueColor(first))) \(expected(.working, dark: false))")
+        check("the same working image draws the dark working color on a dark bar", opaqueColor(first, dark: true) == expected(.working, dark: true),
+              "\(String(describing: opaqueColor(first, dark: true))) \(expected(.working, dark: true))")
+        check("working wakes within one frame", (glyph.nextWake?.timeIntervalSinceNow ?? 1) <= 1 / IndicatorFrame.fps + 0.01)
+        glyph.show(.working)
+        check("showing the same state again keeps the image", button.image === first)
+        try? await Task.sleep(for: .milliseconds(300))
+        check("working creature advances on its own", button.image !== first && button.image?.isTemplate == false)
+
+        glyph.setReduceMotion(true)
+        let still = button.image
+        let rest = GlyphTimeline(.working, reduceMotion: true).frame(at: 0).dots
+        check("reduce motion stops the timer", glyph.nextWake == nil)
+        check("reduce motion shows the rest frame", drawn(still) != nil && drawn(still) == drawn(MenuBarGlyph.image(rest, state: .working)))
+        try? await Task.sleep(for: .milliseconds(300))
+        check("reduce motion holds the same image", button.image === still)
+        glyph.show(.error)
+        check("reduce motion shows a new state with no timer", glyph.nextWake == nil && button.image !== still && button.image?.isTemplate == false)
+        glyph.setReduceMotion(false)
+        check("turning reduce motion off resumes the animation", glyph.nextWake != nil)
+        glyph.show(.idle)
     }
 
     static func renderMenuBar(prefix: String) {
-        Glyph.shared = Glyph.load(from: AppDelegate.supportDir)
-        let usingGlyph = Glyph.shared != nil
-        let glyph = Glyph.shared ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil) ?? NSImage()
-        let cell = NSSize(width: 290, height: 30), scale: CGFloat = 2, gap: CGFloat = 8
-        let width = cell.width * 2 + gap * 3, height = (cell.height + gap) * CGFloat(Case.allCases.count) + gap
+        let bar = NSSize(width: 230, height: 22), scale: CGFloat = 2, gap: CGFloat = 8
+        let width = bar.width * 2 + gap * 3, height = (bar.height + gap) * CGFloat(Case.allCases.count) + gap
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * scale), pixelsHigh: Int(height * scale), bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
               let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
@@ -171,23 +239,24 @@ extension SelfTest {
         NSRect(x: 0, y: 0, width: width, height: height).fill()
         for (row, test) in Case.allCases.enumerated() {
             let look = MenuBarLook.make(cards: localStore(test.events).cards, state: .idle)
+            let dots = GlyphTimeline(look.glyph, reduceMotion: true).frame(at: 0).dots
             for (column, dark) in [false, true].enumerated() {
-                let origin = NSPoint(x: gap + CGFloat(column) * (cell.width + gap), y: height - CGFloat(row + 1) * (cell.height + gap))
-                let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
-                appearance.performAsCurrentDrawingAppearance {
-                    (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
-                    NSRect(origin: origin, size: cell).fill()
-                    let ink = dark ? NSColor.white : NSColor.black.withAlphaComponent(0.85)
-                    let icon = look.tint == nil ? glyph.tinted(ink) : look.icon(glyph)
-                    let size = icon.size
-                    icon.draw(in: NSRect(x: origin.x + 10, y: origin.y + (cell.height - size.height) / 2, width: size.width, height: size.height))
+                let origin = NSPoint(x: gap + CGFloat(column) * (bar.width + gap), y: height - CGFloat(row + 1) * (bar.height + gap))
+                NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                    (dark ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0.965, alpha: 1)).setFill()
+                    NSRect(origin: origin, size: bar).fill()
+                    let ink = dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.85)
+                    let icon = MenuBarGlyph.image(dots, state: look.glyph)
+                    let slot = NSRect(x: origin.x + 8, y: origin.y + (bar.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+                    // The menu bar inks a template image in its label color, so idle gets the same ink here.
+                    NSGraphicsContext.current?.cgContext.beginTransparencyLayer(in: slot, auxiliaryInfo: nil)
+                    icon.draw(in: slot)
+                    if icon.isTemplate { ink.setFill(); slot.fill(using: .sourceIn) }
+                    NSGraphicsContext.current?.cgContext.endTransparencyLayer()
                     let title = look.attributedTitle(color: ink)
-                    title.draw(at: NSPoint(x: origin.x + 10 + size.width, y: origin.y + (cell.height - title.size().height) / 2))
-                    if let reference = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil) {
-                        reference.tinted(ink).draw(in: NSRect(x: origin.x + 130, y: origin.y + (cell.height - 14) / 2, width: 18, height: 14))
-                    }
-                    let note = NSAttributedString(string: test.label, attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: ink.withAlphaComponent(0.6)])
-                    note.draw(at: NSPoint(x: origin.x + cell.width - note.size().width - 10, y: origin.y + (cell.height - note.size().height) / 2))
+                    title.draw(at: NSPoint(x: slot.maxX, y: origin.y + (bar.height - title.size().height) / 2))
+                    let note = NSAttributedString(string: "\(test) · \(look.glyph)", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: ink.withAlphaComponent(0.6)])
+                    note.draw(at: NSPoint(x: origin.x + bar.width - note.size().width - 8, y: origin.y + (bar.height - note.size().height) / 2))
                 }
             }
         }
@@ -195,6 +264,6 @@ extension SelfTest {
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         let file = "\(prefix)-menubar.png"
         try? data.write(to: URL(fileURLWithPath: file))
-        print("wrote \(file) \(Int(width))x\(Int(height)) \(usingGlyph ? "glyph" : "fallback symbol")")
+        print("wrote \(file) \(Int(width))x\(Int(height))")
     }
 }
