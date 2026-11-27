@@ -17,12 +17,15 @@ enum PermissionDecision: Sendable {
 enum HeldPrompt: Equatable {
     case permission(preview: String)
     case question(QuestionAsk)
+
+    var isPermission: Bool { if case .permission = self { true } else { false } }
 }
 
 struct HeldAsk {
     let id: UUID
     let tool: ToolCall
     let prompt: HeldPrompt
+    let at: Date
     fileprivate let continuation: CheckedContinuation<HookReply, Never>
 }
 
@@ -190,7 +193,7 @@ final class SessionStore: ObservableObject {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 release(key, reason: "replaced")
-                held[key] = HeldAsk(id: id, tool: tool, prompt: prompt, continuation: continuation)
+                held[key] = HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, continuation: continuation)
                 AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(tool.name)")
                 onAttention(.held(key))
             }
@@ -454,6 +457,35 @@ final class SessionStore: ObservableObject {
 
     func attachSelected() {
         if let card = selectedCard { open(card) }
+    }
+
+    func hotkeyContext(shown: Bool) -> HotkeyContext {
+        let all = cards
+        let asks = all.compactMap { card -> HotkeyContext.Ask? in
+            guard let key = card.sessionKey, let ask = held[key] else { return nil }
+            return HotkeyContext.Ask(key: key, card: card.id, isPermission: ask.prompt.isPermission, at: ask.at)
+        }
+        let selected: HotkeyContext.Selected = switch (selectedCard?.sessionKey, selectedCard?.heldPrompt) {
+        case (let key?, .permission?): .permission(key)
+        case (_, .question?): .question
+        default: .nothing
+        }
+        return HotkeyContext(shown: shown, selected: selected, asks: asks,
+                             done: all.filter { $0.status == .done }.map { HotkeyContext.Done(card: $0.id, at: $0.since) })
+    }
+
+    /// Opens the card as Return would. False when the card is gone or has nothing to open.
+    func jump(to id: SessionCard.ID) -> Bool {
+        guard let card = cards.first(where: { $0.id == id }) else { return false }
+        if case .none = card.target { return false }
+        open(card)
+        return true
+    }
+
+    func selectCard(_ id: SessionCard.ID) {
+        guard filtered.contains(where: { $0.id == id }) else { return }
+        selection = id
+        scrollRequest = ScrollRequest(id: id)
     }
 
     func open(_ card: SessionCard) {

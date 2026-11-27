@@ -118,6 +118,7 @@ enum SelfTest {
         await checkSettings()
         await checkEditMenu()
         await checkNaming(engine)
+        await checkHotkeys(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1

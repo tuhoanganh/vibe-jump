@@ -207,15 +207,26 @@ struct SettingsView: View {
 
     private var shortcutsPane: some View {
         Form {
-            Section("Shortcut") {
-                Picker("Global shortcut", selection: Binding(get: { hotkey.preset }, set: { hotkey.select($0) })) {
-                    ForEach(HotkeyPreset.allCases) { Text($0.label).tag($0) }
+            Section("Global shortcuts") {
+                ForEach(HotkeyAction.allCases) { action in
+                    LabeledContent {
+                        ShortcutRecorder(title: action.title, combo: hotkey.combo(for: action), recording: hotkey.recording == action,
+                                         toggle: {
+                                             if hotkey.recording == action { hotkey.stopRecording() } else { hotkey.startRecording(action, in: NSApp.keyWindow) }
+                                         },
+                                         clear: { hotkey.bind(nil, to: action) })
+                    } label: {
+                        Text(action.title)
+                        if let message = hotkey.message(for: action) {
+                            Text(message).foregroundStyle(.red)
+                        }
+                    }
                 }
-                if let error = hotkey.error {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
+                Text("Allow and Deny answer the permission request selected in the open panel. When the panel is closed, either one opens it on the newest request and answers nothing, so you see the command first.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .onDisappear { hotkey.stopRecording() }
     }
 
     private var claudeCodePane: some View {

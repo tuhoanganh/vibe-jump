@@ -13,14 +13,15 @@ enum SettingsRender {
 
     /// `omniRoute` answers the usage fetch, so the Usage pane shows accounts; without it the pane is not set up.
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
-                     accountHover: String? = nil, scrollToEnd: Bool = false, step: Duration = .milliseconds(150)) async -> Shot? {
+                     accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
+                     step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
         if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
         let router = RouterUsagePoller(defaults: defaults, readKey: { _ in omniRoute == nil ? nil : "render-key" },
                                        fetch: { _ in (200, omniRoute ?? Data()) }, onReport: { store.applyRouterReport($0) })
         let window = SettingsView.makeWindow(
-            SettingsView(hotkey: HotkeyManager(), store: store, enginePath: engine.path, eventLog: HookEventLog(),
+            SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
                          defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover)
                 // An offscreen window never becomes key, so draw what a key window shows.
                 .environment(\.controlActiveState, .key))
@@ -144,6 +145,15 @@ extension SelfTest {
                 let size = shot.window.frame.size
                 print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
             }
+        }
+
+        SettingsPane.shortcuts.store(in: defaults)
+        for dark in [false, true] {
+            guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark, hotkey: shortcutsFixture(defaults)),
+                  let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+            let name = "render-settings-shortcuts-mixed\(dark ? "-dark" : "").png"
+            try? data.write(to: dir.appendingPathComponent(name))
+            print("wrote \(name)")
         }
 
         let now = Date()

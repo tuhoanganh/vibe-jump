@@ -6,7 +6,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let engine = Engine.resolve()
     private lazy var store = SessionStore(engine: engine, defaults: defaults)
-    private let hotkey = HotkeyManager()
+    private lazy var hotkey = HotkeyManager(defaults: defaults)
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
@@ -85,11 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.eventLog.tunnels = phases
         }
 
-        hotkey.onTrigger = { [weak self] in
-            MainActor.assumeIsolated { self?.togglePanel() }
-        }
-        // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkey.
-        if Self.supportDirOverride == nil { hotkey.register() }
+        hotkey.onTrigger = { [weak self] action in self?.hotkeyPressed(action) }
+        // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkeys.
+        if Self.supportDirOverride == nil { hotkey.start() }
         store.theme = PanelTheme(defaults: defaults)
         store.start()
         routerPoller.start()
@@ -138,6 +136,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func togglePanel() {
         if popover.isShown { closePanel() } else { showPanel() }
+    }
+
+    private func hotkeyPressed(_ action: HotkeyAction) {
+        let outcome = HotkeyRoute.decide(action, store.hotkeyContext(shown: popover.isShown))
+        AppLog.write("hotkey \(action.rawValue) -> \(outcome.logLabel)")
+        switch outcome {
+        case .toggle: togglePanel()
+        case .jump(let card):
+            if store.jump(to: card) { return }
+            showPanel()
+            store.selectCard(card)
+        case .openPanel: showPanel()
+        case .answer(let key, let decision): store.answer(key, decision)
+        case .reveal(let key): showPanel(attention: key)
+        case .ignore: break
+        }
     }
 
     private func showPanel(attention: SessionKey? = nil, timed: Bool = false) {
