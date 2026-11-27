@@ -508,6 +508,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appliedLook = look
         button.attributedTitle = look.attributedTitle()
         menuBarGlyph?.show(look.glyph)
-        AppLog.write("menu bar \(look.glyph)\(look.title)")
+        AppLog.write("menu bar \(look.glyph) \(look.title)")
     }
 }
