@@ -6,71 +6,116 @@ extension SelfTest {
         checkAttentionPolicy()
         checkFirstMouse()
         await checkAttentionStore()
+        await checkNotificationsPane()
+    }
+
+    private static func checkNotificationsPane() async {
+        let suite = "local.vibejump.selftest.notifications.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SettingsPane.notifications.store(in: defaults)
+        let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-notifications-\(getpid()).json")
+        guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, step: .milliseconds(60)) else {
+            check("the Notifications pane renders", false, "no bitmap")
+            return
+        }
+        let lines = recognizedText(shot.content)
+        func count(_ text: String) -> Int { lines.filter { $0.contains(text) }.count }
+        check("the Notifications pane has a row for each event", AttentionTrigger.allCases.allSatisfy { count($0.title) == 1 }, "\(lines)")
+        check("each event row has an Open panel checkbox", count("Open panel") == AttentionTrigger.allCases.count, "\(lines)")
+        check("the rows show the default sounds", count("Glass") == 2 && count("Hero") == 1 && count("None") == 1, "\(lines)")
+        check("the close delay picker stays on the pane", count("Close the panel after the pointer leaves it") == 1, "\(lines)")
     }
 
     private static func checkAttentionPolicy() {
         let key = SessionKey(host: SessionKey.local, sessionId: "s")
+        let situations: [(name: String, shown: Bool, auto: Bool, asking: Bool)] = [
+            ("closed", false, false, false), ("closed, ask held", false, false, true), ("auto-opened", true, true, false),
+            ("auto-opened, ask held", true, true, true), ("opened by hand", true, false, false), ("opened by hand, ask held", true, false, true),
+        ]
+        let askPanels: [AttentionAction] = [.open(select: key, timed: false), .open(select: key, timed: false), .select(key, timed: false),
+                                            .select(key, timed: false), .none, .none]
+        let turnEndPanels: [AttentionAction] = [.open(select: key, timed: true), .open(select: key, timed: true), .select(key, timed: true),
+                                                .none, .none, .none]
+        let pick = SystemSound.all.first { $0 != .glass && $0 != .hero }
+        for trigger in AttentionTrigger.allCases {
+            var wrong: [String] = []
+            for opens in [true, false] {
+                for sound in [pick, nil] {
+                    var policy = AttentionPolicy()
+                    policy[trigger] = AttentionReaction(opensPanel: opens, sound: sound)
+                    for (index, situation) in situations.enumerated() {
+                        let panel = opens ? ([.permission, .question].contains(trigger) ? askPanels : turnEndPanels)[index] : .none
+                        let got = policy.decide(.raised(trigger, key), shown: situation.shown, auto: situation.auto, asking: situation.asking)
+                        if got != AttentionDecision(panel: panel, sound: sound) { wrong.append("open=\(opens) sound=\(sound?.name ?? "none") \(situation.name): \(got)") }
+                    }
+                }
+            }
+            check("\(trigger.title) opens the panel and plays its sound as its row says, in every panel state", wrong.isEmpty, "\(wrong)")
+        }
+
+        var permissionOff = AttentionPolicy()
+        permissionOff[.permission] = AttentionReaction(opensPanel: false, sound: nil)
+        check("one row's settings leave the other rows alone",
+              permissionOff.decide(.raised(.question, key), shown: false, auto: false, asking: false) == AttentionDecision(panel: .open(select: key, timed: false), sound: .glass)
+              && permissionOff.decide(.raised(.finished, key), shown: false, auto: false, asking: false) == AttentionDecision(panel: .open(select: key, timed: true), sound: .hero))
+
         let on = AttentionPolicy()
-        var askOff = on, doneOff = on, soundsOff = on, allOff = on
-        askOff.openOnAsk = false
-        doneOff.openOnDone = false
-        soundsOff.soundOnAsk = false
-        soundsOff.soundOnDone = false
-        allOff.openOnAsk = false
-        allOff.openOnDone = false
-        func panel(_ policy: AttentionPolicy, _ event: AttentionEvent, shown: Bool, auto: Bool, asking: Bool = false) -> AttentionAction {
-            policy.decide(event, shown: shown, auto: auto, asking: asking).panel
-        }
-        check("a held ask with the panel closed opens it on that session", panel(on, .held(key), shown: false, auto: false) == .open(select: key, timed: false))
-        check("a held ask with the setting off does nothing", panel(askOff, .held(key), shown: false, auto: false) == .none)
-        check("a held ask with a manually opened panel does nothing", panel(on, .held(key), shown: true, auto: false) == .none)
-        check("a held ask with an auto-opened panel only selects its card", panel(on, .held(key), shown: true, auto: true) == .select(key, timed: false))
-        check("the last ask going away closes an auto-opened panel", panel(on, .emptied, shown: true, auto: true) == .close)
-        check("the last ask going away leaves a manually opened panel", panel(on, .emptied, shown: true, auto: false) == .none)
-        check("the last ask going away with the panel closed does nothing", panel(on, .emptied, shown: false, auto: false) == .none && panel(on, .emptied, shown: false, auto: true) == .none)
+        func panel(_ event: AttentionEvent, shown: Bool, auto: Bool) -> AttentionAction { on.decide(event, shown: shown, auto: auto, asking: false).panel }
+        check("the last ask going away closes an auto-opened panel", panel(.emptied, shown: true, auto: true) == .close)
+        check("the last ask going away leaves a manually opened panel", panel(.emptied, shown: true, auto: false) == .none)
+        check("the last ask going away with the panel closed does nothing", panel(.emptied, shown: false, auto: false) == .none && panel(.emptied, shown: false, auto: true) == .none)
+        check("the last ask going away plays nothing", on.decide(.emptied, shown: true, auto: true, asking: false).sound == nil)
 
-        check("a finished turn with the panel closed opens it on that session, timed", panel(on, .finished(key), shown: false, auto: false) == .open(select: key, timed: true))
-        check("a finished turn with the open setting off does nothing", panel(doneOff, .finished(key), shown: false, auto: false) == .none)
-        check("a finished turn with an auto-opened panel selects its card, timed", panel(on, .finished(key), shown: true, auto: true) == .select(key, timed: true))
-        check("a finished turn with an auto-opened panel and an ask held does nothing", panel(on, .finished(key), shown: true, auto: true, asking: true) == .none)
-        check("a finished turn with a manually opened panel does nothing", panel(on, .finished(key), shown: true, auto: false) == .none)
-        check("a finished turn with the panel closed opens it even while an ask is held", panel(on, .finished(key), shown: false, auto: false, asking: true) == .open(select: key, timed: true))
-        check("the open settings are independent", panel(askOff, .finished(key), shown: false, auto: false) == .open(select: key, timed: true)
-              && panel(doneOff, .held(key), shown: false, auto: false) == .open(select: key, timed: false))
-
-        func sound(_ policy: AttentionPolicy, _ event: AttentionEvent) -> AttentionSound? {
-            policy.decide(event, shown: false, auto: false, asking: false).sound
-        }
-        check("a held ask plays the ask sound", sound(on, .held(key)) == .ask)
-        check("a finished turn plays the done sound", sound(on, .finished(key)) == .done)
-        check("the last ask going away plays nothing", sound(on, .emptied) == nil)
-        check("each sound setting off silences only its own event", sound(soundsOff, .held(key)) == nil && sound(soundsOff, .finished(key)) == nil)
-        var askSoundOff = on, doneSoundOff = on
-        askSoundOff.soundOnAsk = false
-        doneSoundOff.soundOnDone = false
-        check("turning one sound off keeps the other", sound(askSoundOff, .held(key)) == nil && sound(askSoundOff, .finished(key)) == .done
-              && sound(doneSoundOff, .finished(key)) == nil && sound(doneSoundOff, .held(key)) == .ask)
-        check("a sound plays with the panel setting off and does not open it",
-              allOff.decide(.held(key), shown: false, auto: false, asking: false) == AttentionDecision(panel: .none, sound: .ask)
-              && allOff.decide(.finished(key), shown: false, auto: false, asking: false) == AttentionDecision(panel: .none, sound: .done))
+        check("the sound list is the system sounds by name, sorted, with Glass and Hero",
+              SystemSound.all.contains(.glass) && SystemSound.all.contains(.hero) && SystemSound.all.map(\.name) == SystemSound.all.map(\.name).sorted()
+              && SystemSound.all.allSatisfy { !$0.name.contains(".") }, "\(SystemSound.all.map(\.name))")
+        check("every listed sound loads", SystemSound.all.allSatisfy { NSSound(named: $0.name) != nil })
 
         let suite = "local.vibejump.selftest-\(getpid())"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         defer { defaults.removePersistentDomain(forName: suite) }
-        let unset = AttentionPolicy(defaults: defaults)
-        check("all four settings default to on", unset.openOnAsk && unset.openOnDone && unset.soundOnAsk && unset.soundOnDone)
-        let keys = [AttentionPolicy.openOnAskKey, AttentionPolicy.openOnDoneKey, AttentionPolicy.soundOnAskKey, AttentionPolicy.soundOnDoneKey]
-        let fields: [KeyPath<AttentionPolicy, Bool>] = [\.openOnAsk, \.openOnDone, \.soundOnAsk, \.soundOnDone]
-        var independent = true
-        for (index, key) in keys.enumerated() {
-            defaults.set(false, forKey: key)
-            let policy = AttentionPolicy(defaults: defaults)
-            independent = independent && fields.indices.allSatisfy { policy[keyPath: fields[$0]] == ($0 != index) }
-            defaults.removeObject(forKey: key)
+        let quiet = AttentionReaction(opensPanel: false, sound: nil)
+        let expectedDefaults: [AttentionTrigger: AttentionReaction] = [
+            .permission: AttentionReaction(opensPanel: true, sound: .glass), .question: AttentionReaction(opensPanel: true, sound: .glass),
+            .finished: AttentionReaction(opensPanel: true, sound: .hero), .failed: quiet,
+        ]
+        func rows(_ policy: AttentionPolicy) -> [AttentionTrigger: AttentionReaction] {
+            Dictionary(uniqueKeysWithValues: AttentionTrigger.allCases.map { ($0, policy[$0]) })
         }
-        check("each setting follows its own stored value", independent)
-        check("the old stored key still drives the ask open setting", AttentionPolicy.openOnAskKey == "openPanelOnPermission"
-              && { defaults.set(false, forKey: "openPanelOnPermission"); return !AttentionPolicy(defaults: defaults).openOnAsk }())
+        check("with nothing stored, asks open with Glass, Finished opens with Hero and Failed stays quiet",
+              rows(AttentionPolicy()) == expectedDefaults && rows(AttentionPolicy(defaults: defaults)) == expectedDefaults, "\(rows(AttentionPolicy(defaults: defaults)))")
+
+        var edited = AttentionPolicy()
+        edited[.failed] = AttentionReaction(opensPanel: true, sound: pick)
+        edited[.permission] = quiet
+        AttentionTrigger.allCases.forEach { edited.save($0, to: defaults) }
+        check("a saved row reads back, None included", rows(AttentionPolicy(defaults: defaults)) == rows(edited), "\(rows(AttentionPolicy(defaults: defaults)))")
+        for trigger in AttentionTrigger.allCases { defaults.set("NoSuchSound", forKey: trigger.soundKey) }
+        check("an unknown stored sound falls back to the row's default sound",
+              AttentionTrigger.allCases.allSatisfy { AttentionPolicy(defaults: defaults)[$0].sound == expectedDefaults[$0]?.sound })
+        defaults.removePersistentDomain(forName: suite)
+
+        let legacy = ["openPanelOnPermission", "soundOnAsk", "openPanelOnDone", "soundOnDone"]
+        var migrationWrong: [String] = []
+        for combination in 0..<81 {
+            let stored: [Bool?] = legacy.indices.map { [nil, true, false][(combination / Int(pow(3.0, Double($0)))) % 3] }
+            for (name, value) in zip(legacy, stored) { if let value { defaults.set(value, forKey: name) } }
+            let (openAsk, soundAsk, openDone, soundDone) = (stored[0] ?? true, stored[1] ?? true, stored[2] ?? true, stored[3] ?? true)
+            let expected: [AttentionTrigger: AttentionReaction] = [
+                .permission: AttentionReaction(opensPanel: openAsk, sound: soundAsk ? .glass : nil),
+                .question: AttentionReaction(opensPanel: openAsk, sound: soundAsk ? .glass : nil),
+                .finished: AttentionReaction(opensPanel: openDone, sound: soundDone ? .hero : nil), .failed: quiet,
+            ]
+            AttentionPolicy.migrateLegacy(in: defaults)
+            let once = rows(AttentionPolicy(defaults: defaults))
+            let again = AttentionPolicy.migrateLegacy(in: defaults)
+            if once != expected || legacy.contains(where: { defaults.object(forKey: $0) != nil }) || !again.isEmpty || rows(AttentionPolicy(defaults: defaults)) != once {
+                migrationWrong.append("\(stored): \(once)")
+            }
+            defaults.removePersistentDomain(forName: suite)
+        }
+        check("every combination of the four old switches migrates once into the table and the old keys are gone", migrationWrong.isEmpty, "\(migrationWrong.prefix(3))")
     }
 
     private static func checkFirstMouse() {
@@ -120,6 +165,7 @@ extension SelfTest {
 
         let first = await ask("a1")
         check("a real PermissionRequest fires one open request selecting its session", actions == [.open(select: key("a1"), timed: false)], "\(actions)")
+        check("a held permission request is raised as a permission request", events == [.raised(.permission, key("a1"))], "\(events)")
         let second = await ask("a2")
         check("a second ask while the panel is shown fires no second open and selects its card", opens() == 1 && actions.last == .select(key("a2"), timed: false), "\(actions)")
         first.killCurl()
@@ -140,12 +186,14 @@ extension SelfTest {
                                 body: body("PermissionRequest", session: "a4", tool: "AskUserQuestion",
                                            input: ["questions": [["question": "Pick?", "options": [["label": "Yes"], ["label": "No"]]]]]))
         _ = await waitFor { store.held[key("a4")] != nil }
+        check("a held AskUserQuestion is raised as a question", events.last == .raised(.question, key("a4")), "\(events)")
         check("a held AskUserQuestion fires one open request selecting its session", opens() == opensBefore + 1 && actions.last == .open(select: key("a4"), timed: false) && shown, "\(actions)")
         store.answer(key("a4"), choices: [.options(["No"])])
         _ = await waitFor { question.finished }
         check("answering a held question closes the panel it opened", await waitFor { closes() == closesBefore + 1 } && !shown, "\(actions)")
 
-        func finishes(_ session: String) -> Int { events.filter { $0 == .finished(key(session)) }.count }
+        func finishes(_ session: String) -> Int { events.filter { $0 == .raised(.finished, key(session)) }.count }
+        func failures(_ session: String) -> Int { events.filter { $0 == .raised(.failed, key(session)) }.count }
         func post(_ event: String, _ session: String) async {
             let call = HookCall(command: HookInstaller.command, home: home, body: body(event, session: session))
             _ = await waitFor(seconds: 5) { call.finished }
@@ -164,7 +212,19 @@ extension SelfTest {
         await prompt("d1")
         await stop("d1")
         check("a prompt then a Stop again fires a second finished event", await waitFor { finishes("d1") == 2 }, "\(events)")
-        check("the Stop path fires no held or emptied", !events[eventsBefore...].contains { if case .finished = $0 { false } else { true } }, "\(events)")
+        check("the Stop path fires no held or emptied", !events[eventsBefore...].contains { $0 != .raised(.finished, key("d1")) }, "\(events)")
+
+        let actionsBefore = actions.count
+        await prompt("f1")
+        await post("StopFailure", "f1")
+        check("a real StopFailure fires exactly one failed event for its session", await waitFor { failures("f1") == 1 } && finishes("f1") == 0, "\(events)")
+        check("a failed turn with the default row leaves the panel alone", actions.count == actionsBefore + 1 && actions.last == AttentionAction.none, "\(actions)")
+        await post("StopFailure", "f1")
+        try? await Task.sleep(for: .milliseconds(200))
+        check("a second StopFailure while failed fires no more", failures("f1") == 1, "\(events)")
+        await prompt("f1")
+        await post("StopFailure", "f1")
+        check("a prompt then a StopFailure again fires a second failed event", await waitFor { failures("f1") == 2 }, "\(events)")
 
         let loaded = await loadedStore(Engine(path: ProcessInfo.processInfo.environment["VIBE_JUMP_ENGINE"] ?? ""))
         let request = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("ls")])), suggestions: []), pane: "%3")

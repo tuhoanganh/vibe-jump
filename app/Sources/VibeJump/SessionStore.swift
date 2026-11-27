@@ -143,7 +143,10 @@ final class SessionStore: ObservableObject {
         if let after = live.records[key]?.work { logWork(key, before, after) }
         releaseStale()
         log(change)
-        if let change, change.new.isDone, !change.old.isDone { onAttention(.finished(change.key)) }
+        if let change {
+            if change.new.isDone, !change.old.isDone { onAttention(.raised(.finished, change.key)) }
+            if change.new.isFailed, !change.old.isFailed { onAttention(.raised(.failed, change.key)) }
+        }
     }
 
     func applyStatusline(_ post: StatuslinePost) {
@@ -195,7 +198,7 @@ final class SessionStore: ObservableObject {
                 release(key, reason: "replaced")
                 held[key] = HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, continuation: continuation)
                 AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(tool.name)")
-                onAttention(.held(key))
+                onAttention(.raised(prompt.isPermission ? .permission : .question, key))
             }
         } onCancel: {
             Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed) }

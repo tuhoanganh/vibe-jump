@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] report in
         self?.store.applyRouterReport(report)
     }
-    private var sounds: [AttentionSound: NSSound] = [:]
+    private let sounds = SoundPlayer()
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
     private var anchorWindow: NSWindow?
@@ -92,7 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.theme = PanelTheme(defaults: defaults)
         store.start()
         routerPoller.start()
-        preloadSounds()
+        let migrated = AttentionPolicy.migrateLegacy(in: defaults)
+        if !migrated.isEmpty { AppLog.write("settings migrated \(migrated.joined(separator: ","))") }
+        let policy = AttentionPolicy(defaults: defaults)
+        sounds.preload(AttentionTrigger.allCases.compactMap { policy[$0].sound })
         startHookServer()
         HookInstaller.upgradeIfStale(supportDir: supportDir, isTestInstance: Self.supportDirOverride != nil)
 
@@ -235,34 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if event == .emptied { AppLog.write("panel stays shown=\(popover.isShown) auto=\(panelAutoOpened)") }
         }
         // The sound goes last so the panel never waits on audio.
-        if let sound = decision.sound { play(sound) }
-    }
-
-    // The first play in a process pays the audio device start, so it is paid here and not on the first real alert.
-    private func preloadSounds() {
-        for sound in AttentionSound.allCases { sounds[sound] = NSSound(named: NSSound.Name(sound.rawValue)) }
-        guard let warm = sounds[.done] else { return }
-        DispatchQueue.main.async {
-            let volume = warm.volume
-            warm.volume = 0
-            let started = DispatchTime.now()
-            warm.play()
-            warm.stop()
-            warm.volume = volume
-            AppLog.write("sound warm-up ms=\(Self.milliseconds(since: started))")
-        }
-    }
-
-    private func play(_ sound: AttentionSound) {
-        let started = DispatchTime.now()
-        let cached = sounds[sound]
-        if cached?.isPlaying == true { cached?.stop() }
-        let played = cached?.play() ?? false
-        AppLog.write("sound \(sound) \(sound.rawValue) played=\(played) ms=\(Self.milliseconds(since: started))")
-    }
-
-    private static func milliseconds(since start: DispatchTime) -> Int {
-        Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+        if let sound = decision.sound, case .raised(let trigger, _) = event { sounds.play(sound, for: trigger.rawValue) }
     }
 
     private func armHoverClose(_ timed: Bool) {
@@ -521,7 +497,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let window = SettingsView.makeWindow(
                 SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
                              useNewPort: { [weak self] in self?.useNewHookPort() },
-                             settingsFile: HookInstaller.userSettingsFile))
+                             settingsFile: HookInstaller.userSettingsFile,
+                             previewSound: { [weak self] in self?.sounds.play($0, for: "preview") }))
             window.title = "VibeJump Settings"
             window.isReleasedWhenClosed = false
             window.center()

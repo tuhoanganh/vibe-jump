@@ -1,15 +1,45 @@
 import AppKit
 import SwiftUI
 
-enum AttentionEvent: Equatable {
-    case held(SessionKey)
-    case finished(SessionKey)
-    case emptied
+/// A row of the Notifications table: something a session does that can open the panel or play a sound.
+enum AttentionTrigger: String, CaseIterable, Identifiable {
+    case permission, question, finished, failed
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .permission: "Permission request"
+        case .question: "Question"
+        case .finished: "Finished"
+        case .failed: "Failed"
+        }
+    }
+
+    /// An ask waits for an answer, so its panel is never closed on a timer, and a turn that ends never takes the panel from it.
+    var isAsk: Bool { self == .permission || self == .question }
+
+    var defaultReaction: AttentionReaction {
+        switch self {
+        case .permission, .question: AttentionReaction(opensPanel: true, sound: .glass)
+        case .finished: AttentionReaction(opensPanel: true, sound: .hero)
+        case .failed: AttentionReaction(opensPanel: false, sound: nil)
+        }
+    }
+
+    var openKey: String { "attention.\(rawValue).open" }
+    /// The sound's name, or an empty string for no sound.
+    var soundKey: String { "attention.\(rawValue).sound" }
 }
 
-enum AttentionSound: String, CaseIterable {
-    case ask = "Glass"
-    case done = "Hero"
+struct AttentionReaction: Equatable {
+    var opensPanel: Bool
+    var sound: SystemSound?
+}
+
+enum AttentionEvent: Equatable {
+    case raised(AttentionTrigger, SessionKey)
+    case emptied
 }
 
 enum AttentionAction: Equatable {
@@ -21,51 +51,81 @@ enum AttentionAction: Equatable {
 
 struct AttentionDecision: Equatable {
     var panel: AttentionAction
-    var sound: AttentionSound?
+    var sound: SystemSound?
 }
 
 struct AttentionPolicy {
-    static let openOnAskKey = "openPanelOnPermission"
-    static let openOnDoneKey = "openPanelOnDone"
-    static let soundOnAskKey = "soundOnAsk"
-    static let soundOnDoneKey = "soundOnDone"
     static let closeDelayKey = "panelCloseDelay"
     static let closeDelays: [TimeInterval] = [3, 6, 10, 20, 30]
     static let defaultCloseDelay: TimeInterval = 6
 
-    var openOnAsk = true
-    var openOnDone = true
-    var soundOnAsk = true
-    var soundOnDone = true
+    private var reactions = Dictionary(uniqueKeysWithValues: AttentionTrigger.allCases.map { ($0, $0.defaultReaction) })
     var closeDelay = defaultCloseDelay
 
     init() {}
 
+    /// A stored sound that is not on this Mac falls back to the trigger's default.
     init(defaults: UserDefaults) {
-        func flag(_ key: String) -> Bool { defaults.object(forKey: key) as? Bool ?? true }
-        openOnAsk = flag(Self.openOnAskKey)
-        openOnDone = flag(Self.openOnDoneKey)
-        soundOnAsk = flag(Self.soundOnAskKey)
-        soundOnDone = flag(Self.soundOnDoneKey)
+        for trigger in AttentionTrigger.allCases {
+            if let open = defaults.object(forKey: trigger.openKey) as? Bool { self[trigger].opensPanel = open }
+            if let name = defaults.string(forKey: trigger.soundKey) {
+                self[trigger].sound = name.isEmpty ? nil : SystemSound(named: name) ?? trigger.defaultReaction.sound
+            }
+        }
         let stored = defaults.double(forKey: Self.closeDelayKey)
         closeDelay = Self.closeDelays.contains(stored) ? stored : Self.defaultCloseDelay
     }
 
+    subscript(trigger: AttentionTrigger) -> AttentionReaction {
+        get { reactions[trigger] ?? trigger.defaultReaction }
+        set { reactions[trigger] = newValue }
+    }
+
+    func save(_ trigger: AttentionTrigger, to defaults: UserDefaults) {
+        defaults.set(self[trigger].opensPanel, forKey: trigger.openKey)
+        defaults.set(self[trigger].sound?.name ?? "", forKey: trigger.soundKey)
+    }
+
+    /// Moves the four S2.5 switches into the table once and removes them. Returns the keys it moved.
+    @discardableResult
+    static func migrateLegacy(in defaults: UserDefaults) -> [String] {
+        let moves: [(key: String, triggers: [AttentionTrigger], isSound: Bool)] = [
+            ("openPanelOnPermission", [.permission, .question], false),
+            ("soundOnAsk", [.permission, .question], true),
+            ("openPanelOnDone", [.finished], false),
+            ("soundOnDone", [.finished], true),
+        ]
+        var moved: [String] = []
+        for move in moves {
+            guard let on = defaults.object(forKey: move.key) as? Bool else { continue }
+            for trigger in move.triggers {
+                if !move.isSound {
+                    defaults.set(on, forKey: trigger.openKey)
+                } else if !on {
+                    defaults.set("", forKey: trigger.soundKey)
+                }
+            }
+            defaults.removeObject(forKey: move.key)
+            moved.append(move.key)
+        }
+        return moved
+    }
+
     func decide(_ event: AttentionEvent, shown: Bool, auto: Bool, asking: Bool) -> AttentionDecision {
-        switch event {
-        case .held(let key):
-            let sound = soundOnAsk ? AttentionSound.ask : nil
-            guard openOnAsk else { return AttentionDecision(panel: .none, sound: sound) }
-            if !shown { return AttentionDecision(panel: .open(select: key, timed: false), sound: sound) }
-            return AttentionDecision(panel: auto ? .select(key, timed: false) : .none, sound: sound)
-        case .finished(let key):
-            let sound = soundOnDone ? AttentionSound.done : nil
-            guard openOnDone else { return AttentionDecision(panel: .none, sound: sound) }
-            if !shown { return AttentionDecision(panel: .open(select: key, timed: true), sound: sound) }
-            return AttentionDecision(panel: auto && !asking ? .select(key, timed: true) : .none, sound: sound)
-        case .emptied:
+        guard case .raised(let trigger, let key) = event else {
             return AttentionDecision(panel: shown && auto ? .close : .none, sound: nil)
         }
+        let reaction = self[trigger]
+        let timed = !trigger.isAsk
+        let panel: AttentionAction
+        if !reaction.opensPanel {
+            panel = .none
+        } else if !shown {
+            panel = .open(select: key, timed: timed)
+        } else {
+            panel = auto && (trigger.isAsk || !asking) ? .select(key, timed: timed) : .none
+        }
+        return AttentionDecision(panel: panel, sound: reaction.sound)
     }
 }
 

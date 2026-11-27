@@ -137,7 +137,7 @@ extension SelfTest {
 
         for pane in SettingsPane.allCases {
             pane.store(in: defaults)
-            for dark in [false, true] where !dark || pane == .general {
+            for dark in [false, true] where !dark || pane == .general || pane == .notifications {
                 guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark),
                       let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
                 let name = "render-settings-\(pane.rawValue)\(dark ? "-dark" : "").png"

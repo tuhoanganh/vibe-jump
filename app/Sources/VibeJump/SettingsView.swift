@@ -14,6 +14,7 @@ struct SettingsView: View {
     let settingsFile: URL
     /// Shows the rename pencil on this account, as the pointer would. For renders.
     var accountHover: String?
+    var previewSound: (SystemSound) -> Void = { _ in }
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
     @State private var hookBackup: String?
@@ -123,7 +124,6 @@ struct SettingsView: View {
         case .appearance: appearancePane
         case .sessions: sessionsPane
         case .notifications: notificationsPane
-        case .sound: soundPane
         case .shortcuts: shortcutsPane
         case .claudeCode: claudeCodePane
         case .usage: usagePane
@@ -179,9 +179,27 @@ struct SettingsView: View {
 
     private var notificationsPane: some View {
         Form {
-            Section("Opening") {
-                Toggle("Open the panel when a session asks for permission or asks a question", isOn: policyBinding(\.openOnAsk, AttentionPolicy.openOnAskKey))
-                Toggle("Open the panel when a session finishes", isOn: policyBinding(\.openOnDone, AttentionPolicy.openOnDoneKey))
+            Section {
+                ForEach(AttentionTrigger.allCases) { trigger in
+                    LabeledContent(trigger.title) {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.three) {
+                            Toggle("Open panel", isOn: reactionBinding(trigger, \.opensPanel)).toggleStyle(.checkbox)
+                            Picker("Sound", selection: soundBinding(trigger)) {
+                                Text("None").tag(SystemSound?.none)
+                                Divider()
+                                ForEach(SystemSound.all, id: \.self) { Text($0.name).tag(SystemSound?.some($0)) }
+                            }
+                            .labelsHidden()
+                            .frame(width: 120, alignment: .trailing)
+                        }
+                    }
+                }
+            } header: {
+                Text("Events")
+            } footer: {
+                Text("A sound plays even when the panel stays closed.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section("Closing") {
                 Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
@@ -192,15 +210,6 @@ struct SettingsView: View {
                 }
                 Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var soundPane: some View {
-        Form {
-            Section("Sounds") {
-                Toggle("Play a sound when a session asks for permission or asks a question", isOn: policyBinding(\.soundOnAsk, AttentionPolicy.soundOnAskKey))
-                Toggle("Play a sound when a session finishes", isOn: policyBinding(\.soundOnDone, AttentionPolicy.soundOnDoneKey))
             }
         }
     }
@@ -319,10 +328,19 @@ struct SettingsView: View {
         }
     }
 
-    private func policyBinding(_ path: WritableKeyPath<AttentionPolicy, Bool>, _ key: String) -> Binding<Bool> {
-        Binding(get: { policy[keyPath: path] }, set: {
-            policy[keyPath: path] = $0
-            defaults.set($0, forKey: key)
+    private func reactionBinding<T>(_ trigger: AttentionTrigger, _ path: WritableKeyPath<AttentionReaction, T>) -> Binding<T> {
+        Binding(get: { policy[trigger][keyPath: path] }, set: {
+            policy[trigger][keyPath: path] = $0
+            policy.save(trigger, to: defaults)
+        })
+    }
+
+    /// Picking a sound plays it once.
+    private func soundBinding(_ trigger: AttentionTrigger) -> Binding<SystemSound?> {
+        let stored = reactionBinding(trigger, \.sound)
+        return Binding(get: { stored.wrappedValue }, set: { sound in
+            stored.wrappedValue = sound
+            if let sound { previewSound(sound) }
         })
     }
 

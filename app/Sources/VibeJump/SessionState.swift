@@ -121,6 +121,8 @@ enum SessionPhase: Equatable {
 
     var isDone: Bool { if case .done = self { true } else { false } }
 
+    var isFailed: Bool { if case .failed = self { true } else { false } }
+
     func prompt(for tool: ToolCall) -> HeldPrompt? {
         switch self {
         case .needsPermission(let ask) where ask.tool == tool && tool.name != "AskUserQuestion":

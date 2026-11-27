@@ -269,7 +269,7 @@ extension SelfTest {
     }
 
     /// The text a reader sees in the bitmap.
-    private static func recognizedText(_ rep: NSBitmapImageRep) -> [String] {
+    static func recognizedText(_ rep: NSBitmapImageRep) -> [String] {
         guard let image = rep.cgImage else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
