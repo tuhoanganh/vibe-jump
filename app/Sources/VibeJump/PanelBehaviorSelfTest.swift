@@ -100,7 +100,6 @@ extension SelfTest {
               } } })
     }
 
-    /// AppKit makes a popover shown from a status item the key window even while another app is in front, which is what took the user's typing.
     private static func checkAutoOpenFocus(_ engine: Engine) async {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item) }

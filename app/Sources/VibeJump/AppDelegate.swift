@@ -167,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
-        // AppKit closes a transient popover when the app goes inactive, and an auto-open gives up the key status that show takes.
+        // AppKit closes a transient popover when the app goes inactive, and an auto-open deactivates the app right after show.
         popover.behavior = attention == nil ? .transient : .applicationDefined
         let (anchorView, anchorRect) = popoverAnchor(for: button)
         (attention == nil ? PanelFocus.take : .leave).show(popover, relativeTo: anchorRect, of: anchorView)
