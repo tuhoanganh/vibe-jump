@@ -5,6 +5,7 @@ import SwiftUI
 extension SelfTest {
     static func checkTheme(_ engine: Engine) async {
         checkThemePersistence()
+        checkNativeQuietTokens()
         await checkThemeFontWeight()
         await checkThemeRender(engine)
     }
@@ -36,6 +37,68 @@ extension SelfTest {
 
         let empty = UserDefaults(suiteName: "local.vibejump.selftest.theme.empty.\(UUID().uuidString)")!
         check("a missing value falls back to the default", PanelTheme(defaults: empty) == PanelTheme())
+    }
+
+    private static func resolved(_ color: NSColor, dark: Bool) -> NSColor? {
+        var out: NSColor?
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance { out = color.usingColorSpace(.sRGB) }
+        return out
+    }
+
+    private static func contrast(_ color: NSColor?, on background: NSColor) -> Double {
+        func linear(_ v: CGFloat) -> Double {
+            let v = Double(v)
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ c: NSColor) -> Double {
+            0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+        }
+        guard let color else { return 0 }
+        let a = luminance(color), b = luminance(background)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    private static func checkNativeQuietTokens() {
+        check("the accent picker offers System, Blue, Purple and Graphite only", ThemeAccent.allCases == [.system, .blue, .purple, .graphite],
+              "\(ThemeAccent.allCases.map(\.rawValue))")
+        let suite = "local.vibejump.selftest.accent.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var kept = PanelTheme()
+        kept.textSize = .large
+        kept.save(to: defaults)
+        for removed in ["pink", "red", "orange", "yellow", "green"] {
+            defaults.set(removed, forKey: PanelTheme.Key.accent)
+            let theme = PanelTheme(defaults: defaults)
+            check("a stored \(removed) accent falls back to System and keeps the other settings", theme.accent == .system && theme.textSize == .large,
+                  "\(theme.accent.rawValue) \(theme.textSize.rawValue)")
+        }
+
+        let lightMaterial = NSColor(hex: 0xECECEC), darkMaterial = NSColor(hex: 0x282828)
+        for state in IndicatorState.allCases where state != .idle {
+            let light = resolved(state.textColor, dark: false), dark = resolved(state.textColor, dark: true)
+            let differ = zip([light?.redComponent, light?.greenComponent, light?.blueComponent], [dark?.redComponent, dark?.greenComponent, dark?.blueComponent])
+                .contains { a, b in abs((a ?? 0) - (b ?? 0)) > 0.05 }
+            check("the \(state) text color resolves differently in light and dark", light != nil && dark != nil && differ,
+                  "light \(String(describing: light)) dark \(String(describing: dark))")
+            let onLight = contrast(light, on: lightMaterial), onDark = contrast(dark, on: darkMaterial)
+            check("the \(state) word reads at 4.5 to 1 or better on both materials", onLight >= 4.5 && onDark >= 4.5,
+                  String(format: "light %.2f dark %.2f", onLight, onDark))
+        }
+        check("the glyph keeps its own bright amber, apart from the written word",
+              resolved(IndicatorState.waiting.color, dark: false) != resolved(IndicatorState.waiting.textColor, dark: false))
+
+        check("an IPv4 or IPv6 literal is an address", HostAddress.isLiteral("192.0.2.10") && HostAddress.isLiteral("2001:db8::1"))
+        check("a project, a custom name and This Mac are not addresses",
+              !HostAddress.isLiteral("my-project") && !HostAddress.isLiteral("Build box") && !HostAddress.isLiteral(SessionKey.localLabel)
+              && !HostAddress.isLiteral("192.0.2"))
+
+        func pillHeight(_ size: ThemeTextSize) -> CGFloat {
+            NSHostingView(rootView: Pill(text: "tmux").environment(\.panelTheme, PanelTheme(textSize: size))).fittingSize.height
+        }
+        let standard = pillHeight(.standard), larger = pillHeight(.larger)
+        check("a pill is 16 points tall at the standard text size and grows with the text size", abs(standard - 16) <= 1 && larger > standard,
+              "standard \(standard), larger \(larger)")
     }
 
     /// A done card with a reply, a working card with tasks, and a held permission card, filtered to just those three.
@@ -175,11 +238,11 @@ extension SelfTest {
         largeRoomy.textSize = .large
         largeRoomy.density = .roomy
         var smallCompact = PanelTheme()
-        smallCompact.accent = .orange
+        smallCompact.accent = .graphite
         smallCompact.textSize = .small
         smallCompact.density = .compact
 
-        for (name, theme) in [("theme-default", PanelTheme()), ("theme-large-roomy-purple", largeRoomy), ("theme-small-compact-orange", smallCompact)] {
+        for (name, theme) in [("theme-default", PanelTheme()), ("theme-large-roomy-purple", largeRoomy), ("theme-small-compact-graphite", smallCompact)] {
             let store = await themeStore(engine)
             defer { release(store) }
             store.theme = theme

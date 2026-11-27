@@ -157,6 +157,8 @@ struct SettingsView: View {
                 Picker("Density", selection: themeBinding(\.density)) {
                     ForEach(ThemeDensity.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                Text("Red, orange, yellow and green are left out of the accent colors because the panel uses them for error, waiting and done.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }

@@ -269,8 +269,8 @@ enum ReplyMarkdown {
 
 /// One attributed string for the whole reply, so a selection can run across every block. Table cells are TextKit 1 table blocks.
 enum ReplyText {
-    private static let baseBody = NSFont.preferredFont(forTextStyle: .callout).pointSize
-    private static let baseCode = NSFont.preferredFont(forTextStyle: .caption1).pointSize
+    private static let baseBody = TypeRole.body.size
+    private static let baseCode = TypeRole.code.size
     private static let baseTitle3 = NSFont.preferredFont(forTextStyle: .title3).pointSize
     private static let baseHeadline = NSFont.preferredFont(forTextStyle: .headline).pointSize
 
@@ -321,16 +321,18 @@ enum ReplyText {
                 for (r, cells) in ([header] + rows).enumerated() {
                     for (c, cell) in cells.enumerated() {
                         let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
-                        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
-                        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
-                        block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .minY)
-                        block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .maxY)
-                        if r == 0 { block.backgroundColor = faded(.labelColor, 0.08) }
+                        block.setWidth(0, type: .absoluteValueType, for: .padding, edge: .minX)
+                        block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxX)
+                        block.setWidth(r == 0 ? 4 : 5, type: .absoluteValueType, for: .padding, edge: .minY)
+                        block.setWidth(r == 0 ? 4 : 5, type: .absoluteValueType, for: .padding, edge: .maxY)
                         if r < rows.count {
                             block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
                             block.setBorderColor(.separatorColor, for: .maxY)
                         }
-                        append(inline(cell, body: body, weight: r == 0 ? .semibold : .regular), to: out, style: style(in: block))
+                        let content = r == 0
+                            ? inline(cell, body: body - 2, weight: .semibold, color: .secondaryLabelColor)
+                            : inline(cell, body: body - 1)
+                        append(content, to: out, style: style(in: block))
                     }
                 }
             case .quote(let text):
@@ -416,7 +418,7 @@ enum ReplyText {
         }
     }
 
-    /// Text draws at `size`, which defaults to `body`. Code always draws at `body`, so a heading's code matches the paragraphs around it.
+    /// Text draws at `size`, which defaults to `body`. Code always draws a step under `body`, so a heading's code matches the paragraphs around it.
     static func inline(_ raw: String, body: CGFloat = baseBody, size: CGFloat? = nil, weight: NSFont.Weight = .regular,
                        color: NSColor = .labelColor) -> NSAttributedString {
         let size = size ?? body
@@ -426,8 +428,8 @@ enum ReplyText {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
             if intent.contains(.code) {
-                attributes[.font] = NSFont.monospacedSystemFont(ofSize: body, weight: weight)
-                attributes[.backgroundColor] = faded(.labelColor, 0.1)
+                attributes[.font] = NSFont.monospacedSystemFont(ofSize: body - 1.5, weight: weight)
+                attributes[.backgroundColor] = NSColor.quaternaryLabelColor
             } else {
                 var font = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .bold : weight)
                 if intent.contains(.emphasized) { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? font }

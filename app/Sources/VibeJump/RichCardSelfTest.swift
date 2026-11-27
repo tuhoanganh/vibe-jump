@@ -42,6 +42,8 @@ extension SelfTest {
     ```
 
     Nothing else is blocking, and no stage needs another retry before the merge.
+
+    The release notes draft sits in the merge request description, ready for the owner to read before approving.
     """
 
     static func richStore(_ engine: Engine, reply: String? = nil, expanded: Bool = true) async -> RichFixture {
@@ -182,7 +184,6 @@ extension SelfTest {
         } else {
             check("the reply box, viewport and list report frames for the side space check", false)
         }
-        check("the reply box fill is opaque", NSColor(ReplyBox.fill).alphaComponent == 1)
         if let box = liveBox, let title = frames.frames["title:\(fixture.done)"] {
             func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
                 guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }

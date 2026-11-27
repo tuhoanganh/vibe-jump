@@ -128,11 +128,16 @@ extension SessionCard {
 
     /// A custom name replaces the whole title. Otherwise the title names the project, or the host when the project heads the group.
     func title(_ grouping: Grouping) -> String {
-        if let customTitle { return customTitle }
+        let parts = titleParts(grouping)
+        return parts.prefix.map { "\($0) · \(parts.name)" } ?? parts.name
+    }
+
+    func titleParts(_ grouping: Grouping) -> (prefix: String?, name: String) {
+        if let customTitle { return (nil, customTitle) }
         let prefix = switch grouping {
         case .host: project
         case .project: hostLabel
         }
-        return prefix.isEmpty || prefix == name ? name : "\(prefix) · \(name)"
+        return (prefix.isEmpty || prefix == name ? nil : prefix, name)
     }
 }

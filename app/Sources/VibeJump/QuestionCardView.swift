@@ -82,37 +82,40 @@ private struct OptionRow: View {
         return text
     }
 
+    /// A raised neutral row with a hairline, the same in a selected or unselected card. Only a picked option takes the accent.
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text("\(number)")
-                    .themeFont(.caption, weight: .semibold, monospacedDigit: true)
-                    .foregroundStyle(picked ? Color.white : Color.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(picked ? theme.accent.color : Color.primary.opacity(0.08)))
+                    .font(TypeRole.secondary.font(scale: theme.textSize.scale).weight(.medium).monospacedDigit())
+                    .foregroundStyle(picked ? Color.white : Ink.secondary)
+                    .frame(width: 18, height: 18)
+                    .background(RoundedRectangle(cornerRadius: Radius.chip).fill(picked ? theme.accent.color : Ink.quaternary))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.label)
-                        .themeFont(.body, weight: picked ? .semibold : .regular)
+                        .textRole(.body)
+                        .fontWeight(picked ? .semibold : .regular)
                         .lineLimit(2)
                     if let detail {
                         Text(detail)
-                            .themeFont(.caption)
-                            .foregroundStyle(.secondary)
+                            .textRole(.secondary)
+                            .foregroundStyle(Ink.secondary)
                             .lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if multi {
                     Image(systemName: picked ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(picked ? theme.accent.color : Color.secondary)
+                        .foregroundStyle(picked ? theme.accent.color : Ink.secondary)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(picked ? theme.accent.color.opacity(0.16) : Color.primary.opacity(hovering ? 0.10 : 0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(picked ? theme.accent.color : Color.primary.opacity(hovering ? 0.25 : 0.10), lineWidth: picked ? 1.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7 * theme.density.spacing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Radius.card).fill(Ink.raised))
+            .background(RoundedRectangle(cornerRadius: Radius.card).fill(hovering ? Ink.quaternary : .clear))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(picked ? theme.accent.color : Ink.separator, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.primary)
@@ -129,6 +132,7 @@ struct QuestionPrompt: View {
     @State private var box = WindowBox()
     @FocusState private var focused: Bool
     @Environment(\.questionDraftSeed) private var seed
+    @Environment(\.panelTheme) private var theme
 
     init(ask: QuestionAsk, onTyping: @escaping (Bool) -> Void, onSubmit: @escaping ([QuestionChoice]) -> Void) {
         self.ask = ask
@@ -143,25 +147,18 @@ struct QuestionPrompt: View {
         let question = ask.questions[draft.page]
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                if let header = question.header, !header.isEmpty {
-                    Text(header)
-                        .themeFont(.caption2, weight: .medium)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(.quaternary))
-                        .foregroundStyle(.secondary)
-                }
+                if let header = question.header, !header.isEmpty { Pill(text: header) }
                 if draft.count > 1 {
                     Text("\(draft.page + 1) of \(draft.count)")
-                        .themeFont(.caption2, monospacedDigit: true)
-                        .foregroundStyle(.secondary)
+                        .textRole(.meta)
+                        .foregroundStyle(Ink.secondary)
                 }
             }
             Text(question.question)
-                .themeFont(.callout, weight: .semibold)
+                .textRole(.title)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 ForEach(question.options.indices, id: \.self) { option(question, $0) }
             }
             field
@@ -188,8 +185,12 @@ struct QuestionPrompt: View {
 
     private var field: some View {
         TextField("Or type your own answer", text: Binding(get: { draft.text[draft.page] }, set: { draft.setText($0) }))
-            .textFieldStyle(.roundedBorder)
-            .controlSize(.regular)
+            .textFieldStyle(.plain)
+            .textRole(.body)
+            .padding(.horizontal, Space.two)
+            .padding(.vertical, Space.one)
+            .background(RoundedRectangle(cornerRadius: Radius.control).fill(Ink.field))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(focused ? theme.accent.color : Ink.separator, lineWidth: 1))
             .focused($focused)
             .onSubmit {
                 if draft.confirm() { submit() } else { focused = false }

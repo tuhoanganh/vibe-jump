@@ -35,3 +35,18 @@ enum Pulse {
     static let period = 1.3
     static let low = 0.4
 }
+
+extension IndicatorState {
+    /// A status written as a word or a value. Light takes a darker shade, because amber and green fall below 4.5 to 1 on the light material.
+    var textColor: NSColor {
+        switch self {
+        case .idle: .secondaryLabelColor
+        case .thinking: .appearance(light: NSColor(hex: 0x8944AB), dark: NSColor(hex: 0xDA8FFF))
+        case .working: .appearance(light: NSColor(hex: 0x0040DD), dark: NSColor(hex: 0x409CFF))
+        case .waiting: .appearance(light: NSColor(hex: 0x8A5700), dark: NSColor(hex: 0xFFBF29))
+        case .done: .appearance(light: NSColor(hex: 0x1E7A35), dark: NSColor(hex: 0x30D158))
+        case .error: .appearance(light: NSColor(hex: 0xD70015), dark: NSColor(hex: 0xFF6961))
+        case .compacting: .appearance(light: NSColor(hex: 0x0071A4), dark: NSColor(hex: 0x70D7FF))
+        }
+    }
+}

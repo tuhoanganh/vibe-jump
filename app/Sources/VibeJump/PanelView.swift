@@ -109,7 +109,7 @@ private struct SessionListPane: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Filter sessions…", text: $store.query)
                 .textFieldStyle(.plain)
-                .themeFont(size: 14)
+                .textRole(.body)
                 .focused($searchFocused)
             if !store.query.isEmpty {
                 Button { store.query = "" } label: {
@@ -319,15 +319,15 @@ private struct HostHeader: View {
                 field.frame(maxWidth: 220)
             } else {
                 Text(group.label)
-                    .themeFont(.caption, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(.secondary)
+                    .textRole(HostAddress.isLiteral(group.label) ? .sectionMono : .section)
+                    .foregroundStyle(Ink.secondary)
             }
             if !group.reachable {
                 Label("unreachable", systemImage: "wifi.slash")
-                    .themeFont(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .textRole(.secondary)
+                    .foregroundStyle(Ink.tertiary)
             } else if group.cards.isEmpty && group.key != SessionKey.local {
-                Text("no sessions").themeFont(.caption2).foregroundStyle(.tertiary)
+                Text("no sessions").textRole(.secondary).foregroundStyle(Ink.tertiary)
             }
             if let tunnel = group.tunnel { TunnelBadge(phase: tunnel) }
             Spacer(minLength: 8)
@@ -370,8 +370,8 @@ private struct ProjectHeader: View {
     var body: some View {
         HStack {
             Text(label)
-                .themeFont(.caption, weight: .semibold, design: .monospaced)
-                .foregroundStyle(.secondary)
+                .textRole(.section)
+                .foregroundStyle(Ink.secondary)
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -447,29 +447,30 @@ private struct TunnelBadge: View {
         return f
     }()
 
-    private var look: (color: Color, label: String, help: String) {
+    private var look: (state: IndicatorState, label: String, help: String) {
         switch phase {
-        case .up(let port): (.green, "tunnel", "Hook tunnel up, VM port \(port)")
-        case .connecting: (.orange, "connecting", "Hook tunnel connecting")
+        case .up(let port): (.done, "tunnel", "Hook tunnel up, VM port \(port)")
+        case .connecting: (.waiting, "connecting", "Hook tunnel connecting")
         case .down(let reason, let retryAt):
-            (.red, "tunnel down", "\(reason)\nRetrying at \(Self.clock.string(from: retryAt))")
+            (.error, "tunnel down", "\(reason)\nRetrying at \(Self.clock.string(from: retryAt))")
         }
     }
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(look.color).frame(width: 6, height: 6)
-            Text(look.label).themeFont(.caption2).foregroundStyle(.secondary)
+            Circle().fill(Color(nsColor: look.state.color)).frame(width: 6, height: 6)
+            Text(look.label).textRole(.secondary).foregroundStyle(Ink.secondary)
         }
         .help(look.help)
     }
 }
 
 private extension CardStatus {
-    var labelColor: Color {
+    /// Only a status that wants the user is written in its color.
+    var asksAttention: Bool {
         switch self {
-        case .permission, .question, .error, .waiting: Color(nsColor: tint)
-        default: .secondary
+        case .permission, .question, .error, .waiting: true
+        default: false
         }
     }
 }
@@ -531,9 +532,9 @@ private struct AgeText: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             Text(shortAge(since: since, now: context.date))
-                .themeFont(.caption, monospacedDigit: true)
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 30, alignment: .trailing)
+                .textRole(.meta)
+                .foregroundStyle(Ink.secondary)
+                .frame(minWidth: 22, alignment: .trailing)
         }
     }
 }
@@ -567,15 +568,12 @@ private struct CompactCardRow: View {
             if let field = rename {
                 field.frame(maxWidth: 260)
             } else {
-                Text(card.title(grouping))
-                    .themeFont(size: 13, weight: .medium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                CardTitle(card: card, grouping: grouping)
                     .reportFrame("compact-title:\(card.id)")
             }
             Spacer(minLength: 4)
             Group {
-                if let text = card.targetBadge { Badge(text: text) }
+                if let text = card.targetBadge { Pill(text: text) }
                 if isPending { PendingSpinner() }
                 if card.canExpand {
                     ExpandButton(isExpanded: false, action: onToggleExpand).reportFrame("compact-expand:\(card.id)")
@@ -596,18 +594,37 @@ private struct CompactCardRow: View {
     }
 }
 
-private struct Badge: View {
-    let text: String
+/// In project grouping an address prefix drops to SF Mono 11, so the session name leads.
+private struct CardTitle: View {
+    let card: SessionCard
+    let grouping: Grouping
+
+    @Environment(\.panelTheme) private var theme
 
     var body: some View {
-        Text(text)
-            .themeFont(size: 11, weight: .semibold)
+        let parts = card.titleParts(grouping)
+        let scale = theme.textSize.scale
+        let title = if let prefix = parts.prefix, grouping == .project, HostAddress.isLiteral(prefix) {
+            Text(prefix + " · ").font(TypeRole.code.font(scale: scale)).foregroundStyle(Ink.secondary)
+                + Text(parts.name).font(TypeRole.title.font(scale: scale))
+        } else {
+            Text(card.title(grouping)).font(TypeRole.title.font(scale: scale))
+        }
+        title
             .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.1)))
-            .foregroundStyle(.secondary)
+            .truncationMode(.middle)
+    }
+}
+
+/// A neutral fill and a 3 pt accent rail. Nothing inside the card changes color.
+private struct SelectionFill: View {
+    let accent: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Radius.card)
+            .fill(Ink.selection)
+            .overlay(alignment: .leading) { Rectangle().fill(accent).frame(width: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card))
     }
 }
 
@@ -645,7 +662,7 @@ private struct SessionCardView: View {
                     PromptLine(prompt: prompt).padding(.leading, inset)
                 }
                 preview
-                    .themeFont(.callout)
+                    .textRole(.secondary)
                     .lineLimit(1)
                     .padding(.leading, inset)
                 heldPrompt
@@ -655,10 +672,7 @@ private struct SessionCardView: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion ? .subviews : .all)
             .padding(.horizontal, 10)
             .padding(.vertical, 6 * theme.density.spacing)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? theme.accent.color.opacity(0.18) : .clear)
-            )
+            .background { if isSelected { SelectionFill(accent: theme.accent.color) } }
             .id(CardHeader(id: card.id))
             if showsWork {
                 WorkSections(work: card.work, cardId: card.id)
@@ -683,24 +697,14 @@ private struct SessionCardView: View {
             if let field = rename {
                 field.frame(maxWidth: 260)
             } else {
-                Text(card.title(grouping))
-                    .themeFont(size: 14, weight: .bold)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                CardTitle(card: card, grouping: grouping)
                     .reportFrame("title:\(card.id)")
             }
             Spacer(minLength: 4)
             Group {
-                if let text = card.modelBadge { Badge(text: text).reportFrame("badge-model:\(card.id)") }
-                if let text = card.targetBadge { Badge(text: text).reportFrame("badge-target:\(card.id)") }
-                if card.session?.attached == true {
-                    Text("attached")
-                        .themeFont(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(.quaternary))
-                        .foregroundStyle(.secondary)
-                }
+                if let text = card.modelBadge { Pill(text: text).reportFrame("badge-model:\(card.id)") }
+                if let text = card.targetBadge { Pill(text: text).reportFrame("badge-target:\(card.id)") }
+                if card.session?.attached == true { Pill(text: "attached") }
                 if isPending { PendingSpinner() }
                 if card.canExpand {
                     ExpandButton(isExpanded: isExpanded, action: onToggleExpand).reportFrame("expand:\(card.id)")
@@ -721,12 +725,12 @@ private struct SessionCardView: View {
     @ViewBuilder private var preview: some View {
         if card.heldPrompt == nil, let reply = card.reply {
             Text(reply)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ink.secondary)
                 .help(reply)
                 .reportFrame("reply")
         } else if card.heldPrompt == nil, card.status.pulses, let activity = card.work.activity {
             Text(activity)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ink.secondary)
                 .help(activity)
                 .reportFrame("activity:\(card.id)")
         } else {
@@ -744,8 +748,8 @@ private struct SessionCardView: View {
         case .permission(let preview)?:
             HStack(spacing: 6) {
                 Text(preview)
-                    .themeFont(.caption, design: .monospaced)
-                    .foregroundStyle(.secondary)
+                    .textRole(.code)
+                    .foregroundStyle(Ink.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -765,12 +769,17 @@ private struct SessionCardView: View {
         HStack(spacing: 4) {
             if !card.status.label.isEmpty {
                 Text(card.status.label)
-                    .foregroundStyle(card.status.labelColor)
+                    .fontWeight(card.status.asksAttention ? .medium : .regular)
+                    .foregroundStyle(card.status.asksAttention ? Color(nsColor: card.status.indicator.textColor) : Ink.secondary)
                     .fixedSize()
             }
+            if !card.status.label.isEmpty && !card.shortCwd.isEmpty {
+                Text("·").foregroundStyle(Ink.secondary)
+            }
             if !card.shortCwd.isEmpty {
-                Text(card.status.label.isEmpty ? card.shortCwd : "· \(card.shortCwd)")
-                    .foregroundStyle(.secondary)
+                Text(card.shortCwd)
+                    .textRole(.code)
+                    .foregroundStyle(Ink.secondary)
                     .truncationMode(.head)
             }
             if card.status.label.isEmpty && card.shortCwd.isEmpty { Text(" ") }
@@ -783,8 +792,8 @@ private struct FooterView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("↵ attach   ⌘N new   ⌘⌫ end   ⌘R refresh")
-                .foregroundStyle(.tertiary)
+            Self.keys
+                .foregroundStyle(Ink.secondary)
                 .lineLimit(1)
             if store.archivedCount > 0 {
                 Button("\(store.archivedCount) archived · Show") { store.unarchiveAll() }
@@ -798,15 +807,21 @@ private struct FooterView: View {
             if let snapshot = store.snapshot {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(updatedText(snapshot.generatedAt, now: context.date))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                        .foregroundStyle(Ink.secondary)
                 }
             }
         }
-        .themeFont(.caption2)
+        .textRole(.meta)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
     }
+
+    private static let keys = [("↵", "attach"), ("⌘N", "new"), ("⌘⌫", "end"), ("⌘R", "refresh")]
+        .enumerated()
+        .reduce(Text("")) { text, entry in
+            let (index, (key, word)) = entry
+            return text + Text(index == 0 ? "" : "   ") + Text(key).fontWeight(.semibold).foregroundStyle(Ink.label) + Text(" \(word)")
+        }
 
     private func updatedText(_ date: Date, now: Date) -> String {
         let s = max(0, Int(now.timeIntervalSince(date)))
