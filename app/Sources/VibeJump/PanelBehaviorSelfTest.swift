@@ -6,6 +6,8 @@ extension SelfTest {
         checkPromptText()
         await checkPromptOnStore(engine)
         checkHoverClose()
+        checkOutsideClick()
+        checkOutsideClickWindows()
         checkCloseDelaySetting()
         await checkExpansion(engine)
     }
@@ -79,6 +81,53 @@ extension SelfTest {
         check("the first sample inside reports an entry", hover.sample(inside: true, at: at(1)) && hover.closeTime == nil)
         check("repeated samples inside add nothing and report no new entry", !hover.sample(inside: true, at: at(1.5)) && hover.crossings.count == 1)
         check("a sample outside after being inside records the exit", !hover.sample(inside: false, at: at(4)) && hover.closeTime == at(10))
+    }
+
+    private static func checkOutsideClick() {
+        func elsewhere(auto: Bool, touched: Bool, asking: Bool) -> OutsideClick {
+            OutsideClick.decide(onStatusItem: false, autoOpened: auto, touched: touched, asking: asking)
+        }
+        check("a click outside a panel opened by hand closes it", elsewhere(auto: false, touched: false, asking: false) == .close)
+        check("a click outside a panel opened by hand closes it even with an ask held", elsewhere(auto: false, touched: false, asking: true) == .close)
+        check("a click outside an untouched auto-opened done panel closes it", elsewhere(auto: true, touched: false, asking: false) == .close)
+        check("a click outside a touched auto-opened panel closes it", elsewhere(auto: true, touched: true, asking: false) == .close && elsewhere(auto: true, touched: true, asking: true) == .close)
+        check("a click outside an untouched auto-opened ask keeps it for the answer", elsewhere(auto: true, touched: false, asking: true) == .keepForHeldAsk)
+        let flags = [false, true]
+        check("a click on the status item never closes the panel itself, so the toggle runs once",
+              flags.allSatisfy { auto in flags.allSatisfy { touched in flags.allSatisfy { asking in
+                  OutsideClick.decide(onStatusItem: true, autoOpened: auto, touched: touched, asking: asking) == .keepForStatusItem
+              } } })
+    }
+
+    private static func checkOutsideClickWindows() {
+        final class Box: NSViewController {
+            override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80)) }
+        }
+        func popover(on view: NSView) -> NSPopover {
+            let popover = NSPopover()
+            popover.animates = false
+            popover.contentViewController = Box()
+            popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+            return popover
+        }
+        func offscreen(_ x: CGFloat) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: x, y: -10_000, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFrontRegardless()
+            return window
+        }
+        let anchor = offscreen(-10_000), other = offscreen(-9_000)
+        let panel = popover(on: anchor.contentView!)
+        let nested = popover(on: panel.contentViewController!.view)
+        defer { nested.close(); panel.close(); anchor.orderOut(nil); other.orderOut(nil) }
+        guard let panelWindow = panel.contentViewController?.view.window, let nestedWindow = nested.contentViewController?.view.window else {
+            check("the outside-click fixture shows a panel and a nested popover", false)
+            return
+        }
+        check("a click in the panel counts as inside", OutsideClick.isPanel(panelWindow, panel: panelWindow))
+        check("a click in a popover shown from the panel counts as inside", OutsideClick.isPanel(nestedWindow, panel: panelWindow))
+        check("a click in another window of the app counts as outside", !OutsideClick.isPanel(other, panel: panelWindow))
+        check("a click on the panel's anchor counts as outside", !OutsideClick.isPanel(anchor, panel: panelWindow))
     }
 
     private static func checkCloseDelaySetting() {

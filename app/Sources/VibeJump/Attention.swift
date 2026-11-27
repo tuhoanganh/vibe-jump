@@ -95,6 +95,24 @@ struct HoverClose {
     }
 }
 
+/// What a mouse-down outside the panel does. The status item toggles the panel on its own, and an ask that opened the panel by itself waits for its answer until the user touches the panel.
+enum OutsideClick: String {
+    case close
+    case keepForStatusItem = "keep(status item)"
+    case keepForHeldAsk = "keep(held ask)"
+
+    static func decide(onStatusItem: Bool, autoOpened: Bool, touched: Bool, asking: Bool) -> OutsideClick {
+        if onStatusItem { return .keepForStatusItem }
+        if autoOpened, !touched, asking { return .keepForHeldAsk }
+        return .close
+    }
+
+    /// A popover shown from inside the panel is a child window of the panel's window.
+    static func isPanel(_ window: NSWindow, panel: NSWindow?) -> Bool {
+        sequence(first: window, next: \.parent).contains { $0 === panel }
+    }
+}
+
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

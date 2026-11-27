@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var settingsWindow: NSWindow?
     private var keyMonitor: Any?
     private var mouseMonitor: Any?
+    private var outsideMonitor: Any?
     private var panelTouched = false
     private var panelAutoOpened = false
     private var hoverClose: HoverClose?
@@ -347,6 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         keyMonitor = nil
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
+        if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+        outsideMonitor = nil
         popover.contentViewController = nil
         panelFrameObservers.forEach(NotificationCenter.default.removeObserver)
         panelFrameObservers = []
@@ -366,10 +369,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return consumed ? nil : event
         }
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            if let self, event.window === self.popover.contentViewController?.view.window { self.touchPanel() }
+        let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown) { [weak self] event in
+            guard let self, let window = event.window else { return event }
+            if OutsideClick.isPanel(window, panel: self.popover.contentViewController?.view.window) {
+                self.touchPanel()
+            } else {
+                self.outsideClick(onStatusItem: window === self.statusItem?.button?.window)
+            }
             return event
         }
+        if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor) }
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown) { [weak self] _ in
+            self?.outsideClick(onStatusItem: false)
+        }
+    }
+
+    private func outsideClick(onStatusItem: Bool) {
+        guard popover.isShown else { return }
+        let decision = OutsideClick.decide(onStatusItem: onStatusItem, autoOpened: panelAutoOpened, touched: panelTouched, asking: !store.held.isEmpty)
+        AppLog.write("panel outside click -> \(decision.rawValue)")
+        if decision == .close { closePanel() }
     }
 
     private func touchPanel() {
