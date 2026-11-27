@@ -8,6 +8,7 @@ extension SelfTest {
         checkHoverClose()
         checkOutsideClick()
         checkOutsideClickWindows()
+        await checkAutoOpenFocus(engine)
         checkCloseDelaySetting()
         await checkExpansion(engine)
     }
@@ -97,6 +98,26 @@ extension SelfTest {
               flags.allSatisfy { auto in flags.allSatisfy { touched in flags.allSatisfy { asking in
                   OutsideClick.decide(onStatusItem: true, autoOpened: auto, touched: touched, asking: asking) == .keepForStatusItem
               } } })
+    }
+
+    /// AppKit makes a popover shown from a status item the key window even while another app is in front, which is what took the user's typing.
+    private static func checkAutoOpenFocus(_ engine: Engine) async {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        guard let button = item.button else { return check("a status item gives the panel a button to open from", false) }
+        button.title = "VJ"
+        let popover = NSPopover()
+        popover.behavior = .applicationDefined
+        popover.animates = false
+        popover.contentViewController = FirstMouseHostingController(rootView: PanelView(store: await loadedStore(engine)))
+        defer { popover.close() }
+        if NSApp.isActive { NSApp.deactivate() }
+        check("the focus check starts with another app in front", !NSApp.isActive)
+        PanelFocus.leave.show(popover, relativeTo: button.bounds, of: button)
+        let window = popover.contentViewController?.view.window
+        check("an auto-opened panel shows from the status item", popover.isShown && window != nil)
+        check("an auto-opened panel does not become the key window", window?.isKeyWindow == false, "first responder \(String(describing: window?.firstResponder))")
+        check("an auto-opened panel leaves the app inactive", !NSApp.isActive)
     }
 
     private static func checkOutsideClickWindows() {

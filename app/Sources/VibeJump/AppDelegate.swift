@@ -167,18 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
-        // AppKit closes a transient popover when the app goes inactive, and the first show in a process briefly activates it.
+        // AppKit closes a transient popover when the app goes inactive, and an auto-open gives up the key status that show takes.
         popover.behavior = attention == nil ? .transient : .applicationDefined
         let (anchorView, anchorRect) = popoverAnchor(for: button)
-        popover.show(relativeTo: anchorRect, of: anchorView, preferredEdge: .minY)
+        (attention == nil ? PanelFocus.take : .leave).show(popover, relativeTo: anchorRect, of: anchorView)
         observePanelFrame(anchorView: anchorView)
         let key = popover.contentViewController?.view.window?.isKeyWindow ?? false
         AppLog.write("panel shown active=\(NSApp.isActive) key=\(key)")
         if let attention {
             AppLog.write("panel auto-open \(attention.host) \(attention.sessionId.prefix(8))\(timed ? " timed" : "")")
-        } else {
-            NSApp.activate()
-            popover.contentViewController?.view.window?.makeKey()
         }
         store.setPanelVisible(true)
         installKeyMonitor()
