@@ -99,6 +99,8 @@ It keeps `~/.claude/settings.json.vibejump-*.bak` and, on the VMs, `*.vibe-jump.
 
 `./uninstall.sh --list-targets` prints the processes it would stop. It stops none.
 
+The app does steps 2 to 5. If the installed app is older than this script, the script never runs it. It builds the app from this repo, uses that build, then deletes the build. Without `swift`, or if that build fails, it reports the hooks as failed and exits 1. It then keeps `VibeJump.app` and the support files, because `~/.claude/settings.json` still uses them. Run `./install.sh`, then `./uninstall.sh` again.
+
 If a VM is unreachable, the script keeps the engine and the host list, prints that VM's command, and exits 1. The command is `ssh <host> 'sh -s -- --uninstall' < remote-setup.sh`. Run `./uninstall.sh` again later.
 
 `--uninstall-hooks` still removes only the hooks and the statusLine wrapper.

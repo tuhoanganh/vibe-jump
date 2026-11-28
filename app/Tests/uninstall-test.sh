@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Never start the VibeJump app UI with a sandbox HOME: runningboardd faults on its mismatched identity, and the app
 # now refuses (exit 2). The app binary runs here only through --hooks and --uninstall, with the user's own HOME.
+# An app without the VJUninstall marker is a shell stub that only logs, and uninstall.sh must never run it.
 #
 # uninstall.sh end to end in sandbox HOMEs: a stub engine that never runs ssh, a copy of the built app,
 # a stand-in process for the running app, test Keychain items and the test preferences domain. The installed
@@ -10,6 +11,8 @@ setopt noequals
 ROOT="${0:A:h:h:h}"
 BUILT="${1:-$ROOT/app/build/VibeJump.app}"
 [[ -x "$BUILT/Contents/MacOS/VibeJump" ]] || { print "FAIL no built app at $BUILT (run app/build.sh)"; exit 1; }
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :VJUninstall' $BUILT/Contents/Info.plist 2>/dev/null)" == 1 ]] ||
+  { print "FAIL $BUILT has no VJUninstall marker (rebuild with app/build.sh)"; exit 1; }
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 REAL_HOME="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
 REAL_APP_BIN="$REAL_HOME/Applications/VibeJump.app/Contents/MacOS/VibeJump"
@@ -22,7 +25,7 @@ typeset -a started homes
 cleanup() {
   local p h
   for p in $started; do kill $p 2>/dev/null; done
-  for h in $homes; do [[ -e $h/Applications/VibeJump.app ]] && "$LSREGISTER" -u $h/Applications/VibeJump.app; done
+  for h in $homes; do [[ -e $h/Applications/VibeJump.app ]] && "$LSREGISTER" -u $h/Applications/VibeJump.app 2>/dev/null; done
   while security delete-generic-password -s "$SERVICE" >/dev/null 2>&1; do :; done
   defaults delete $DOMAIN >/dev/null 2>&1
   [[ -s $T/domain.plist ]] && defaults import $DOMAIN $T/domain.plist
@@ -72,11 +75,12 @@ print -r -- '#!/bin/sh
 printf "%s\n" "$*" >> "$SSH_LOG"' > $T/bin/ssh
 chmod 755 $T/bin/ssh
 
-# run_uninstall <home>: sets OUT and RC
+# run_uninstall <home> [NAME=value ...]: sets OUT and RC. The default VIBE_JUMP_FRESH_APP names no app, so
+# uninstall.sh never builds into the repo's app/build, which holds $BUILT.
 run_uninstall() {
   OUT="$(env -u VIBE_JUMP_LOG -u VIBE_JUMP_ENGINE -u VIBE_JUMP_CACHE HOME=$1 PATH="$T/bin:$PATH" SSH_LOG=$T/ssh.log \
     VIBE_JUMP_SUPPORT_DIR="$1/Library/Application Support/VibeJump" STUB_LOG=$T/stub.log STUB_FAIL=$T/stub-fail \
-    "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+    VIBE_JUMP_FRESH_APP=$T/no-fresh-app "${@:2}" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
   print -r -- "$OUT" > $T/out-$(( ++runs )).txt
 }
 typeset -i runs=0
@@ -171,6 +175,74 @@ rm $T/stub-fail
 run_uninstall $H2
 assert "B retry exits 0" [ $RC -eq 0 ]
 assert "B retry removes the engine and the host list" gone $H2/.local/bin/vibe-jump $H2/.config/vibe-jump
+
+# stub_app <home> <script> [marker]: an app bundle whose binary is the shell script, with VJUninstall only if asked
+stub_app() {
+  local c=$1/Applications/VibeJump.app/Contents
+  mkdir -p $c/MacOS
+  print -r -- "$2" > $c/MacOS/VibeJump
+  chmod 755 $c/MacOS/VibeJump
+  print -r -- "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+<key>CFBundleIdentifier</key><string>local.vibejump.uninstall-test</string>
+<key>CFBundleExecutable</key><string>VibeJump</string>${3:+
+<key>VJUninstall</key><integer>1</integer>}
+</dict></plist>" > $c/Info.plist
+}
+OLD_APP='#!/bin/sh
+printf "%s\n" "$0 $*" >> '$T/old-app.log
+
+# old_app_home: a home with an app from before --uninstall and the hooks a current app installed; sets H3 and SUP3
+old_app_home() {
+  newhome; H3=$REPLY; SUP3="$H3/Library/Application Support/VibeJump"
+  mkdir -p $H3/.claude "$SUP3"
+  stub_app $H3 "$OLD_APP"
+  cp $T/settings.orig $H3/.claude/settings.json
+  VIBE_JUMP_SUPPORT_DIR="$SUP3" VIBE_JUMP_LOG=$T/cli.log "$BUILT/Contents/MacOS/VibeJump" --hooks install --settings $H3/.claude/settings.json >/dev/null
+  print 'log line' > $H3/Library/Logs/vibe-jump.log
+}
+
+# C. an installed app from before --uninstall, and a fresh build to use in its place
+old_app_home
+assert "C hooks installed" grep -qF "$SUP3/statusline.sh" $H3/.claude/settings.json
+mkdir -p $T/fresh && ditto "$BUILT" $T/fresh/VibeJump.app
+run_uninstall $H3 VIBE_JUMP_FRESH_APP=$T/fresh/VibeJump.app
+assert "C exits 0" [ $RC -eq 0 ]
+assert "C the old app was never run" [ ! -e $T/old-app.log ]
+assert "C reports the fresh build" row "app binary" "fresh build(the installed app predates --uninstall)"
+assert "C the fresh build removed the hooks" rowp "Claude Code hooks" "removed(backup "
+assert "C settings.json equals the pre-install bytes" [ "$(sha $H3/.claude/settings.json)" = "$(sha $T/settings.orig)" ]
+assert "C the old app, the fresh build and the support files are gone" gone $H3/Applications/VibeJump.app $T/fresh/VibeJump.app "$SUP3"
+
+# C2. the same old app, and no swift to build a fresh one
+old_app_home
+mkdir -p $T/noswift
+print -r -- '#!/bin/sh
+echo "$*" >> '$T/swift.log'
+exit 127' > $T/noswift/swift
+chmod 755 $T/noswift/swift
+built_sum=$(sha $BUILT/Contents/MacOS/VibeJump)
+run_uninstall $H3 VIBE_JUMP_FRESH_APP= PATH="$T/noswift:$T/bin:$PATH"
+assert "C2 exits 1" [ $RC -eq 1 ]
+assert "C2 tried to build" [ -s $T/swift.log ]
+assert "C2 the old app was never run" [ ! -e $T/old-app.log ]
+assert "C2 the repo's built app is untouched" [ "$(sha $BUILT/Contents/MacOS/VibeJump)" = "$built_sum" ]
+assert "C2 reports the hooks failed" row "Claude Code hooks" "failed(the installed app predates --uninstall; run ./install.sh, then ./uninstall.sh)"
+assert "C2 keeps the app and the support files" eval 'row "VibeJump.app" "kept(needed to remove the hooks)" && row "support files" "kept(the Claude Code hooks may still use them)" && [ -x $H3/Applications/VibeJump.app/Contents/MacOS/VibeJump ]'
+assert "C2 settings.json still points at an existing statusline.sh" eval 'grep -qF "$SUP3/statusline.sh" $H3/.claude/settings.json && [ -e "$SUP3/statusline.sh" ]'
+assert "C2 removes what the hooks do not need" gone $H3/.local/bin/vibe-jump $H3/.local/share/vibe-jump $H3/Library/Caches/vibe-jump $H3/Library/Logs/vibe-jump.log
+assert "C2 prints the next step" has "$OUT" "Run ./install.sh, then ./uninstall.sh again."
+
+# D. an app with the marker whose --uninstall never exits
+newhome; H4=$REPLY
+stub_app $H4 '#!/bin/bash
+exec -a "$0" sleep 120' marker
+hung=$H4/Applications/VibeJump.app/Contents/MacOS/VibeJump
+run_uninstall $H4
+assert "D stops the app after 30 s" row "app uninstall" "failed(no exit within 30 s; stopped)"
+assert "D the hung app is gone" eval '[ -z "$(pgrep -f "^$hung")" ]'
+assert "D exits 1 and keeps the app" eval '[ $RC -eq 1 ] && [ -x $hung ]'
 
 if [[ -n "${VJ_EVIDENCE_DIR:-}" ]]; then
   mkdir -p "$VJ_EVIDENCE_DIR"

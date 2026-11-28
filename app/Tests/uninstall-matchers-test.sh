@@ -56,6 +56,7 @@ row() { printf '%s\t%s\t%s\n' "$@"; }
   row 900132 1 "/bin/zsh $ENG --list"
   row 900140 1 "$OTHER/Applications/VibeJump.app/Contents/MacOS/VibeJump"
   row 900141 1 "/bin/zsh $OTHER/.local/bin/vibe-jump --tunnel user@192.0.2.10 5004"
+  row 900150 1 "$ROOT/app/build/VibeJump.app/Contents/MacOS/VibeJump --uninstall --settings $H/.claude/settings.json"
 } > "$T/table.tsv"
 { row 1 0 "$APP_BIN"; row $$ 1 "$APP_BIN"; row "$PPID" 1 "$APP_BIN"; } > "$T/self.tsv"
 
@@ -80,6 +81,8 @@ signal_ours mixed TERM 900101 900102 900103 900104 900105 900110 900112 900120 9
 check "signal_ours drops foreign pids and keeps this install's" "0 -TERM 900110 900120 900132" "$rc $(killed)"
 signal_ours gone TERM 999999 900101
 check "signal_ours sends nothing when no pid is ours" "" "$(killed)"
+signal_ours "app uninstall" KILL 900150
+check "signal_ours can stop a fresh build's --uninstall that hangs" "-KILL 900150" "$(killed)"
 PS_FIXTURE="$T/self.tsv" signal_ours self TERM 1 $$ "$PPID"
 check "signal_ours never signals launchd, itself or its parent, whatever their command line" "" "$(killed)"
 
