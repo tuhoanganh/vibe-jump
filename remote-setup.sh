@@ -8,6 +8,8 @@ VJ_VERSION=8
 # (statusline.sh posts the statusLine JSON to the app, then runs the original command, which is kept in
 # statusline.next; statusline.py edits settings.json). Old vibe-jump blocks are replaced.
 # Remove only the hooks, the wrapper and the curl config:  ssh <host> 'sh -s -- --uninstall-hooks' < remote-setup.sh
+# Remove everything (hooks, statusLine wrapper, rc and tmux blocks, ~/.config/vibe-jump), keeping the backups:
+#   ssh <host> 'sh -s -- --uninstall' < remote-setup.sh
 # POSIX sh, no sed -i (works on Linux, macOS, FreeBSD).
 
 # vj_strip <file> <start-marker> <end-marker>: remove the marked block(s); an unterminated
@@ -427,6 +429,49 @@ if [ "${1:-}" = "--uninstall-hooks" ]; then
   fi
   echo "VJ_UNINSTALL_FAIL hooks: $out"
   exit 1
+fi
+
+# vj_unrc <file>: remove our blocks; returns 1 when there were none. When what is left equals the backup
+# plus the newline setup added before its block, the backup's exact bytes go back.
+vj_unrc() {
+  [ -f "$1" ] && grep -q '^# >>> vibe-jump' "$1" || return 1
+  vj_strip "$1" '# >>> vibe-jump cct >>>' '# <<< vibe-jump cct <<<'
+  vj_strip "$1" '# >>> vibe-jump >>>' '# <<< vibe-jump <<<'
+  if [ -s "$1.vibe-jump.bak" ] && [ -n "$(tail -c1 "$1.vibe-jump.bak")" ] && { cat "$1.vibe-jump.bak"; echo; } | cmp -s - "$1"; then
+    cat "$1.vibe-jump.bak" > "$1"
+  fi
+}
+
+# --uninstall: everything setup added, except the backups. ~/.config/vibe-jump stays while the hooks or the
+# statusLine could not be removed, because settings.json may still run the wrapper inside it.
+if [ "${1:-}" = "--uninstall" ]; then
+  rm -f "$VJ_DIR/hook.curlrc"
+  VJ_FAIL=""
+  if command -v python3 >/dev/null 2>&1; then
+    VJ_HOOKS=$(vj_hooks uninstall) || { VJ_FAIL=1; VJ_HOOKS="failed-$(vj_reason "$VJ_HOOKS")"; }
+    VJ_STATUSLINE=$(vj_sl_py | python3 -I - uninstall 2>&1) || { VJ_FAIL=1; VJ_STATUSLINE="failed-$(vj_reason "$VJ_STATUSLINE")"; }
+  elif grep -qsE 'vibe-jump\\?/(hook\.curlrc|statusline\.sh)' "$HOME/.claude/settings.json"; then
+    VJ_FAIL=1; VJ_HOOKS=failed-no-python3; VJ_STATUSLINE=failed-no-python3
+  else
+    VJ_HOOKS=unchanged; VJ_STATUSLINE=unchanged
+  fi
+  VJ_RC=""
+  vj_unrc "$HOME/.bashrc" && VJ_RC="$VJ_RC,.bashrc"
+  vj_unrc "$HOME/.zshrc" && VJ_RC="$VJ_RC,.zshrc"
+  if vj_unrc "$HOME/.tmux.conf"; then
+    VJ_RC="$VJ_RC,.tmux.conf"
+    # setup creates an empty .tmux.conf when there was none, and backs up only one that existed
+    [ -s "$HOME/.tmux.conf" ] || [ -e "$HOME/.tmux.conf.vibe-jump.bak" ] || rm -f "$HOME/.tmux.conf"
+  fi
+  VJ_RC=${VJ_RC#,}
+  if [ -n "$VJ_FAIL" ]; then VJ_DIRST=kept
+  elif [ -e "$VJ_DIR" ]; then
+    if rm -rf "$VJ_DIR"; then VJ_DIRST=removed; else VJ_FAIL=1; VJ_DIRST=failed; fi
+  else VJ_DIRST=absent; fi
+  VJ_FIELDS="hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE rc=${VJ_RC:-unchanged} dir=$VJ_DIRST"
+  if [ -n "$VJ_FAIL" ]; then echo "VJ_UNINSTALL_FAIL $VJ_FIELDS"; exit 1; fi
+  echo "VJ_UNINSTALL_OK $VJ_FIELDS"
+  exit 0
 fi
 
 BASHRC="$HOME/.bashrc"

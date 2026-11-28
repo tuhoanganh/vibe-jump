@@ -103,6 +103,9 @@ elif cmd == "stats":
         len(mine), sum(1 for n, m in EVENTS for g in ev.get(n, []) if g == desired(n, m)), exact, len(hooks) - len(mine)))
 elif cmd == "mk-sl":
     put(path, stringify({"model": "opus", "statusLine": {"type": "command", "command": "/opt/vi/bridge --flag", "padding": 2, "refreshInterval": 5}}))
+elif cmd == "mk-full":
+    put(path, stringify({"model": "opus", "hooks": {k: [v] for k, v in FOREIGN.items()},
+                         "statusLine": {"type": "command", "command": "/opt/vi/bridge --flag", "padding": 2}}))
 elif cmd == "mk-nosl":
     put(path, stringify({"model": "opus"}))
 elif cmd == "mk-slweird":
@@ -462,6 +465,68 @@ run_setup $h
 assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=8" "hooks=changed" "statusline=failed-"
 assert "20 and exits 0" [ $RC -eq 0 ]
 assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
+
+tree_sum() { (cd "$1" && find . -type f -exec shasum -a 256 {} + | sort | shasum -a 256 | cut -d' ' -f1); }
+# evidence <name> <before> <after>: the diff, kept when VJ_EVIDENCE_DIR is set
+evidence() { [[ -n "${VJ_EVIDENCE_DIR:-}" ]] && mkdir -p "$VJ_EVIDENCE_DIR" && diff -u "$2" "$3" > "$VJ_EVIDENCE_DIR/$1.diff"; }
+
+newhome; h=$REPLY; S=$h/.claude/settings.json; mkdir -p $h/.claude $T/orig21
+print -rn -- $'# my bashrc\nexport EDITOR=vi' > $h/.bashrc
+print -r -- 'alias ll="ls -l"' > $h/.zshrc
+print -r -- 'set -g mouse on' > $h/.tmux.conf
+fx mk-full $S
+for f in .bashrc .zshrc .tmux.conf; do cp $h/$f $T/orig21/$f; done; cp $S $T/orig21/settings.json
+run_setup $h
+assert "21 setup ok on a HOME with every file" has "$OUT" "VJ_SETUP_OK" "hooks=changed" "statusline=changed"
+print -r -- 'url = "x"' > $h/.config/vibe-jump/hook.curlrc
+mkdir -p $T/inst21; for f in .bashrc .zshrc .tmux.conf; do cp $h/$f $T/inst21/$f; done; cp $S $T/inst21/settings.json
+backups $h; nb21=$REPLY
+run_setup $h --uninstall
+assert "21 --uninstall reports every part" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed statusline=changed rc=.bashrc,.zshrc,.tmux.conf dir=removed" -a $RC -eq 0 ]
+for f in .bashrc .zshrc .tmux.conf; do
+  assert "21 $f has its original bytes" cmp -s $T/orig21/$f $h/$f
+done
+assert "21 settings.json has its original bytes" cmp -s $T/orig21/settings.json $S
+assert "21 ~/.config/vibe-jump is gone" [ ! -e $h/.config/vibe-jump ]
+assert "21 rc backups kept" [ -s $h/.bashrc.vibe-jump.bak -a -s $h/.zshrc.vibe-jump.bak -a -s $h/.tmux.conf.vibe-jump.bak ]
+backups $h; assert "21 settings backups kept, plus one per uninstall step" [ $REPLY -eq $(( nb21 + 2 )) ]
+for f in .bashrc .zshrc .tmux.conf .claude/settings.json; do
+  evidence vm-${${f:t}#.}-install $T/orig21/${f:t} $T/inst21/${f:t}
+  evidence vm-${${f:t}#.}-after-uninstall $T/orig21/${f:t} $h/$f
+done
+sum21=$(tree_sum $h)
+run_setup $h --uninstall
+assert "21 second --uninstall is unchanged and exits 0" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=unchanged rc=unchanged dir=absent" -a $RC -eq 0 ]
+assert "21 second --uninstall writes nothing" [ "$(tree_sum $h)" = "$sum21" ]
+
+newhome; h=$REPLY; S=$h/.claude/settings.json
+run_setup $h
+run_setup $h --uninstall
+assert "22 --uninstall on a HOME that had no files" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed" -a $RC -eq 0 ]
+assert "22 the .tmux.conf setup created is removed" [ ! -e $h/.tmux.conf ]
+assert "22 .bashrc is left empty next to its empty backup" [ -e $h/.bashrc -a ! -s $h/.bashrc -a -e $h/.bashrc.vibe-jump.bak -a ! -s $h/.bashrc.vibe-jump.bak ]
+assert "22 settings.json is left as {}" [ "$(<$S)" = "{}" ]
+assert "22 ~/.config/vibe-jump is gone" [ ! -e $h/.config/vibe-jump ]
+sum22=$(tree_sum $h)
+run_setup $h --uninstall
+assert "22 second --uninstall is unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=unchanged rc=unchanged dir=absent" -a $RC -eq 0 -a "$(tree_sum $h)" = "$sum22" ]
+
+newhome; h=$REPLY
+run_setup $h --uninstall
+assert "23 --uninstall on a HOME setup never touched changes nothing" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=unchanged rc=unchanged dir=absent" -a $RC -eq 0 -a -z "$(ls -A $h)" ]
+
+newhome; h=$REPLY
+print -r -- 'export A=1' > $h/.bashrc
+run_setup $h
+print -r -- 'export B=2' >> $h/.bashrc
+run_setup $h --uninstall
+assert "24 a line added after setup survives, the block goes" [ "$(<$h/.bashrc)" = $'export A=1\nexport B=2' ]
+
+newhome; h=$REPLY; S=$h/.claude/settings.json
+run_setup $h
+OUT="$(PATH="$T/nopy" HOME="$h" /bin/sh -s -- --uninstall < "$SETUP" 2>&1)"; RC=$?
+assert "25 without python3, hooks still in settings.json fail the uninstall" [ "$OUT" = "VJ_UNINSTALL_FAIL hooks=failed-no-python3 statusline=failed-no-python3 rc=.bashrc,.tmux.conf dir=kept" -a $RC -eq 1 ]
+assert "25 and ~/.config/vibe-jump stays for the statusLine wrapper" [ -e $h/.config/vibe-jump/statusline.sh ]
 
 if (( fails )); then print "$fails FAILED"; exit 1; fi
 print "ALL PASSED"

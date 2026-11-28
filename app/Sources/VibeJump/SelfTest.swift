@@ -92,6 +92,7 @@ enum SelfTest {
         catch { check("engineMissing for absent path", (error as? EngineError) == .engineMissing(path: "/nonexistent/engine"), "\(error)") }
 
         await checkNewSessionKinds(engine)
+        checkForeignHome()
         let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
         await checkSessions(engine, samplesDir: samplesDir)
         await checkHooks(samplesDir: samplesDir)
@@ -143,6 +144,19 @@ extension SelfTest {
             check("newSession against fake engine", false, "\(error)")
         }
         check("form starts on Claude", SessionStore(engine: engine).draft.kind == .claude)
+    }
+
+    static func checkForeignHome() {
+        let real = NSTemporaryDirectory() + "vj-selftest-home-\(getpid())"
+        let link = real + "-link"
+        try? FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        defer { try? FileManager.default.removeItem(atPath: link); try? FileManager.default.removeItem(atPath: real) }
+        check("no HOME is not a foreign home", foreignHome(env: [:], realHome: real) == nil)
+        check("the user's own HOME is not foreign, with a trailing slash or through a symlink",
+              foreignHome(env: ["HOME": real], realHome: real) == nil && foreignHome(env: ["HOME": real + "/"], realHome: real) == nil
+                && foreignHome(env: ["HOME": link], realHome: real) == nil)
+        check("a sandbox HOME is foreign, so the UI refuses to start", foreignHome(env: ["HOME": real + "/sandbox"], realHome: real) == real + "/sandbox")
     }
 }
 

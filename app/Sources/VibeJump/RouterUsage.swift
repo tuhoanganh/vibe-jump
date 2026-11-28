@@ -258,7 +258,9 @@ enum OmniRouteUsage {
 }
 
 enum RouterKeychain {
+    /// A test instance (VIBE_JUMP_SUPPORT_DIR set) keeps its keys apart from the installed app's.
     static let service = "VibeJump OmniRoute API key"
+        + (ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR", default: ""].isEmpty ? "" : " (test)")
 
     private static func query(_ account: String, _ service: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
@@ -287,6 +289,36 @@ enum RouterKeychain {
     static func delete(_ account: String, service: String = RouterKeychain.service) -> Bool {
         let status = SecItemDelete(query(account, service) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// Deletes the keys of every account and returns how many it deleted.
+    static func deleteAll(service: String = RouterKeychain.service) throws(Failure) -> Int {
+        let all: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
+        let before = try count(all)
+        // A file-based keychain deletes only the first match per call.
+        var status = errSecSuccess
+        for _ in 0..<before where status == errSecSuccess { status = SecItemDelete(all as CFDictionary) }
+        let left = try count(all)
+        guard left == 0 else {
+            let cause = status == errSecSuccess || status == errSecItemNotFound ? "" : ", OSStatus \(status)"
+            throw Failure(description: "\(left) of \(before) left\(cause)")
+        }
+        return before
+    }
+
+    private static func count(_ query: [CFString: Any]) throws(Failure) -> Int {
+        var find = query
+        find[kSecMatchLimit] = kSecMatchLimitAll
+        find[kSecReturnAttributes] = true
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(find as CFDictionary, &found)
+        if status == errSecItemNotFound { return 0 }
+        guard status == errSecSuccess else { throw Failure(description: "OSStatus \(status)") }
+        return (found as? [Any])?.count ?? 1
     }
 }
 

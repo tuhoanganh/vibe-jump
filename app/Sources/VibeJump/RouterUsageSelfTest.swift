@@ -340,6 +340,13 @@ extension SelfTest {
         check("keychain save overwrites", RouterKeychain.save("second", account: account, service: service) && RouterKeychain.read(account, service: service) == "second")
         check("keychain items are per account", RouterKeychain.read("http://localhost:2", service: service) == nil)
         check("keychain delete removes the item and tolerates a missing one", RouterKeychain.delete(account, service: service) && RouterKeychain.read(account, service: service) == nil && RouterKeychain.delete(account, service: service))
+
+        let accounts = (1...3).map { "http://localhost:\($0)" }
+        defer { for account in accounts { RouterKeychain.delete(account, service: service) } }
+        check("keychain saves three accounts", accounts.allSatisfy { RouterKeychain.save("key", account: $0, service: service) })
+        check("keychain deleteAll deletes and counts every account", (try? RouterKeychain.deleteAll(service: service)) == 3)
+        check("keychain deleteAll leaves none behind", accounts.allSatisfy { RouterKeychain.read($0, service: service) == nil }
+              && (try? RouterKeychain.deleteAll(service: service)) == 0)
     }
 
     private static func checkRouterPoller() async {

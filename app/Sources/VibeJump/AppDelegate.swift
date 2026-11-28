@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var panelAutoOpened = false
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
-    private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.vibejump.test") ?? .standard
+    private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: AppDelegate.testDefaultsSuite) ?? .standard
+    static let testDefaultsSuite = "local.vibejump.test"
     private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] report in
         self?.store.applyRouterReport(report)
     }
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hookServer: HookServer?
     private var hookConfig: HookServerConfig?
     private var wroteCurlConfig = false
-    private static let supportDirOverride = ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+    static let supportDirOverride = ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
     static let supportDir = AppDelegate.supportDirOverride.map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("VibeJump")
     private let supportDir = AppDelegate.supportDir

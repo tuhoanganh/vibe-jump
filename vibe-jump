@@ -7,6 +7,7 @@
 #   vibe-jump --hosts                      print resolved host list with ssh options (debug)
 #   vibe-jump --tunnel <host> <localPort>  exec a reverse-tunnel ssh to a resolved host (used by the VibeJump app; the app then writes "<vmPort> <token>" on stdin)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
+#   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
 #   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
 #   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
@@ -263,8 +264,27 @@ sync_one() {   # <key> <force 0|1>
   fi
 }
 
+# take_sync_lock <seconds to wait>: sync and --uninstall-remote share one lock, so a background sync never
+# sets up a VM while it is being cleaned
+take_sync_lock() {
+  local lock="$CACHE/sync.lock" mt waited=0
+  mkdir -p "$CACHE" 2>/dev/null
+  until mkdir "$lock" 2>/dev/null; do
+    mt="$(stat -f %m "$lock" 2>/dev/null || print 0)"
+    if (( EPOCHSECONDS - mt > 300 )); then
+      log "sync: stale lock (${$(( EPOCHSECONDS - mt ))}s), removing"
+      rm -rf "$lock"
+      mkdir "$lock" 2>/dev/null && break
+      return 1
+    fi
+    (( waited++ < $1 )) || return 1
+    sleep 1
+  done
+  synclock="$lock"
+}
+
 do_sync() {
-  local force=0 target="" a lock mt k
+  local force=0 target="" a k
   local -a sel
   shift
   for a in "$@"; do
@@ -277,19 +297,7 @@ do_sync() {
     log "sync: invalid target ${(q)target}"; return 1
   fi
   if [[ -z "$VJ_VERSION" ]]; then log "sync: cannot determine VJ_VERSION from ${(q)SETUP}"; return 1; fi
-  mkdir -p "$CACHE" 2>/dev/null
-  lock="$CACHE/sync.lock"
-  if ! mkdir "$lock" 2>/dev/null; then
-    mt="$(stat -f %m "$lock" 2>/dev/null || print 0)"
-    if (( EPOCHSECONDS - mt > 300 )); then
-      log "sync: stale lock (${$(( EPOCHSECONDS - mt ))}s), removing"
-      rm -rf "$lock"
-      mkdir "$lock" 2>/dev/null || { log "sync: cannot take lock"; return 0; }
-    else
-      log "sync: another sync is running, skipping"; return 0
-    fi
-  fi
-  synclock="$lock"
+  take_sync_lock 0 || { log "sync: another sync is running, skipping"; return 0; }
   resolve_hosts
   if [[ -n "$target" ]]; then
     if [[ -n "${hseen[$target]-}" ]]; then sel=("$target"); else log "sync: ${(q)target} is not a known host"; return 1; fi
@@ -307,6 +315,72 @@ do_sync() {
 
 if [[ "${1:-}" == --sync ]]; then
   do_sync "$@"
+  exit $?
+fi
+
+unsync_one() {   # <key> <result file>: writes "<key> ok <fields>" or "<key> failed <reason>"
+  local k="$1" out rc line reason
+  local -a sa lines results
+  vj_ssh_args "$k"; sa=("${reply[@]}")
+  # the next sync must check this VM again instead of trusting an "ok" stamp
+  rm -f "$CACHE/sync-${k//[^A-Za-z0-9_.@-]/_}"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN ssh ${(j: :)${(q)sa[@]}} $k 'sh -s -- --uninstall' < ${(q)SETUP}"
+    print -r -- "$k ok dry-run" > "$2"; return 0
+  fi
+  out="$(ssh "${sa[@]}" "$k" 'sh -s -- --uninstall' < "$SETUP" 2>&1)"; rc=$?
+  lines=( ${(f)out} ); results=( ${(M)lines:#VJ_UNINSTALL_*} )
+  line="${results[-1]-}"
+  if [[ "$line" == "VJ_UNINSTALL_OK "* ]]; then
+    log "unsync $k ok ${line#VJ_UNINSTALL_OK }"
+    print -r -- "$k ok ${line#VJ_UNINSTALL_OK }" > "$2"; return 0
+  fi
+  if [[ -n "$line" ]]; then reason="${line#VJ_UNINSTALL_FAIL }"
+  elif (( rc == 255 )); then reason="unreachable: ${lines[-1]-}"
+  else reason="no result (exit $rc)"; fi
+  reason="${${reason//[^[:print:]]/ }[1,200]}"
+  log "unsync $k failed ${(q)reason}"
+  print -r -- "$k failed $reason" > "$2"; return 1
+}
+
+# --uninstall-remote [user@host]: run remote-setup.sh --uninstall on every host (or one), in parallel.
+# One line per host; exit 1 when any host failed, 2 when nothing could be tried.
+do_uninstall_remote() {
+  local target="${1-}" i res failed=0
+  local -a sel
+  if [[ -n "$target" ]] && { [[ ! "$target" =~ '^[A-Za-z0-9_.@:-]+$' ]] || [[ "$target" == -* ]]; }; then
+    print -u2 "VibeJump: invalid host"; return 2
+  fi
+  # an older remote-setup.sh ignores --uninstall and would run a full setup instead
+  if ! grep -qF -- '"--uninstall" ]' "$SETUP" 2>/dev/null; then
+    print -u2 -r -- "VibeJump: $SETUP has no --uninstall; point VIBE_JUMP_SETUP at the repo's remote-setup.sh"; return 2
+  fi
+  take_sync_lock 60 || { print -u2 "VibeJump: a sync is still running, try again"; return 2; }
+  resolve_hosts
+  if [[ -n "$target" ]]; then
+    [[ -n "${hseen[$target]-}" ]] || { print -u2 -r -- "VibeJump: $target is not a known host"; return 2; }
+    sel=("$target")
+  else
+    sel=("${hosts[@]}")
+  fi
+  if (( ${#sel} == 0 )); then print "(no hosts)"; return 0; fi
+  ensure_tmpd || return 2
+  # reuse a shared connection if one is up, but leave no new one behind
+  sshopts[4]="ConnectTimeout=8"; sshopts[6]="ControlMaster=no"
+  log "unsync: hosts: ${(j:, :)sel}"
+  for (( i = 1; i <= ${#sel}; i++ )); do unsync_one "${sel[i]}" "$tmpd/unsync-$i" & done
+  wait
+  for (( i = 1; i <= ${#sel}; i++ )); do
+    res="$(cat "$tmpd/unsync-$i" 2>/dev/null)"
+    [[ -n "$res" ]] || res="${sel[i]} failed no result"
+    [[ "$res" == "${sel[i]} ok "* ]] || failed=1
+    print -r -- "$res"
+  done
+  return $failed
+}
+
+if [[ "${1:-}" == --uninstall-remote ]]; then
+  do_uninstall_remote "${2-}"
   exit $?
 fi
 
