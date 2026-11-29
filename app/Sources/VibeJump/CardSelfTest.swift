@@ -354,7 +354,7 @@ extension SelfTest {
             ("question-typed", both, QuestionDraft(multi: [false, false], picks: [["Staging"], []], text: ["", "  After the freeze lifts"], page: 1)),
         ]
         defer {
-            asking.held.keys.forEach { asking.answer($0, .deny) }
+            asking.held.keys.forEach { finishTool(asking, $0) }
             for (_, store, _) in questions {
                 for (key, held) in store.held { if case .question(let ask) = held.prompt { store.answer(key, choices: ask.questions.map { .options([$0.options[0].label]) }) } }
             }
@@ -368,9 +368,9 @@ extension SelfTest {
             }
         }
         let rich = await richStore(engine)
-        defer { rich.store.answer(rich.heldKey, .deny) }
+        defer { finishTool(rich.store, rich.heldKey) }
         let collapsed = await richStore(engine, expanded: false)
-        defer { collapsed.store.answer(collapsed.heldKey, .deny) }
+        defer { finishTool(collapsed.store, collapsed.heldKey) }
         for (name, store, dark) in [("cards-rich", rich.store, false), ("cards-rich-dark", rich.store, true), ("cards-rich-collapsed", collapsed.store, false), ("cards-rich-collapsed-dark", collapsed.store, true), ("cards-held", asking, false), ("cards-held-dark", asking, true), ("cards-1", first, false), ("cards-1-dark", first, true), ("cards-2", second, false), ("cards-2-dark", second, true), ("cards-3", third, false), ("cards-3-dark", third, true)] {
             guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { continue }
             let file = "\(prefix)-\(name).png"

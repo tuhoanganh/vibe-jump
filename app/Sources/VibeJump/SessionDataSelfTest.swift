@@ -168,7 +168,7 @@ extension SelfTest {
             let held = await waitFor { store.held[SessionKey(host: SessionKey.local, sessionId: "a3")] != nil }
             store.archive(SessionKey(host: SessionKey.local, sessionId: "a3"))
             check("a card holding a permission cannot be archived", held && store.archivedCount == 0)
-            store.answer(SessionKey(host: SessionKey.local, sessionId: "a3"), .allow)
+            store.answer(SessionKey(host: SessionKey.local, sessionId: "a3"), .allowOnce)
             _ = await holding.value
 
             store.apply(localHook(.sessionEnd(reason: "other"), session: "a2"))

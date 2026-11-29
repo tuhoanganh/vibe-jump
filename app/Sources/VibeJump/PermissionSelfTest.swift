@@ -119,10 +119,10 @@ extension SelfTest {
         func decoded(_ call: HookCall?) -> NSDictionary? { call.flatMap { try? JSONSerialization.jsonObject(with: $0.output) as? NSDictionary } }
 
         let first = await ask("p1")
-        check("a PermissionRequest is held and its card shows the tool input", first != nil && store.cards.first { $0.sessionKey == key("p1") }?.heldPrompt == .permission(preview: "echo \(secret)"))
+        check("a PermissionRequest is held and its card shows the tool input", first != nil && { if case .permission(let prompt)? = store.cards.first(where: { $0.sessionKey == key("p1") })?.heldPrompt { prompt.code == "echo \(secret)" } else { false } }())
         try? await Task.sleep(for: .milliseconds(700))
         check("the held request stays open with no output until answered", first?.finished == false && first?.output.isEmpty == true)
-        store.answer(key("p1"), .allow)
+        store.answer(key("p1"), .allowOnce)
         check("Allow makes the hook print the allow decision", await finished(first) && decoded(first) == allowJSON, String(decoding: first?.output ?? Data(), as: UTF8.self))
 
         let denied = await ask("p2")
@@ -153,7 +153,7 @@ extension SelfTest {
         let newer = await ask("n1", tool: "Write", input: ["file_path": "/f"])
         check("a newer PermissionRequest for another tool releases the older with no output and holds itself",
               await finished(older) && older?.output.isEmpty == true && newer?.finished == false && store.held[key("n1")]?.tool.name == "Write")
-        store.answer(key("n1"), .allow)
+        store.answer(key("n1"), .allowOnce)
         check("the newer request is answered on its own", await finished(newer) && decoded(newer) == allowJSON)
 
         let same1 = await ask("n2")
@@ -180,7 +180,7 @@ extension SelfTest {
         check("a closed hook client after PostToolUse leaves the phase PostToolUse set", phase("o2") == .thinking)
 
         let allowed = await ask("o3")
-        store.answer(key("o3"), .allow)
+        store.answer(key("o3"), .allowOnce)
         _ = await finished(allowed)
         check("a panel Allow moves the card to working at once", phase("o3") == .working && status("o3") == CardStatus(phase: .working))
         await send("PostToolUse", session: "o3")
@@ -201,23 +201,22 @@ extension SelfTest {
         try? FileManager.default.removeItem(atPath: log)
         setenv("FAKE_ENGINE_LOG", log, 1)
         defer { unsetenv("FAKE_ENGINE_LOG"); try? FileManager.default.removeItem(atPath: log) }
-        func attaches() -> Int { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").components(separatedBy: "--attach").count - 1 }
+        func opens() -> Int { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").components(separatedBy: "--focus-iterm").count - 1 }
 
         let store = await loadedStore(engine)
-        let request = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("rm -rf build")])), suggestions: []), pane: "%3")
+        let request = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("rm -rf build")])), suggestions: []),
+                           host: nil, pane: nil, iterm: "w0t0p0:0F0F0F0F-1111-2222-3333-444444444444")
         store.apply(request)
         let answer = Task { await store.reply(to: request) }
         _ = await waitFor { store.held[SessionKey(request)] != nil }
-        store.query = "infra"
         store.resetForOpen()
-        store.query = "infra"
         let frames = FrameLog()
         let (window, size) = await hostPanel(store, frames: frames)
         defer { window.orderOut(nil) }
 
         var presses = 0
         var landed = NSPoint.zero
-        let allow = frames.frames["allow"] ?? .zero
+        let allow = frames.frames["answer:allowOnce"] ?? .zero
         for (dx, dy) in [(0, 0), (0, -6), (0, 6), (-8, 0), (8, 0)] as [(CGFloat, CGFloat)] {
             landed = NSPoint(x: allow.midX + dx, y: size.height - allow.midY - dy)
             press(window, at: landed)
@@ -235,11 +234,11 @@ extension SelfTest {
         check("\(label) on Allow in the hosted card answers allow", store.held.isEmpty && (try? JSONSerialization.jsonObject(with: data) as? NSDictionary) == allowJSON,
               "after \(presses) presses, held \(store.held.count), size \(size)")
         try? await Task.sleep(for: .milliseconds(700))
-        check("answering from the card does not open it", attaches() == 0 && store.pendingAction == nil, "\(attaches()) attaches")
-        if double, let card = store.cards.first {
+        check("answering from the card does not open it", opens() == 0 && store.pendingAction == nil, "\(opens()) opens")
+        if double, let card = store.cards.first(where: { $0.sessionKey == SessionKey(request) }) {
             try? await Task.sleep(for: .seconds(SessionStore.openGrace))
             store.open(card)
-            check("the card opens again once the answer is older than the grace", await waitFor { attaches() == 1 }, "\(attaches()) attaches")
+            check("the card opens again once the answer is older than the grace", await waitFor { opens() == 1 }, "\(opens()) opens")
         }
     }
 

@@ -207,7 +207,7 @@ extension SelfTest {
         check("with nothing waiting, jump opens the panel", HotkeyRoute.decide(.jumpToAttention, context()) == .openPanel)
 
         let pending = [ask("p1", 1), ask("p2", 2), ask("q", permission: false, 3)]
-        check("Allow on a shown permission answers it", HotkeyRoute.decide(.allow, context(shown: true, selected: .permission(key("p1")), asks: pending)) == .answer(key("p1"), .allow))
+        check("Allow on a shown permission answers it", HotkeyRoute.decide(.allow, context(shown: true, selected: .permission(key("p1")), asks: pending)) == .answer(key("p1"), .allowOnce))
         check("Deny on a shown permission answers it", HotkeyRoute.decide(.deny, context(shown: true, selected: .permission(key("p1")), asks: pending)) == .answer(key("p1"), .deny))
         let closed = [HotkeyAction.allow, .deny].map { HotkeyRoute.decide($0, context(selected: .permission(key("p1")), asks: pending)) }
         check("with the panel closed, Allow and Deny open the newest permission and answer nothing", closed == [.reveal(key("p2")), .reveal(key("p2"))], "\(closed)")
@@ -239,7 +239,7 @@ extension SelfTest {
         Task { _ = await store.reply(to: question) }
         _ = await waitFor { store.held[fixture.local] != nil }
         defer {
-            store.answer(fixture.working, .deny)
+            finishTool(store, fixture.working)
             store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "g4", host: nil, pane: nil, iterm: "w0t1p0:0F0F0F0F-1111-2222-3333-444444444444"))
         }
 
@@ -250,7 +250,7 @@ extension SelfTest {
         check("the selected question card reads as a question", store.hotkeyContext(shown: true).selected == .question)
         store.select(fixture.working)
         check("Allow with the permission card selected in the shown panel answers it",
-              HotkeyRoute.decide(.allow, store.hotkeyContext(shown: true)) == .answer(fixture.working, .allow))
+              HotkeyRoute.decide(.allow, store.hotkeyContext(shown: true)) == .answer(fixture.working, .allowOnce))
     }
 
     private static func checkShortcutsPane() async {

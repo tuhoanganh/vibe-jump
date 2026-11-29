@@ -171,8 +171,7 @@ struct SessionCard: Identifiable, Equatable {
     let since: Date
     let target: CardTarget
     let sessionKey: SessionKey?
-    let heldPrompt: HeldPrompt?
-    let heldAskId: UUID?
+    let ask: CardAsk?
     let reply: String?
     let lastPrompt: String?
     let model: String?
@@ -180,6 +179,8 @@ struct SessionCard: Identifiable, Equatable {
     let fullReply: String?
     let work: SessionWork
 
+    var heldPrompt: HeldPrompt? { ask?.prompt }
+    var heldAskId: UUID? { ask?.id }
     var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
 
     var session: Session? {
@@ -233,8 +234,7 @@ struct SessionCard: Identifiable, Equatable {
         model = record?.model
         effortLabel = record?.effort.map(SessionEffort.label)
         if case .done(let message)? = record?.phase { fullReply = message } else { fullReply = nil }
-        heldPrompt = sessionKey.flatMap { held[$0]?.prompt }
-        heldAskId = sessionKey.flatMap { held[$0]?.id }
+        ask = sessionKey.flatMap { held[$0]?.card }
     }
 
     var project: String { Self.project(of: cwd) ?? "" }

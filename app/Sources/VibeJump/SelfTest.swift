@@ -100,6 +100,7 @@ enum SelfTest {
         await checkTunnels()
         await checkCards(engine)
         await checkPermissions(engine)
+        await checkAnswers(engine)
         await checkQuestions(engine, samplesDir: samplesDir)
         await checkAttention()
         await checkGlyph(engine)

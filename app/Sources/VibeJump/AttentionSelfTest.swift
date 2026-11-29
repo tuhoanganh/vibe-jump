@@ -177,7 +177,7 @@ extension SelfTest {
         check("killing the last curl fires exactly one close", await waitFor { closes() == 1 } && opens() == 1 && !shown, "\(actions)")
 
         let third = await ask("a3")
-        store.answer(key("a3"), .allow)
+        store.answer(key("a3"), .allowOnce)
         _ = await waitFor { third.finished }
         check("answering the last ask closes the panel it opened", opens() == 2 && closes() == 2 && !shown, "\(actions)")
 

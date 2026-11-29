@@ -126,7 +126,7 @@ enum SessionPhase: Equatable {
     func prompt(for tool: ToolCall) -> HeldPrompt? {
         switch self {
         case .needsPermission(let ask) where ask.tool == tool && tool.name != "AskUserQuestion":
-            .permission(preview: ToolPreview.line(for: tool))
+            .permission(PermissionPrompt(ask))
         case .answeringQuestion(let ask) where ask.tool == tool:
             .question(ask)
         default:

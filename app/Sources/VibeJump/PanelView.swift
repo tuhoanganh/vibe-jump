@@ -641,7 +641,7 @@ private struct SessionCardView: View {
     let onToggleExpand: () -> Void
     let onOpen: () -> Void
     let onArchive: () -> Void
-    let onAnswer: (PermissionDecision) -> Void
+    let onAnswer: (PermissionAnswer) -> Void
     let onChoose: ([QuestionChoice]) -> Void
     let onTyping: (Bool) -> Void
 
@@ -747,21 +747,10 @@ private struct SessionCardView: View {
                 .id(card.heldAskId)
                 .padding(.leading, inset)
                 .padding(.top, 2)
-        case .permission(let preview)?:
-            HStack(spacing: 6) {
-                Text(preview)
-                    .textRole(.code)
-                    .foregroundStyle(Ink.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                Button("Deny") { onAnswer(.deny) }
-                Button("Allow") { onAnswer(.allow) }
-                    .buttonStyle(.borderedProminent)
-                    .reportFrame("allow")
-            }
-            .controlSize(.small)
-            .padding(.leading, inset)
+        case .permission(let prompt)?:
+            PermissionPromptView(prompt: prompt, route: card.ask?.route ?? .hook, sending: card.ask?.sending, onAnswer: onAnswer)
+                .padding(.leading, inset)
+                .padding(.top, 4)
         case nil:
             EmptyView()
         }

@@ -76,7 +76,7 @@ extension SelfTest {
 
         let fixture = await richStore(engine)
         let store = fixture.store
-        defer { store.answer(fixture.heldKey, .deny) }
+        defer { finishTool(store, fixture.heldKey) }
         func card(_ id: SessionCard.ID) -> SessionCard? { store.filtered.first { $0.id == id } }
 
         check("a card titles itself by project and name when they differ", card(fixture.done)?.title(.host) == "infra · infra-2", "\(String(describing: card(fixture.done)?.title(.host)))")
@@ -240,7 +240,7 @@ extension SelfTest {
             check("the list scroll view and viewport are found for the selection checks", false)
         }
         let collapsed = await richStore(engine, expanded: false)
-        defer { collapsed.store.answer(collapsed.heldKey, .deny) }
+        defer { finishTool(collapsed.store, collapsed.heldKey) }
         let collapsedFrames = FrameLog()
         let (collapsedWindow, collapsedSize) = await hostPanel(collapsed.store, frames: collapsedFrames)
         defer { collapsedWindow.orderOut(nil) }
@@ -261,7 +261,7 @@ extension SelfTest {
         }
 
         let short = await richStore(engine, reply: "All set.")
-        defer { short.store.answer(short.heldKey, .deny) }
+        defer { finishTool(short.store, short.heldKey) }
         let shortFrames = FrameLog()
         let (shortWindow, _) = await hostPanel(short.store, frames: shortFrames)
         try? await Task.sleep(for: .milliseconds(400))

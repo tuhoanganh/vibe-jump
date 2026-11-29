@@ -5,20 +5,17 @@ enum PanelCommand {
     case closePanel, openSettings, quit, refreshUsage
 }
 
-enum PermissionDecision: Sendable {
-    case allow, deny
-
-    var reply: HookReply {
-        let decision = self == .allow ? #"{"behavior":"allow"}"# : #"{"behavior":"deny","message":"Denied in VibeJump."}"#
-        return .json(Data(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":\#(decision)}}"#.utf8))
-    }
-}
-
 enum HeldPrompt: Equatable {
-    case permission(preview: String)
+    case permission(PermissionPrompt)
     case question(QuestionAsk)
 
     var isPermission: Bool { if case .permission = self { true } else { false } }
+}
+
+private enum AskChannel {
+    case hook(CheckedContinuation<HookReply, Never>)
+    /// The hook already returned, so nothing waits on VibeJump. A click sends the dialog's digit to this pane.
+    case pane(host: String, pane: String)
 }
 
 struct HeldAsk {
@@ -26,7 +23,19 @@ struct HeldAsk {
     let tool: ToolCall
     let prompt: HeldPrompt
     let at: Date
-    fileprivate let continuation: CheckedContinuation<HookReply, Never>
+    fileprivate let channel: AskChannel
+    /// The answer on its way to a pane. Its buttons stay disabled until the host replies.
+    fileprivate(set) var sending: PermissionAnswer?
+
+    var route: AnswerRoute { if case .pane = channel { .pane } else { .hook } }
+    var card: CardAsk { CardAsk(id: id, prompt: prompt, route: route, sending: sending) }
+}
+
+struct CardAsk: Equatable {
+    let id: UUID
+    let prompt: HeldPrompt
+    let route: AnswerRoute
+    let sending: PermissionAnswer?
 }
 
 struct ScrollRequest: Equatable {
@@ -199,27 +208,69 @@ final class SessionStore: ObservableObject {
         AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
     }
 
+    /// A permission from a VM tmux pane returns at once with no decision, so Vibe Island and the terminal answer
+    /// as if VibeJump were absent. Questions keep the held hook, because only a hook can carry the chosen answers.
     func reply(to request: HookRequest) async -> HookReply {
         guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
         let key = SessionKey(request)
         guard let prompt = live.records[key]?.phase.prompt(for: tool) else { return .empty }
         let id = UUID()
+        if prompt.isPermission, case .pane(let host, let pane)? = SessionPlace(source: request.source) {
+            hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .pane(host: host, pane: pane)))
+            return .empty
+        }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                release(key, reason: "replaced")
-                held[key] = HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, continuation: continuation)
-                AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(tool.name)")
-                onAttention(.raised(prompt.isPermission ? .permission : .question, key))
+                hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .hook(continuation)))
             }
         } onCancel: {
             Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed) }
         }
     }
 
-    func answer(_ key: SessionKey, _ decision: PermissionDecision) {
-        guard case .permission? = held[key]?.prompt else { return }
+    private func hold(_ key: SessionKey, _ ask: HeldAsk) {
+        release(key, reason: "replaced")
+        held[key] = ask
+        AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name)\(ask.route == .pane ? " on the pane" : "")")
+        onAttention(.raised(ask.prompt.isPermission ? .permission : .question, key))
+    }
+
+    func answer(_ key: SessionKey, _ answer: PermissionAnswer) {
+        guard let ask = held[key], case .permission(let prompt) = ask.prompt, ask.sending == nil, prompt.offers(answer, on: ask.route) else { return }
         answeredAt[key] = Date()
-        release(key, decision.reply, reason: "answered \(decision == .allow ? "allow" : "deny")", outcome: decision == .allow ? .allowed : .denied)
+        switch ask.channel {
+        case .hook:
+            guard let reply = answer.hookReply(suggestions: prompt.suggestions) else { return }
+            release(key, reply, reason: "answered \(answer.rawValue)", outcome: answer.outcome(on: .hook))
+        case .pane(let host, let pane):
+            held[key]?.sending = answer
+            AppLog.write("ask send \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(answer.rawValue) to \(pane)")
+            Task { await send(answer, to: host, pane: pane, for: key, ask: ask.id, expect: prompt.expect) }
+        }
+    }
+
+    private func send(_ answer: PermissionAnswer, to host: String, pane: String, for key: SessionKey, ask id: UUID, expect: String) async {
+        let result: Result<PaneAnswer, Error>
+        do { result = .success(try await engine.answer(host: host, pane: pane, answer, expect: expect)) } catch { result = .failure(error) }
+        guard held[key]?.id == id else { return }
+        let headline = "Couldn't answer \(answer.label(on: .pane)) on \(names.host(host) ?? host)"
+        switch result {
+        case .success(.sent(cleared: true)):
+            answeredAt[key] = Date()
+            release(key, reason: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane))
+        case .success(.sent(cleared: false)):
+            held[key]?.sending = nil
+            report(headline, EngineError.rejected("The key was sent, but Claude still shows the prompt."))
+        case .success(.refused(let reason, dialogShown: false)):
+            release(key, reason: "no dialog on the pane", outcome: .dismissed)
+            report(headline, EngineError.rejected(reason))
+        case .success(.refused(let reason, dialogShown: true)):
+            held[key]?.sending = nil
+            report(headline, EngineError.rejected(reason))
+        case .failure(let error):
+            held[key]?.sending = nil
+            report(headline, error)
+        }
     }
 
     func answer(_ key: SessionKey, choices: [QuestionChoice]) {
@@ -233,7 +284,7 @@ final class SessionStore: ObservableObject {
         held[key] = nil
         AppLog.write("ask release \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(reason)")
         if let outcome { log(live.resolve(key, tool: ask.tool, outcome)) }
-        ask.continuation.resume(returning: reply)
+        if case .hook(let continuation) = ask.channel { continuation.resume(returning: reply) }
         if held.isEmpty { onAttention(.emptied) }
     }
 

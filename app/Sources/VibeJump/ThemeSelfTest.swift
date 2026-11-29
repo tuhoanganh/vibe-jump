@@ -135,7 +135,7 @@ extension SelfTest {
     }
 
     private static func release(_ store: SessionStore) {
-        for key in Array(store.held.keys) { store.answer(key, .deny) }
+        for key in Array(store.held.keys) { finishTool(store, key) }
     }
 
     private static func identical(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {

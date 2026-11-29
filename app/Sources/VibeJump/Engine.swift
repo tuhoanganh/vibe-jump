@@ -19,6 +19,13 @@ enum EngineError: Error, LocalizedError, Equatable {
     }
 }
 
+enum PaneAnswer: Equatable {
+    /// `cleared` is whether the dialog left the screen within about 2 s of the key.
+    case sent(cleared: Bool)
+    /// No key was sent. `dialogShown` is false when the pane shows no permission dialog at all.
+    case refused(String, dialogShown: Bool)
+}
+
 struct LocalAgent: Decodable, Equatable {
     let sessionId: String
     let kind: String
@@ -134,6 +141,23 @@ struct Engine {
         }
         if out.status != 0 { throw EngineError.nonZeroExit(code: out.status, stderr: out.stderr) }
         throw EngineError.badOutput("kill reply was not JSON")
+    }
+
+    /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer.
+    func answer(host: String, pane: String, _ answer: PermissionAnswer, expect: String) async throws -> PaneAnswer {
+        struct Reply: Decodable { let ok: Bool; let error: String?; let dialog: Bool?; let cleared: Bool? }
+        let choice = switch answer {
+        case .deny: "no"
+        case .allowOnce: "yes"
+        case .alwaysAllow: "always"
+        case .bypass: "auto"
+        }
+        let out = try await run(["--answer", host, pane, choice, expect], requireSuccess: false)
+        if let reply = try? JSONDecoder().decode(Reply.self, from: out.stdout) {
+            return reply.ok ? .sent(cleared: reply.cleared ?? false) : .refused(reply.error ?? "The host refused the answer.", dialogShown: reply.dialog ?? true)
+        }
+        if out.status != 0 { throw EngineError.nonZeroExit(code: out.status, stderr: out.stderr) }
+        throw EngineError.badOutput("answer reply was not JSON")
     }
 
     func open(url: URL) async throws {

@@ -186,7 +186,7 @@ extension SelfTest {
         try? await Task.sleep(for: .milliseconds(500))
         check("the held question prints nothing until answered", color.finished == false && color.output.isEmpty)
 
-        store.answer(key("q1"), .allow)
+        store.answer(key("q1"), .allowOnce)
         store.answer(key("q1"), choices: [.options([])])
         store.answer(key("q1"), choices: [.options(["Purple"])])
         try? await Task.sleep(for: .milliseconds(200))

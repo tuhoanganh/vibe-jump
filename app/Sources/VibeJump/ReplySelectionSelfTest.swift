@@ -24,7 +24,7 @@ extension SelfTest {
 
     static func checkReplySelection(_ engine: Engine) async {
         let fixture = await richStore(engine, reply: selectionReply)
-        defer { fixture.store.answer(fixture.heldKey, .deny) }
+        defer { finishTool(fixture.store, fixture.heldKey) }
         let frames = FrameLog()
         let (window, size) = await hostPanel(fixture.store, frames: frames)
         defer { window.orderOut(nil) }

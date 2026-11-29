@@ -52,7 +52,7 @@ extension SelfTest {
         _ = await waitFor { !store.held.isEmpty }
         check("a card with a held ask shows in focus", shown() == [fixture.done, fixture.other, fixture.working] && store.hiddenCount == all - 3, "\(shown())")
         check("focus shows the host of a held card with its header", store.groups.map(\.key).contains(focusDev))
-        store.answer(fixture.working, .deny)
+        finishTool(store, fixture.working)
 
         store.query = "infra"
         check("a non-empty query leaves focus and shows every match", !store.focusActive && store.hiddenCount == 0 && store.filtered.map(\.name) == ["infra-2"], "\(store.filtered.map(\.name))")
@@ -91,7 +91,7 @@ extension SelfTest {
         _ = await waitFor { !store.held.isEmpty }
         store.archive(fixture.done)
         check("a held card keeps focus when the focused card is gone", store.focusActive && shown() == [fixture.working] && store.hiddenCount == store.cards.count - 1, "\(shown())")
-        store.answer(fixture.working, .deny)
+        finishTool(store, fixture.working)
         store.unarchiveAll()
     }
 
@@ -146,7 +146,7 @@ extension SelfTest {
         Task { _ = await held.store.reply(to: ask) }
         _ = await waitFor { !held.store.held.isEmpty }
         held.store.presentAttention(held.done, done: true)
-        defer { held.store.answer(held.working, .deny) }
+        defer { finishTool(held.store, held.working) }
         for (name, store, dark) in [("focus", plain.store, false), ("focus-dark", plain.store, true), ("focus-held", held.store, false), ("focus-held-dark", held.store, true)] {
             guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { continue }
             let file = "\(prefix)-\(name).png"

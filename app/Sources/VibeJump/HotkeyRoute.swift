@@ -33,7 +33,7 @@ enum HotkeyOutcome: Equatable {
     /// Does what Return does on the card.
     case jump(SessionCard.ID)
     case openPanel
-    case answer(SessionKey, PermissionDecision)
+    case answer(SessionKey, PermissionAnswer)
     /// Opens the panel on the request without focus and answers nothing, so the command is seen before it runs.
     case reveal(SessionKey)
     case ignore(String)
@@ -43,7 +43,7 @@ enum HotkeyOutcome: Equatable {
         case .toggle: "toggle"
         case .jump(let card): "jump \(card)"
         case .openPanel: "open panel, nothing waiting"
-        case .answer(let key, let decision): "\(decision == .allow ? "allow" : "deny") \(key.host) \(key.sessionId.prefix(8))"
+        case .answer(let key, let answer): "\(answer.rawValue) \(key.host) \(key.sessionId.prefix(8))"
         case .reveal(let key): "reveal \(key.host) \(key.sessionId.prefix(8)), not answered"
         case .ignore(let why): "ignored, \(why)"
         }
@@ -65,7 +65,7 @@ enum HotkeyRoute {
                 return newest.map { .reveal($0.key) } ?? .ignore("no pending permission")
             }
             switch context.selected {
-            case .permission(let key): return .answer(key, action == .allow ? .allow : .deny)
+            case .permission(let key): return .answer(key, action == .allow ? .allowOnce : .deny)
             case .question: return .ignore("the selected card asks a question")
             case .nothing: return .ignore("the selected card has no pending permission")
             }
