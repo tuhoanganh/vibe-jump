@@ -390,6 +390,24 @@ extension SelfTest {
             workEvent("Stop", ["last_assistant_message": "The agent finished.", "background_tasks": []]),
         ])
         check("a foreground Agent turn fires Finished once at its Stop", direct.finished == 1 && direct.status == .done, "\(direct)")
+
+        let listed = run(launch)
+        check("a Stop that still lists the background subagent keeps the card working", listed.status == .working && listed.finished == 0, "\(listed)")
+
+        // The hand-back turn's Stop is the only place a lost SubagentStop can be recovered.
+        let lost = run(launch + [handBack, finish])
+        check("a Stop whose background list is empty ends a run whose SubagentStop was lost",
+              lost.status == .done && lost.finished == 1, "\(lost)")
+
+        let unfenced = run([
+            workEvent("UserPromptSubmit", ["prompt": "run one background agent and wait for it"]),
+            pre("Agent", background, useId: "call-bg"),
+            workEvent("SubagentStart", ["agent_id": "a-bg", "agent_type": "general-purpose"]),
+            post("Agent", background, ["agentId": "a-bg", "status": "async_launched"], useId: "call-bg"),
+            workEvent("Stop", ["last_assistant_message": "Waiting for the agent."]),
+        ])
+        check("a Stop without a background list keeps the background run running",
+              unfenced.status == .working && unfenced.finished == 0, "\(unfenced)")
     }
 
     /// A working card always shows its boxes. A finished one shows them only once the card is expanded.
@@ -432,7 +450,8 @@ extension SelfTest {
 
     private static func renamed(_ event: HookEvent, session: String) -> HookEvent {
         HookEvent(sessionId: session, cwd: event.cwd, transcriptPath: event.transcriptPath,
-                  permissionMode: event.permissionMode, effort: event.effort, agent: event.agent, kind: event.kind)
+                  permissionMode: event.permissionMode, effort: event.effort, agent: event.agent,
+                  backgroundAgents: event.backgroundAgents, kind: event.kind)
     }
 
     static func workRequest(_ event: HookEvent, pane: String = "%3", at: Date = Date()) -> HookRequest {

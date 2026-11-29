@@ -106,7 +106,7 @@ struct SessionWork: Equatable, Sendable {
             upsert(id: note.id, subject: note.subject, state: .completed, overwriteState: true)
         case .stop, .stopFailure:
             activity = nil
-            endRunning(at: now, keepingBackground: true)
+            endRunning(at: now, keepingBackground: true, reportedRunning: event.backgroundAgents)
         case .sessionEnd:
             activity = nil
             endRunning(at: now, keepingBackground: false)
@@ -181,8 +181,12 @@ struct SessionWork: Equatable, Sendable {
     }
 
     /// Ends runs whose SubagentStop never came, as after an interrupt. A foreground run cannot outlive its turn, and no run outlives its session.
-    private mutating func endRunning(at now: Date, keepingBackground: Bool) {
-        for index in subagents.indices where subagents[index].isRunning && !(keepingBackground && subagents[index].background) {
+    /// A background run survives the Stop only while `reportedRunning` still lists it, which recovers a lost SubagentStop at the hand-back Stop.
+    private mutating func endRunning(at now: Date, keepingBackground: Bool, reportedRunning: Set<String>? = nil) {
+        for index in subagents.indices where subagents[index].isRunning {
+            let run = subagents[index]
+            let stillRunning = reportedRunning.map { ids in run.agentId.map(ids.contains) ?? false } ?? true
+            if keepingBackground && run.background && stillRunning { continue }
             subagents[index].endedAt = now
         }
     }

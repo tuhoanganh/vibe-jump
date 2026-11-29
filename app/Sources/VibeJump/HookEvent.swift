@@ -128,6 +128,8 @@ struct HookEvent: Equatable, Sendable {
     let permissionMode: String?
     var effort: String? = nil
     var agent: AgentOrigin? = nil
+    /// Agent ids a Stop still lists as running background subagents. nil when the payload omits `background_tasks`, as older Claude Code does.
+    var backgroundAgents: Set<String>? = nil
     let kind: HookEventKind
 }
 
@@ -189,6 +191,17 @@ private struct HookBody {
     func taskNote() throws -> TaskNote {
         TaskNote(id: try string("task_id"), subject: try string("task_subject"))
     }
+
+    func runningBackgroundAgents() -> Set<String>? {
+        guard case .array(let items)? = fields["background_tasks"] else { return nil }
+        var ids = Set<String>()
+        for case .object(let task) in items {
+            guard case .string("subagent")? = task["type"], case .string("running")? = task["status"],
+                  case .string(let id)? = task["id"] else { continue }
+            ids.insert(id)
+        }
+        return ids
+    }
 }
 
 extension HookEvent {
@@ -225,8 +238,9 @@ extension HookEvent {
         if let id = body.optString("agent_id"), let type = body.optString("agent_type") { agent = AgentOrigin(id: id, type: type) }
         // An agent-scoped event reports the subagent's own effort, not the session's, so only the main thread sets the badge.
         let effort = agent == nil ? body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized) : nil
+        let background = (name == "Stop" || name == "StopFailure") ? body.runningBackgroundAgents() : nil
         return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
                          permissionMode: body.optString("permission_mode"),
-                         effort: effort, agent: agent, kind: kind)
+                         effort: effort, agent: agent, backgroundAgents: background, kind: kind)
     }
 }
