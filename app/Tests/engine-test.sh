@@ -96,5 +96,109 @@ print -r -- 'echo VJ_SETUP_OK' > $T/old-setup.sh
 OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/old-setup.sh "$ENGINE" --uninstall-remote 2>&1)"; RC=$?
 check "uninstall-remote refuses a remote-setup.sh without --uninstall, before any ssh" [ $RC -eq 2 -a ! -s $T/ssh.log ]
 
+cat > $T/bin/tmux <<'FAKE_TMUX'
+#!/bin/sh
+case "$1" in
+  capture-pane) cat "$VJ_T/pane" ;;
+  send-keys) shift; printf '%s\n' "$*" >> "$VJ_T/keys.log"; cp "$VJ_T/after" "$VJ_T/pane" ;;
+esac
+FAKE_TMUX
+chmod +x $T/bin/tmux
+RULE=────────────────────────────────────────────────────────────
+CMD='python3 -c "print(4201)"'
+BASH_DIALOG="❯ Run this exact Bash command: $CMD
+
+$RULE
+ Bash command
+
+ $CMD
+ Print the number 4201 with Python
+
+ This command requires approval
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: python3 *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ Esc to cancel · Tab to amend"
+SHORT_DIALOG="$RULE
+ Bash command
+
+ $CMD
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel"
+WRITE_DIALOG="$RULE
+ Create file
+ probe-note.txt
+  1 hello
+ Do you want to create probe-note.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+
+ Esc to cancel · Tab to amend"
+LONG='python3 -c "import sys; print(\"a line long enough that the terminal wraps it\", sys.version)"'
+WRAPPED_DIALOG="$RULE
+ Bash command
+
+ python3 -c \"import sys; print(\\\"a line long enough that the ter
+ minal wraps it\\\", sys.version)\"
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No"
+IDLE="⏺ Bash($CMD)
+  ⎿  4201
+
+$RULE
+❯
+$RULE
+  ⏸ manual mode on"
+STALE="$BASH_DIALOG
+
+$RULE
+❯
+$RULE"
+
+answer() {   # <screen> <choice> <request text> [screen after the key]
+  print -r -- "$1" > $T/pane; print -r -- "${4:-$IDLE}" > $T/after; : > $T/keys.log
+  OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" "$3" 2>&1)"; RC=$?
+  KEYS="$(<$T/keys.log)"
+}
+sent() { [ "$OUT" = "{\"ok\": true, \"option\": $1, \"cleared\": true}" -a "$KEYS" = "-t %3 $1" -a $RC -eq 0 ]; }
+refused() { [ "$OUT" = "{\"ok\": false, \"dialog\": $1, \"error\": \"$2\"}" -a -z "$KEYS" ]; }
+
+: > $T/ssh.log
+answer "$BASH_DIALOG" yes "$CMD"; check "answer yes picks option 1" sent 1
+answer "$BASH_DIALOG" always "$CMD"; check "answer always picks the don't ask again option" sent 2
+answer "$BASH_DIALOG" auto "$CMD"; check "answer auto picks the auto mode option" sent 3
+answer "$BASH_DIALOG" no "$CMD"; check "answer no picks the No option, not Escape" sent 4
+answer "$SHORT_DIALOG" no "$CMD"; check "answer no finds No as option 2 when the dialog has two options" sent 2
+answer "$SHORT_DIALOG" always "$CMD"; check "answer always refuses a dialog with no don't ask again option" refused true "Claude's prompt has no always option, so nothing was sent."
+answer "$SHORT_DIALOG" auto "$CMD"; check "answer auto refuses a dialog with no auto mode option" refused true "Claude's prompt has no auto option, so nothing was sent."
+answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
+check "answer reports a dialog that is still on screen after the key" [ "$OUT" = '{"ok": true, "option": 1, "cleared": false}' -a "$KEYS" = "-t %3 1" ]
+answer "$WRITE_DIALOG" always "probe-note.txt"; check "answer always picks accept edits on a file dialog" sent 2
+answer "${BASH_DIALOG/don’t ask again for: python3 \*/always allow access to scratch from this project}" always "$CMD"
+check "answer always picks an always allow access option" sent 2
+answer "$WRAPPED_DIALOG" yes "$LONG"; check "answer matches a command the terminal wrapped" sent 1
+answer "$BASH_DIALOG" yes 'python3 -c "print(9)"'; check "answer refuses a dialog for another command" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$SHORT_DIALOG" yes "Run this exact Bash command"; check "answer looks for the request inside the dialog only" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$IDLE" yes "$CMD"; check "answer refuses when no dialog is on screen" refused false "Claude shows no permission prompt in that pane."
+answer "$STALE" yes "$CMD"; check "answer refuses a dialog that Claude's prompt box has replaced" refused false "Claude shows no permission prompt in that pane."
+answer "$BASH_DIALOG" maybe "$CMD"; check "answer rejects an unknown choice before any ssh" [ "$OUT" = '{"ok":false,"error":"invalid choice"}' -a $RC -eq 1 ]
+OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 '%3;id' yes "$CMD" 2>&1)"
+check "answer rejects a bad pane id" [ "$OUT" = '{"ok":false,"error":"invalid pane id"}' ]
+OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer other@192.0.2.99 %3 yes "$CMD" 2>&1)"
+check "answer rejects an unknown host" [ "$OUT" = '{"ok":false,"error":"unknown or invalid host"}' ]
+answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ "$OUT" = '{"ok":false,"error":"missing or oversized request text"}' -a -z "$KEYS" ]
+check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
+
 print "$pass passed, $fail failed"
 (( fail == 0 ))
