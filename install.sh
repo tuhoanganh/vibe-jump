@@ -67,7 +67,7 @@ echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSI
 
 # push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
 LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
-before=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+if [ -r "$LOG" ]; then before=$(wc -l < "$LOG"); else before=0; fi
 echo "syncing remote hosts ..."
 "$HOME/.local/bin/vibe-jump" --sync --force || true
 echo "sync log lines (from $LOG):"

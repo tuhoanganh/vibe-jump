@@ -260,6 +260,14 @@ step_defaults() {
   else record "app preferences" failed; fi
 }
 
+# cfprefsd leaves an empty local.vibejump.plist after the domain is emptied, so remove that file as well.
+# A test run owns a test domain and must never read or delete the real domain's file.
+step_prefs_file() {
+  if [ $TEST = 1 ]; then record "app preferences file" "skipped(test)"; return; fi
+  if defaults read "$DOMAIN" >/dev/null 2>&1; then record "app preferences file" "kept(still has keys)"; return; fi
+  remove "app preferences file" "$HOME/Library/Preferences/$DOMAIN.plist"
+}
+
 # Needs the app still registered with LaunchServices, so it runs before the bundle goes.
 step_privacy() {
   if [ $TEST = 1 ]; then record "privacy permissions" "skipped(test)"; return; fi
@@ -300,6 +308,7 @@ echo "Uninstalling VibeJump ..."
 step_quit_app
 step_vms
 step_app_data
+step_prefs_file
 step_privacy
 # settings.json may still run the support dir's statusline.sh and read its hook.curlrc, and a rerun needs the app.
 case "$(result_of "Claude Code hooks")" in removed* | absent) HOOKS_LEFT=0 ;; *) HOOKS_LEFT=1 ;; esac

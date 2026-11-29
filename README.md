@@ -35,7 +35,7 @@ In order, deduplicated by `user@host`:
 - `~/.config/vibe-jump/version`.
 - Backups, made once: `~/.bashrc.vibe-jump.bak` (also `.zshrc` / `.tmux.conf` equivalents if they existed).
 
-VMs set up by `vibe-jump --sync` (remote-setup v6) also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `remote-setup.sh --uninstall`, which `./uninstall.sh` runs on every VM. `--uninstall-hooks` removes only the hooks and the statusLine wrapper. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
+VMs set up by `vibe-jump --sync` also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `remote-setup.sh --uninstall`, which `./uninstall.sh` runs on every VM. `--uninstall-hooks` removes only the hooks and the statusLine wrapper. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
 
 ## Find sessions Vibe Island has hidden
 
