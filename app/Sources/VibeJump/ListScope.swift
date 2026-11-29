@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the panel list shows. A done auto-open focuses on the finished sessions, and the user leaves focus with the "Show all hidden sessions" row or by typing a filter.
+/// What the panel list shows. An auto-open focuses on the session that raised it, and the user leaves focus with the "Show all hidden sessions" row or by typing a filter.
 enum ListScope: Equatable {
     case all
     case focused(Set<SessionKey>)

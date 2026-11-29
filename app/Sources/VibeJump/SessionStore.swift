@@ -373,9 +373,8 @@ final class SessionStore: ObservableObject {
         if expanded.remove(id) == nil { expanded.insert(id) }
     }
 
-    /// A done auto-open shows only the finished session, and expands its reply. Held asks always show.
     func presentAttention(_ key: SessionKey, done: Bool) {
-        if done { scope = .focused([key]) }
+        scope = .focused([key])
         select(key, expand: done)
     }
 

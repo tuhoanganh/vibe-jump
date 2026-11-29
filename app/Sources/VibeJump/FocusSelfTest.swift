@@ -66,8 +66,8 @@ extension SelfTest {
         store.presentAttention(fixture.done, done: true)
         store.resetForOpen()
         check("opening the panel resets focus", store.filtered.count == all && store.hiddenCount == 0 && store.scope == .all)
-        store.presentAttention(fixture.done, done: false)
-        check("an ask open or a manual open stays unfocused", store.filtered.count == all && store.hiddenCount == 0)
+        store.select(fixture.done)
+        check("a manual reveal stays unfocused", store.filtered.count == all && store.hiddenCount == 0)
         store.select(fixture.other, expand: true)
         check("joining without a focus changes nothing", store.scope == .all)
 
@@ -93,6 +93,46 @@ extension SelfTest {
         check("a held card keeps focus when the focused card is gone", store.focusActive && shown() == [fixture.working] && store.hiddenCount == store.cards.count - 1, "\(shown())")
         store.answer(fixture.working, .deny)
         store.unarchiveAll()
+    }
+
+    static func checkAskAutoOpenFocus(_ engine: Engine) async {
+        let permission = await focusStore(engine)
+        let store = permission.store
+        let all = store.cards.count
+        let permissionAsk = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("ls")])), suggestions: []),
+                                 session: "g3", host: focusDev, pane: "%1")
+        store.apply(permissionAsk)
+        Task { _ = await store.reply(to: permissionAsk) }
+        _ = await waitFor { !store.held.isEmpty }
+        let permissionDecision = AttentionPolicy().decide(.raised(.permission, permission.working), shown: false, auto: false, asking: !store.held.isEmpty)
+        guard case .open(let permissionKey, let permissionTimed) = permissionDecision.panel else {
+            check("a permission auto-open opens the panel", false, "\(permissionDecision)")
+            return
+        }
+        store.presentAttention(permissionKey, done: permissionTimed)
+        check("a permission auto-open shows only the asking session",
+              Set(store.filtered.compactMap(\.sessionKey)) == [permission.working], "\(store.filtered.map(\.name))")
+        check("a permission auto-open hides the other sessions behind the row", store.hiddenCount == all - 1, "\(store.hiddenCount) of \(all)")
+        store.answer(permission.working, .deny)
+
+        let question = await focusStore(engine)
+        let qStore = question.store
+        let qAll = qStore.cards.count
+        let questionAsk = hook(.permissionRequest(tool("AskUserQuestion", input: ask("Pick?")), suggestions: []),
+                               session: "g3", host: focusDev, pane: "%1")
+        qStore.apply(questionAsk)
+        Task { _ = await qStore.reply(to: questionAsk) }
+        _ = await waitFor { !qStore.held.isEmpty }
+        let questionDecision = AttentionPolicy().decide(.raised(.question, question.working), shown: false, auto: false, asking: !qStore.held.isEmpty)
+        guard case .open(let questionKey, let questionTimed) = questionDecision.panel else {
+            check("a question auto-open opens the panel", false, "\(questionDecision)")
+            return
+        }
+        qStore.presentAttention(questionKey, done: questionTimed)
+        check("a question auto-open shows only the asking session",
+              Set(qStore.filtered.compactMap(\.sessionKey)) == [question.working], "\(qStore.filtered.map(\.name))")
+        check("a question auto-open hides the other sessions behind the row", qStore.hiddenCount == qAll - 1, "\(qStore.hiddenCount) of \(qAll)")
+        qStore.answer(question.working, choices: [.options(["Yes"])])
     }
 
     static func renderFocus(prefix: String, engine: Engine) async {

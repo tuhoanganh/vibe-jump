@@ -159,12 +159,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func showPanel(attention: SessionKey? = nil, timed: Bool = false) {
+    private enum PanelAttention {
+        case focus, reveal
+    }
+
+    private func showPanel(attention: SessionKey? = nil, timed: Bool = false, attentionMode: PanelAttention = .reveal) {
         guard let button = statusItem?.button, !popover.isShown else { return }
         panelAutoOpened = attention != nil
         panelTouched = false
         store.resetForOpen()
-        if let attention { store.presentAttention(attention, done: timed) }
+        if let attention {
+            switch attentionMode {
+            case .focus: store.presentAttention(attention, done: timed)
+            case .reveal: store.select(attention)
+            }
+        }
         let controller = FirstMouseHostingController(rootView: PanelView(store: store))
         controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
@@ -222,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let decision = AttentionPolicy(defaults: defaults).decide(event, shown: popover.isShown, auto: panelAutoOpened, asking: !store.held.isEmpty)
         switch decision.panel {
         case .open(let key, let timed):
-            showPanel(attention: key, timed: timed)
+            showPanel(attention: key, timed: timed, attentionMode: .focus)
             armHoverClose(timed)
         case .select(let key, let timed):
             store.select(key, expand: timed)

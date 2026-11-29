@@ -118,6 +118,7 @@ enum SelfTest {
         await checkPanelLayout(engine)
         await checkPanelBehavior(engine)
         await checkFocus(engine)
+        await checkAskAutoOpenFocus(engine)
         await checkCompaction(engine)
         await checkTheme(engine)
         await checkSettings()
