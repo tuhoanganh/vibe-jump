@@ -446,6 +446,41 @@ extension SelfTest {
               done.status == .done && done.finished == 1, "\(done)")
     }
 
+    static func checkFinishedTurnOrigin() {
+        let key = SessionKey(host: vm, sessionId: workSession)
+        let notification = """
+        <task-notification>
+        <task-id>b1</task-id>
+        <status>completed</status>
+        <summary>Background command finished</summary>
+        </task-notification>
+        """
+        let reminder = "<system-reminder>Plan mode is active.</system-reminder>"
+        let handBack = "<agent-message from=\"a-bg\">\n[Subagent hand-back]\nreport\n</agent-message>"
+
+        func run(_ prompt: String) -> (status: CardStatus?, finished: Int) {
+            let store = SessionStore(engine: Engine(path: "/nonexistent/engine"))
+            var finished = 0
+            store.onAttention = { if $0 == .raised(.finished, key) { finished += 1 } }
+            store.apply(workRequest(workEvent("UserPromptSubmit", ["prompt": prompt])))
+            store.apply(workRequest(workEvent("Stop", ["last_assistant_message": "Done."])))
+            return (store.cards.first { $0.sessionKey == key }?.status, finished)
+        }
+
+        let typed = run("Fix the retry in sync.swift")
+        check("a turn that starts with a typed prompt fires Finished once", typed.finished == 1 && typed.status == .done, "\(typed)")
+
+        let system = run(notification)
+        check("a turn that starts with a task notification fires no Finished", system.finished == 0, "\(system)")
+        check("a task-notification turn still finishes its card", system.status == .done, "\(system)")
+
+        let reminded = run(reminder)
+        check("a turn that starts with a system reminder fires no Finished", reminded.finished == 0, "\(reminded)")
+
+        let handedBack = run(handBack)
+        check("a turn that starts with a subagent hand-back fires Finished once", handedBack.finished == 1 && handedBack.status == .done, "\(handedBack)")
+    }
+
     /// A working card always shows its boxes. A finished one shows them only once the card is expanded.
     static func checkWorkCard(_ engine: Engine) async {
         let store = await loadedStore(engine)

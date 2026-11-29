@@ -18,11 +18,24 @@ enum PromptText {
         return text
     }
 
-    /// False for a prompt the system injected, such as a subagent hand-back. Those are not a new turn, so they neither unarchive a card nor reset what it keeps.
+    /// False for a prompt the system injected, such as a subagent hand-back. Those neither unarchive a card nor reset what it keeps.
     static func isUserPrompt(_ raw: String) -> Bool { display(raw) != nil }
 
     private static func tagBody(_ tag: String, in text: String) -> String? {
         guard let open = text.range(of: "<\(tag)>"), let close = text.range(of: "</\(tag)>", range: open.upperBound..<text.endIndex) else { return nil }
         return text[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+enum TurnOrigin: Equatable, Sendable {
+    case user, handBack, system
+
+    init(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("<agent-message from=") { self = .handBack }
+        else if PromptText.isUserPrompt(raw) { self = .user }
+        else { self = .system }
+    }
+
+    var raisesFinished: Bool { self != .system }
 }

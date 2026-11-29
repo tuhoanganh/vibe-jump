@@ -186,6 +186,7 @@ struct LiveSession: Equatable, Identifiable {
     var phase: SessionPhase
     var lastEventAt: Date
     var lastPrompt: String? = nil
+    var turnOrigin = TurnOrigin.system
     var model: String? = nil
     var effort: String? = nil
     var work = SessionWork()
@@ -229,6 +230,7 @@ struct SessionTable {
         record.lastEventAt = request.receivedAt
         switch request.event.kind {
         case .userPromptSubmit(let prompt):
+            if request.event.agent == nil { record.turnOrigin = TurnOrigin(prompt) }
             if let shown = PromptText.display(prompt) { record.lastPrompt = String(shown.prefix(Self.promptCap)) }
         case .sessionStart: record.lastPrompt = nil
         default: break
