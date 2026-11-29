@@ -196,7 +196,7 @@ struct SessionCard: Identifiable, Equatable {
             name = session.name
             customTitle = names.session(NameKey.pane(host: session.host, session: session.session))
             cwd = session.cwd
-            status = live.map { CardStatus(phase: $0.phase) } ?? CardStatus(polled: session.status)
+            status = live?.status ?? CardStatus(polled: session.status)
             since = max(live?.lastEventAt ?? .distantPast, session.activity)
             target = .pane(session)
             sessionKey = live?.key
@@ -211,7 +211,7 @@ struct SessionCard: Identifiable, Equatable {
             let listed = agent?.name.flatMap { $0.isEmpty ? nil : $0 }
             name = listed ?? Self.project(of: live.cwd) ?? String(live.key.sessionId.prefix(8))
             cwd = live.cwd
-            status = CardStatus(phase: live.phase)
+            status = live.status
             since = live.lastEventAt
             sessionKey = live.key
             reply = ReplySummary.text(for: live.phase)

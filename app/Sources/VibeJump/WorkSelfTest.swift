@@ -343,6 +343,55 @@ extension SelfTest {
         check("a typed prompt brings the card back", store.archivedCount == 0 && store.cards.contains { $0.sessionKey == key })
     }
 
+    static func checkWorkBackgroundStop() {
+        let key = SessionKey(host: vm, sessionId: workSession)
+        let background = agentInput("bg sweep", background: true)
+        let launch = [
+            workEvent("UserPromptSubmit", ["prompt": "run one background agent and wait for it"]),
+            pre("Agent", background, useId: "call-bg"),
+            workEvent("SubagentStart", ["agent_id": "a-bg", "agent_type": "general-purpose"]),
+            post("Agent", background, ["agentId": "a-bg", "status": "async_launched"], useId: "call-bg"),
+            workEvent("Stop", ["last_assistant_message": "Waiting for the agent.",
+                               "background_tasks": [["id": "a-bg", "type": "subagent", "status": "running", "agent_type": "general-purpose"]]]),
+        ]
+        let subagentStop = workEvent("SubagentStop", ["agent_id": "a-bg", "agent_type": "general-purpose"])
+        let handBack = workEvent("UserPromptSubmit", ["prompt": "<agent-message from=\"a-bg\">\n[Subagent hand-back]\nreport\n</agent-message>"])
+        let finish = workEvent("Stop", ["last_assistant_message": "The agent finished.", "background_tasks": []])
+
+        func run(_ events: [HookEvent]) -> (status: CardStatus?, glyph: IndicatorState, finished: Int) {
+            let store = SessionStore(engine: Engine(path: "/nonexistent/engine"))
+            var finished = 0
+            store.onAttention = { if $0 == .raised(.finished, key) { finished += 1 } }
+            events.forEach { store.apply(workRequest($0)) }
+            return (store.cards.first { $0.sessionKey == key }?.status, MenuBarLook.make(cards: store.cards, state: .idle).glyph, finished)
+        }
+
+        let waiting = run(launch)
+        check("a Stop while a background subagent runs leaves the card working", waiting.status == .working, "\(waiting)")
+        check("a Stop while a background subagent runs leaves the menu bar working", waiting.glyph == .working, "\(waiting)")
+        check("a Stop while a background subagent runs fires no Finished", waiting.finished == 0, "\(waiting)")
+
+        let quiet = run(launch + [subagentStop])
+        check("the subagent ending with no new turn shows done without a Finished", quiet.status == .done && quiet.finished == 0, "\(quiet)")
+
+        for (order, tail) in [("SubagentStop first", [subagentStop, handBack]), ("hand-back first", [handBack, subagentStop])] {
+            let done = run(launch + tail + [finish])
+            check("the hand-back turn's Stop fires Finished once, \(order)", done.finished == 1 && done.status == .done, "\(done)")
+        }
+
+        let foreground = agentInput("fg echo")
+        let direct = run([
+            workEvent("UserPromptSubmit", ["prompt": "run one agent"]),
+            pre("Agent", foreground, useId: "call-fg"),
+            workEvent("SubagentStart", ["agent_id": "a-fg", "agent_type": "general-purpose"]),
+            workEvent("SubagentStop", ["agent_id": "a-fg", "agent_type": "general-purpose"]),
+            post("Agent", foreground, ["agentId": "a-fg", "status": "completed"], useId: "call-fg"),
+            workEvent("UserPromptSubmit", ["prompt": "<agent-message from=\"a-fg\">\n[Subagent hand-back]\nreport\n</agent-message>"]),
+            workEvent("Stop", ["last_assistant_message": "The agent finished.", "background_tasks": []]),
+        ])
+        check("a foreground Agent turn fires Finished once at its Stop", direct.finished == 1 && direct.status == .done, "\(direct)")
+    }
+
     /// A working card always shows its boxes. A finished one shows them only once the card is expanded.
     static func checkWorkCard(_ engine: Engine) async {
         let store = await loadedStore(engine)

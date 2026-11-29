@@ -191,6 +191,11 @@ struct LiveSession: Equatable, Identifiable {
     var work = SessionWork()
 
     var id: SessionKey { key }
+
+    /// A Stop while background subagents run only hands the turn to them, so the session reads as working until they end.
+    var status: CardStatus {
+        phase.isDone && work.runningSubagents > 0 ? .working : CardStatus(phase: phase)
+    }
 }
 
 enum SessionRow {

@@ -146,7 +146,7 @@ final class SessionStore: ObservableObject {
         releaseStale()
         log(change)
         if let change {
-            if change.new.isDone, !change.old.isDone { onAttention(.raised(.finished, change.key)) }
+            if change.new.isDone, !change.old.isDone, live.records[change.key]?.status == .done { onAttention(.raised(.finished, change.key)) }
             if change.new.isFailed, !change.old.isFailed { onAttention(.raised(.failed, change.key)) }
         }
     }

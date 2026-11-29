@@ -6,8 +6,7 @@ enum Compaction {
 
     /// Dormant cards sink to the bottom of their host group whether or not they render compact, so selecting one never moves it.
     static func isDormant(_ card: SessionCard, now: Date) -> Bool {
-        rests(card.status) && card.heldPrompt == nil && card.work.runningSubagents == 0
-            && now.timeIntervalSince(card.since) >= threshold
+        rests(card.status) && card.heldPrompt == nil && now.timeIntervalSince(card.since) >= threshold
     }
 
     static func isCompact(_ card: SessionCard, now: Date, selected: Bool, expanded: Bool) -> Bool {
