@@ -410,6 +410,42 @@ extension SelfTest {
               unfenced.status == .working && unfenced.finished == 0, "\(unfenced)")
     }
 
+    /// SubagentStart is asynchronous, so a Stop can arrive before it. The Stop's list names the subagent, but the run has no id to match yet.
+    static func checkWorkBackgroundStopRace() {
+        let key = SessionKey(host: vm, sessionId: workSession)
+        let background = agentInput("bg sweep", background: true)
+        let agentId = "a-bg"
+
+        let launch = [
+            workEvent("UserPromptSubmit", ["prompt": "run one background agent and wait for it"]),
+            pre("Agent", background, useId: "call-bg"),
+            post("Agent", background, ["status": "async_launched"], useId: "call-bg"),
+            workEvent("Stop", ["last_assistant_message": "Waiting for the agent.",
+                               "background_tasks": [["id": agentId, "type": "subagent", "status": "running", "agent_type": "general-purpose"]]]),
+        ]
+        let start = workEvent("SubagentStart", ["agent_id": agentId, "agent_type": "general-purpose"])
+        let stop = workEvent("SubagentStop", ["agent_id": agentId, "agent_type": "general-purpose"])
+        let handBack = workEvent("UserPromptSubmit", ["prompt": "<agent-message from=\"a-bg\">\n[Subagent hand-back]\nreport\n</agent-message>"])
+        let finish = workEvent("Stop", ["last_assistant_message": "The agent finished.", "background_tasks": []])
+
+        func run(_ events: [HookEvent]) -> (status: CardStatus?, glyph: IndicatorState, finished: Int) {
+            let store = SessionStore(engine: Engine(path: "/nonexistent/engine"))
+            var finished = 0
+            store.onAttention = { if $0 == .raised(.finished, key) { finished += 1 } }
+            events.forEach { store.apply(workRequest($0)) }
+            return (store.cards.first { $0.sessionKey == key }?.status, MenuBarLook.make(cards: store.cards, state: .idle).glyph, finished)
+        }
+
+        let early = run(launch)
+        check("a Stop before SubagentStart keeps the card working while its listed subagent runs", early.status == .working, "\(early)")
+        check("a Stop before SubagentStart keeps the menu bar working", early.glyph == .working, "\(early)")
+        check("a Stop before SubagentStart fires no Finished", early.finished == 0, "\(early)")
+
+        let done = run(launch + [start, stop, handBack, finish])
+        check("a late SubagentStart links to the still-running run and the hand-back Stop fires Finished once",
+              done.status == .done && done.finished == 1, "\(done)")
+    }
+
     /// A working card always shows its boxes. A finished one shows them only once the card is expanded.
     static func checkWorkCard(_ engine: Engine) async {
         let store = await loadedStore(engine)

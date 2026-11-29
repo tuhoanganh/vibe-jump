@@ -181,11 +181,12 @@ struct SessionWork: Equatable, Sendable {
     }
 
     /// Ends runs whose SubagentStop never came, as after an interrupt. A foreground run cannot outlive its turn, and no run outlives its session.
-    /// A background run survives the Stop only while `reportedRunning` still lists it, which recovers a lost SubagentStop at the hand-back Stop.
+    /// A background run survives while `reportedRunning` lists it, or while it has no id yet and the list is non-empty because SubagentStart has not arrived.
+    /// An empty list recovers a lost SubagentStop at the hand-back Stop.
     private mutating func endRunning(at now: Date, keepingBackground: Bool, reportedRunning: Set<String>? = nil) {
         for index in subagents.indices where subagents[index].isRunning {
             let run = subagents[index]
-            let stillRunning = reportedRunning.map { ids in run.agentId.map(ids.contains) ?? false } ?? true
+            let stillRunning = reportedRunning.map { ids in run.agentId.map(ids.contains) ?? !ids.isEmpty } ?? true
             if keepingBackground && run.background && stillRunning { continue }
             subagents[index].endedAt = now
         }
