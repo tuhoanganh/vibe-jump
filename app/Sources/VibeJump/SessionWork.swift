@@ -66,6 +66,8 @@ struct SessionWork: Equatable, Sendable {
     private(set) var tasks: [TaskItem] = []
     private(set) var subagents: [SubagentRun] = []
     private(set) var activity: String?
+    /// Jobs the last Stop still listed as running. A background Bash command outlives its turn and reports through a later notification turn.
+    private(set) var backgroundJobs: Set<String> = []
 
     var isEmpty: Bool { tasks.isEmpty && subagents.isEmpty && activity == nil }
 
@@ -82,6 +84,8 @@ struct SessionWork: Equatable, Sendable {
     }
 
     var runningSubagents: Int { subagents.filter(\.isRunning).count }
+
+    var runningBackground: Int { runningSubagents + backgroundJobs.count }
 
     mutating func apply(_ event: HookEvent, at now: Date) {
         switch event.kind {
@@ -106,9 +110,11 @@ struct SessionWork: Equatable, Sendable {
             upsert(id: note.id, subject: note.subject, state: .completed, overwriteState: true)
         case .stop, .stopFailure:
             activity = nil
-            endRunning(at: now, keepingBackground: true, reportedRunning: event.backgroundAgents)
+            if let tasks = event.backgroundTasks { backgroundJobs = tasks.jobs }
+            endRunning(at: now, keepingBackground: true, reported: event.backgroundTasks)
         case .sessionEnd:
             activity = nil
+            backgroundJobs = []
             endRunning(at: now, keepingBackground: false)
         case .sessionStart(let source):
             // "compact" and "resume" continue the same conversation, and its task list survives them.
@@ -181,12 +187,12 @@ struct SessionWork: Equatable, Sendable {
     }
 
     /// Ends runs whose SubagentStop never came, as after an interrupt. A foreground run cannot outlive its turn, and no run outlives its session.
-    /// A background run survives while `reportedRunning` lists it, or while it has no id yet and the list is non-empty because SubagentStart has not arrived.
+    /// A background run survives while `reported` names its agent, or while it has no id yet and the list names a subagent because SubagentStart has not arrived.
     /// An empty list recovers a lost SubagentStop at the hand-back Stop.
-    private mutating func endRunning(at now: Date, keepingBackground: Bool, reportedRunning: Set<String>? = nil) {
+    private mutating func endRunning(at now: Date, keepingBackground: Bool, reported: BackgroundTasks? = nil) {
         for index in subagents.indices where subagents[index].isRunning {
             let run = subagents[index]
-            let stillRunning = reportedRunning.map { ids in run.agentId.map(ids.contains) ?? !ids.isEmpty } ?? true
+            let stillRunning = reported.map { tasks in run.agentId.map(tasks.agents.contains) ?? !tasks.agents.isEmpty } ?? true
             if keepingBackground && run.background && stillRunning { continue }
             subagents[index].endedAt = now
         }

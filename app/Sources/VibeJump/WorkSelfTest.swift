@@ -587,7 +587,7 @@ extension SelfTest {
     private static func renamed(_ event: HookEvent, session: String) -> HookEvent {
         HookEvent(sessionId: session, cwd: event.cwd, transcriptPath: event.transcriptPath,
                   permissionMode: event.permissionMode, effort: event.effort, agent: event.agent,
-                  backgroundAgents: event.backgroundAgents, kind: event.kind)
+                  backgroundTasks: event.backgroundTasks, kind: event.kind)
     }
 
     static func workRequest(_ event: HookEvent, pane: String = "%3", at: Date = Date()) -> HookRequest {
