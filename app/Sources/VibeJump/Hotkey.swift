@@ -313,6 +313,7 @@ final class HotkeyManager: ObservableObject {
         if let error = errors[action] { AppLog.write("hotkey \(action.rawValue) \(error)") }
     }
 
+    @discardableResult
     private func install(_ action: HotkeyAction, _ combo: KeyCombo?) -> OSStatus {
         if let injected { return injected(action, combo) }
         let carbon = carbon ?? CarbonHotKeys { [weak self] in self?.onTrigger?($0) }
