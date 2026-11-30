@@ -232,13 +232,18 @@ struct Engine {
         }
 
         try process.run()
-        if let stdin, let stdinPipe {
-            try? stdinPipe.fileHandleForWriting.write(contentsOf: stdin)
-            try? stdinPipe.fileHandleForWriting.close()
-        }
         let didTimeOut = FlagBox()
         let watchdog = DispatchWorkItem { didTimeOut.set(); process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        if let stdin, let stdinPipe {
+            // The engine exits without reading stdin when it rejects the host, pane or
+            // choice, so the write can hit EPIPE. F_SETNOSIGPIPE keeps that from killing
+            // the app, and the watchdog armed above unblocks a write the engine never drains.
+            let fd = stdinPipe.fileHandleForWriting.fileDescriptor
+            _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+            try? stdinPipe.fileHandleForWriting.write(contentsOf: stdin)
+            try? stdinPipe.fileHandleForWriting.close()
+        }
         process.waitUntilExit()
         watchdog.cancel()
         _ = drained.wait(timeout: .now() + 1)
