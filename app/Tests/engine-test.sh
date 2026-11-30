@@ -168,7 +168,7 @@ $RULE"
 
 answer() {   # <screen> <choice> <request text> [screen after the key]
   print -r -- "$1" > $T/pane; print -r -- "${4:-$IDLE}" > $T/after; : > $T/keys.log
-  OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" "$3" 2>&1)"; RC=$?
+  OUT="$(print -r -- "$3" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" 2>&1)"; RC=$?
   KEYS="$(<$T/keys.log)"
 }
 sent() { [ "$OUT" = "{\"ok\": true, \"option\": $1, \"cleared\": true}" -a "$KEYS" = "-t %3 $1" -a $RC -eq 0 ]; }
@@ -193,13 +193,13 @@ answer "$SHORT_DIALOG" yes "Run this exact Bash command"; check "answer looks fo
 answer "$IDLE" yes "$CMD"; check "answer refuses when no dialog is on screen" refused false "Claude shows no permission prompt in that pane."
 answer "$STALE" yes "$CMD"; check "answer refuses a dialog that Claude's prompt box has replaced" refused false "Claude shows no permission prompt in that pane."
 answer "$BASH_DIALOG" maybe "$CMD"; check "answer rejects an unknown choice before any ssh" [ "$OUT" = '{"ok":false,"error":"invalid choice"}' -a $RC -eq 1 ]
-OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 '%3;id' yes "$CMD" 2>&1)"
+OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 '%3;id' yes </dev/null 2>&1)"
 check "answer rejects a bad pane id" [ "$OUT" = '{"ok":false,"error":"invalid pane id"}' ]
-OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer other@192.0.2.99 %3 yes "$CMD" 2>&1)"
+OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer other@192.0.2.99 %3 yes </dev/null 2>&1)"
 check "answer rejects an unknown host" [ "$OUT" = '{"ok":false,"error":"unknown or invalid host"}' ]
 answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ "$OUT" = '{"ok":false,"error":"missing or oversized request text"}' -a -z "$KEYS" ]
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
-B64="$(print -rn -- "$CMD" | base64 | tr -d '\n')"
+B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
 
 print "$pass passed, $fail failed"
