@@ -199,6 +199,8 @@ OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE
 check "answer rejects an unknown host" [ "$OUT" = '{"ok":false,"error":"unknown or invalid host"}' ]
 answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ "$OUT" = '{"ok":false,"error":"missing or oversized request text"}' -a -z "$KEYS" ]
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
+B64="$(print -rn -- "$CMD" | base64 | tr -d '\n')"
+check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
 
 print "$pass passed, $fail failed"
 (( fail == 0 ))
