@@ -143,7 +143,7 @@ struct Engine {
         throw EngineError.badOutput("kill reply was not JSON")
     }
 
-    /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer.
+    /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer. The request text goes on stdin so it never reaches a `ps` argument vector.
     func answer(host: String, pane: String, _ answer: PermissionAnswer, expect: String) async throws -> PaneAnswer {
         struct Reply: Decodable { let ok: Bool; let error: String?; let dialog: Bool?; let cleared: Bool? }
         let choice = switch answer {
@@ -152,7 +152,7 @@ struct Engine {
         case .alwaysAllow: "always"
         case .bypass: "auto"
         }
-        let out = try await run(["--answer", host, pane, choice, expect], requireSuccess: false)
+        let out = try await run(["--answer", host, pane, choice], stdin: Data(expect.utf8), requireSuccess: false)
         if let reply = try? JSONDecoder().decode(Reply.self, from: out.stdout) {
             return reply.ok ? .sent(cleared: reply.cleared ?? false) : .refused(reply.error ?? "The host refused the answer.", dialogShown: reply.dialog ?? true)
         }
@@ -185,15 +185,15 @@ struct Engine {
         let stderr: String
     }
 
-    private func run(_ args: [String], requireSuccess: Bool) async throws -> Output {
+    private func run(_ args: [String], stdin: Data? = nil, requireSuccess: Bool) async throws -> Output {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try execute(args, requireSuccess: requireSuccess) })
+                continuation.resume(with: Result { try execute(args, stdin: stdin, requireSuccess: requireSuccess) })
             }
         }
     }
 
-    private func execute(_ args: [String], requireSuccess: Bool) throws -> Output {
+    private func execute(_ args: [String], stdin: Data?, requireSuccess: Bool) throws -> Output {
         guard FileManager.default.isReadableFile(atPath: path) else {
             throw EngineError.engineMissing(path: path)
         }
@@ -201,7 +201,15 @@ struct Engine {
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = [path] + args
         process.environment = Self.childEnvironment()
-        process.standardInput = FileHandle.nullDevice
+        let stdinPipe: Pipe?
+        if stdin != nil {
+            let pipe = Pipe()
+            stdinPipe = pipe
+            process.standardInput = pipe
+        } else {
+            stdinPipe = nil
+            process.standardInput = FileHandle.nullDevice
+        }
 
         let outPipe = Pipe(), errPipe = Pipe()
         process.standardOutput = outPipe
@@ -227,6 +235,15 @@ struct Engine {
         let didTimeOut = FlagBox()
         let watchdog = DispatchWorkItem { didTimeOut.set(); process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        if let stdin, let stdinPipe {
+            // The engine exits without reading stdin when it rejects the host, pane or
+            // choice, so the write can hit EPIPE. F_SETNOSIGPIPE keeps that from killing
+            // the app, and the watchdog armed above unblocks a write the engine never drains.
+            let fd = stdinPipe.fileHandleForWriting.fileDescriptor
+            _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+            try? stdinPipe.fileHandleForWriting.write(contentsOf: stdin)
+            try? stdinPipe.fileHandleForWriting.close()
+        }
         process.waitUntilExit()
         watchdog.cancel()
         _ = drained.wait(timeout: .now() + 1)

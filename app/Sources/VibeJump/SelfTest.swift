@@ -114,6 +114,7 @@ enum SelfTest {
         await checkWorkArchive(engine)
         checkWorkBackgroundStop()
         checkWorkBackgroundStopRace()
+        checkWorkBackgroundShell()
         checkFinishedTurnOrigin()
         await checkWorkCard(engine)
         await checkPanelLayout(engine)

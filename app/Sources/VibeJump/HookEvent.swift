@@ -59,6 +59,15 @@ struct AgentOrigin: Equatable, Sendable {
     let type: String
 }
 
+/// The background work a Stop still lists, from `background_tasks`. A subagent and a background Bash job share the list and differ by `type`.
+struct BackgroundTasks: Equatable, Sendable {
+    /// Subagent agent ids still running. A Stop keeps their runs alive.
+    var agents: Set<String> = []
+    /// Running jobs that are not subagents, such as a command started with `run_in_background`.
+    var jobs: Set<String> = []
+    var running: Int { agents.count + jobs.count }
+}
+
 /// What TaskCreated and TaskCompleted carry. They repeat what the task tools already said, so they only accelerate.
 struct TaskNote: Equatable, Sendable {
     let id: String
@@ -128,8 +137,8 @@ struct HookEvent: Equatable, Sendable {
     let permissionMode: String?
     var effort: String? = nil
     var agent: AgentOrigin? = nil
-    /// Agent ids a Stop still lists as running background subagents. nil when the payload omits `background_tasks`, as older Claude Code does.
-    var backgroundAgents: Set<String>? = nil
+    /// Background work a Stop still lists as running. nil when the payload omits `background_tasks`, as older Claude Code does.
+    var backgroundTasks: BackgroundTasks? = nil
     let kind: HookEventKind
 }
 
@@ -192,15 +201,14 @@ private struct HookBody {
         TaskNote(id: try string("task_id"), subject: try string("task_subject"))
     }
 
-    func runningBackgroundAgents() -> Set<String>? {
+    func runningBackgroundTasks() -> BackgroundTasks? {
         guard case .array(let items)? = fields["background_tasks"] else { return nil }
-        var ids = Set<String>()
+        var tasks = BackgroundTasks()
         for case .object(let task) in items {
-            guard case .string("subagent")? = task["type"], case .string("running")? = task["status"],
-                  case .string(let id)? = task["id"] else { continue }
-            ids.insert(id)
+            guard case .string("running")? = task["status"], case .string(let id)? = task["id"] else { continue }
+            if case .string("subagent")? = task["type"] { tasks.agents.insert(id) } else { tasks.jobs.insert(id) }
         }
-        return ids
+        return tasks
     }
 }
 
@@ -238,9 +246,9 @@ extension HookEvent {
         if let id = body.optString("agent_id"), let type = body.optString("agent_type") { agent = AgentOrigin(id: id, type: type) }
         // An agent-scoped event reports the subagent's own effort, not the session's, so only the main thread sets the badge.
         let effort = agent == nil ? body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized) : nil
-        let background = (name == "Stop" || name == "StopFailure") ? body.runningBackgroundAgents() : nil
+        let background = (name == "Stop" || name == "StopFailure") ? body.runningBackgroundTasks() : nil
         return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
                          permissionMode: body.optString("permission_mode"),
-                         effort: effort, agent: agent, backgroundAgents: background, kind: kind)
+                         effort: effort, agent: agent, backgroundTasks: background, kind: kind)
     }
 }

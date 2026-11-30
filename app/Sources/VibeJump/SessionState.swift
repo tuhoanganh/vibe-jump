@@ -187,16 +187,21 @@ struct LiveSession: Equatable, Identifiable {
     var lastEventAt: Date
     var lastPrompt: String? = nil
     var turnOrigin = TurnOrigin.system
+    /// A user turn reached done while background work still ran, so its Finished waits for the system turn that reports the work done.
+    var deferredFinish = false
     var model: String? = nil
     var effort: String? = nil
     var work = SessionWork()
 
     var id: SessionKey { key }
 
-    /// A Stop while background subagents run only hands the turn to them, so the session reads as working until they end.
+    /// A Stop while background work runs only hands the turn to it, so the session reads as working until the work ends.
     var status: CardStatus {
-        phase.isDone && work.runningSubagents > 0 ? .working : CardStatus(phase: phase)
+        phase.isDone && work.runningBackground > 0 ? .working : CardStatus(phase: phase)
     }
+
+    /// A turn the user or a subagent started finishes normally. A system turn finishes only a chain whose earlier finish was deferred.
+    var claimsFinish: Bool { turnOrigin.raisesFinished || deferredFinish }
 }
 
 enum SessionRow {
@@ -208,6 +213,8 @@ struct PhaseChange {
     let key: SessionKey
     let old: SessionPhase
     let new: SessionPhase
+    /// This Stop is the session's Finished: the phase reached done and no background work is left.
+    var finishes: Bool = false
 }
 
 struct SessionTable {
@@ -238,8 +245,15 @@ struct SessionTable {
         if let effort = request.event.effort { record.effort = effort }
         if let place = SessionPlace(source: request.source) { record.place = place }
         if let pid = request.source.pid { record.pid = pid }
+        var finishes = false
+        if old != record.phase, record.phase.isDone {
+            let running = record.work.runningBackground
+            finishes = running == 0 && record.claimsFinish
+            if running > 0, record.turnOrigin.raisesFinished { record.deferredFinish = true }
+            if finishes { record.deferredFinish = false }
+        }
         records[key] = record
-        return old == record.phase ? nil : PhaseChange(key: key, old: old, new: record.phase)
+        return old == record.phase ? nil : PhaseChange(key: key, old: old, new: record.phase, finishes: finishes)
     }
 
     /// A post for a session with no record yet is dropped. The next statusLine refresh brings the same facts again.

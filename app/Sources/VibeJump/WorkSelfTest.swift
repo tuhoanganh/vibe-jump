@@ -481,6 +481,71 @@ extension SelfTest {
         check("a turn that starts with a subagent hand-back fires Finished once", handedBack.finished == 1 && handedBack.status == .done, "\(handedBack)")
     }
 
+    /// The shape is the real capture of `run_in_background` Bash on Claude Code 2.1.332: a running `type: "shell"`
+    /// entry at the first Stop, then a `<task-notification>` turn whose Stop lists nothing.
+    static func checkWorkBackgroundShell() {
+        let key = SessionKey(host: vm, sessionId: workSession)
+        let bash: [String: Any] = ["command": "sleep 15; echo BG-DONE-4711", "description": "Sleep then print",
+                                   "run_in_background": true]
+        let notification = """
+        <task-notification>
+        <task-id>bt1</task-id>
+        <status>completed</status>
+        <summary>Background command "Sleep then print" completed (exit code 0)</summary>
+        </task-notification>
+        """
+        let launch = [
+            workEvent("UserPromptSubmit", ["prompt": "run the sleep in the background and end your turn"]),
+            pre("Bash", bash, useId: "call-bg-bash"),
+            post("Bash", bash, ["stdout": "", "backgroundTaskId": "bt1"], useId: "call-bg-bash"),
+            workEvent("Stop", ["last_assistant_message": "Started it.",
+                               "background_tasks": [["id": "bt1", "type": "shell", "status": "running",
+                                                     "description": "Sleep then print",
+                                                     "command": "sleep 15; echo BG-DONE-4711"]]]),
+        ]
+        let reporting = [
+            workEvent("UserPromptSubmit", ["prompt": notification]),
+            pre("Read", ["file_path": "/work/tasks/bt1.output"], useId: "call-read"),
+            post("Read", ["file_path": "/work/tasks/bt1.output"], ["content": "BG-DONE-4711"], useId: "call-read"),
+        ]
+        let finish = workEvent("Stop", ["last_assistant_message": "It printed BG-DONE-4711.", "background_tasks": []])
+
+        func run(_ events: [HookEvent]) -> (status: CardStatus?, glyph: IndicatorState, finished: Int) {
+            let store = SessionStore(engine: Engine(path: "/nonexistent/engine"))
+            var finished = 0
+            store.onAttention = { if $0 == .raised(.finished, key) { finished += 1 } }
+            events.forEach { store.apply(workRequest($0)) }
+            return (store.cards.first { $0.sessionKey == key }?.status,
+                    MenuBarLook.make(cards: store.cards, state: .idle).glyph, finished)
+        }
+
+        let waiting = run(launch)
+        check("a Stop beside a running background Bash job leaves the card working", waiting.status == .working, "\(waiting)")
+        check("a Stop beside a running background Bash job leaves the menu bar working", waiting.glyph == .working, "\(waiting)")
+        check("a Stop beside a running background Bash job fires no Finished", waiting.finished == 0, "\(waiting)")
+
+        let reported = run(launch + reporting + [finish])
+        check("the task-notification turn's Stop fires Finished once", reported.finished == 1, "\(reported)")
+        check("the task-notification turn's Stop leaves the card done", reported.status == .done, "\(reported)")
+
+        let unprompted = run([workEvent("UserPromptSubmit", ["prompt": notification]), finish])
+        check("a task-notification turn with no deferred finish stays silent",
+              unprompted.finished == 0 && unprompted.status == .done, "\(unprompted)")
+
+        let secondJob = [
+            workEvent("UserPromptSubmit", ["prompt": notification]),
+            pre("Bash", bash, useId: "call-bg2"),
+            post("Bash", bash, ["backgroundTaskId": "bt2"], useId: "call-bg2"),
+            workEvent("Stop", ["background_tasks": [["id": "bt2", "type": "shell", "status": "running"]]]),
+        ]
+        let held = run(launch + secondJob)
+        check("a reporting turn that starts another job keeps the card working",
+              held.status == .working && held.finished == 0, "\(held)")
+        let closed = run(launch + secondJob + [workEvent("UserPromptSubmit", ["prompt": notification]), finish])
+        check("the chain fires Finished once when the last job reports",
+              closed.finished == 1 && closed.status == .done, "\(closed)")
+    }
+
     /// A working card always shows its boxes. A finished one shows them only once the card is expanded.
     static func checkWorkCard(_ engine: Engine) async {
         let store = await loadedStore(engine)
@@ -522,7 +587,7 @@ extension SelfTest {
     private static func renamed(_ event: HookEvent, session: String) -> HookEvent {
         HookEvent(sessionId: session, cwd: event.cwd, transcriptPath: event.transcriptPath,
                   permissionMode: event.permissionMode, effort: event.effort, agent: event.agent,
-                  backgroundAgents: event.backgroundAgents, kind: event.kind)
+                  backgroundTasks: event.backgroundTasks, kind: event.kind)
     }
 
     static func workRequest(_ event: HookEvent, pane: String = "%3", at: Date = Date()) -> HookRequest {

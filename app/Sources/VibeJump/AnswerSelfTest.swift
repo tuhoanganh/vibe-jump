@@ -9,6 +9,7 @@ extension SelfTest {
         await checkPaneReplyIsImmediate(engine)
         await checkPaneAskClears()
         await checkPaneAnswers()
+        await checkAnswerStdinWithNoReader()
         await checkHeldAlwaysAllow()
         await checkAnswerRow(engine)
     }
@@ -128,7 +129,9 @@ extension SelfTest {
         let script = dir.appendingPathComponent("engine.sh").path
         let log = dir.appendingPathComponent("argv.log").path
         try? Data("""
-        print -rl -- "$@" "--" >> \(log)
+        req="$(cat)"
+        print -r -- "ARGV: $*" >> \(log)
+        print -r -- "STDIN: $req" >> \(log)
         sleep ${VJ_ANSWER_DELAY:-0}
         print -r -- "$VJ_ANSWER_REPLY"
         """.utf8).write(to: URL(fileURLWithPath: script))
@@ -140,10 +143,11 @@ extension SelfTest {
         defer { try? FileManager.default.removeItem(atPath: (log as NSString).deletingLastPathComponent); unsetenv("VJ_ANSWER_REPLY"); unsetenv("VJ_ANSWER_DELAY") }
         let store = SessionStore(engine: engine)
         let command = #"python3 -c "print(4201)""#
-        func calls() -> [[String]] {
-            let text = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
-            return text.components(separatedBy: "--\n").filter { !$0.isEmpty }.map { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter { !$0.isEmpty } }
+        func recorded() -> [String] {
+            ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         }
+        func argvs() -> [[String]] { recorded().filter { $0.hasPrefix("ARGV: ") }.map { $0.dropFirst(6).split(separator: " ").map(String.init) } }
+        func stdins() -> [String] { recorded().filter { $0.hasPrefix("STDIN: ") }.map { String($0.dropFirst(7)) } }
         func ask(_ session: String) async -> SessionKey {
             let request = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: suggestions()), session: session, pane: "%3")
             store.apply(request)
@@ -160,7 +164,7 @@ extension SelfTest {
             store.answer(key, answer)
             let done = await waitFor(seconds: 3) { store.held[key] == nil }
             check("\(answer.label(on: .pane)) on a pane sends the \(token) choice with the command and clears the card",
-                  done && calls() == [["--answer", vm, "%3", token, command]] && phase(key) == after, "\(calls()) \(String(describing: phase(key)))")
+                  done && argvs() == [["--answer", vm, "%3", token]] && stdins() == [command] && phase(key) == after, "\(argvs()) \(stdins()) \(String(describing: phase(key)))")
         }
 
         try? FileManager.default.removeItem(atPath: log)
@@ -170,7 +174,7 @@ extension SelfTest {
         let inFlight = store.cards.first { $0.sessionKey == twice }?.ask?.sending
         store.answer(twice, .deny)
         _ = await waitFor(seconds: 3) { store.held[twice] == nil }
-        check("a second click while the first answer is on its way sends nothing", inFlight == .allowOnce && calls().count == 1 && calls().first?[3] == "yes", "\(calls())")
+        check("a second click while the first answer is on its way sends nothing", inFlight == .allowOnce && argvs().count == 1 && argvs().first?[3] == "yes" && stdins() == [command], "\(argvs()) \(stdins())")
         unsetenv("VJ_ANSWER_DELAY")
 
         store.banner = nil
@@ -194,6 +198,28 @@ extension SelfTest {
         store.answer(stuck, .allowOnce)
         _ = await waitFor(seconds: 3) { store.banner != nil }
         check("a key that leaves the dialog on screen keeps the ask and says so", store.held[stuck] != nil && store.held[stuck]?.sending == nil && store.banner?.contains("still shows") == true, store.banner ?? "")
+    }
+
+    @MainActor private final class SettleBox {
+        var settled = false
+    }
+
+    /// The engine rejects the host, pane or choice by exiting without reading stdin. A request larger than the pipe buffer must settle without killing the app with SIGPIPE or stalling the timeout on a read that never comes.
+    private static func checkAnswerStdinWithNoReader() async {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("engine.sh").path
+        try? Data("exit 0\n".utf8).write(to: URL(fileURLWithPath: script))
+        let request = String(repeating: "x", count: 128 * 1024)
+        let box = SettleBox()
+        let task = Task { @MainActor in
+            _ = try? await Engine(path: script, timeout: 3).answer(host: "h", pane: "%3", .allowOnce, expect: request)
+            box.settled = true
+        }
+        let settled = await waitFor(seconds: 6) { box.settled }
+        if !settled { task.cancel() }
+        check("an answer larger than the pipe buffer settles when the engine exits without reading it", settled)
     }
 
     private static func checkHeldAlwaysAllow() async {
