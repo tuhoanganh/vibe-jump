@@ -1,0 +1,26 @@
+{
+  "seq": 4,
+  "received_at": "2026-11-08T22:38:13.076+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "377",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "47c1edb0-9a60-4b2f-be99-12a9a781a443",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/47c1edb0-9a60-4b2f-be99-12a9a781a443.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "18b7d0cd-2533-4ab6-b228-77e30faaff9e",
+    "hook_event_name": "Notification",
+    "message": "Claude needs your permission",
+    "notification_type": "permission_prompt"
+  }
+}

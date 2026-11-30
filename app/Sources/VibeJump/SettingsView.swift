@@ -2,44 +2,376 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    static let size = CGSize(width: 720, height: 540)
+
     @ObservedObject var hotkey: HotkeyManager
+    @ObservedObject var store: SessionStore
     let enginePath: String
+    @ObservedObject var eventLog: HookEventLog
+    let defaults: UserDefaults
+    @ObservedObject var router: RouterUsagePoller
+    let useNewPort: () -> Void
+    let settingsFile: URL
+    /// Shows the rename pencil on this account, as the pointer would. For renders.
+    var accountHover: String?
+    var previewSound: (SystemSound) -> Void = { _ in }
+    @State private var pane: SettingsPane?
+    @State private var hookStatus: HookInstallStatus = .absent
+    @State private var hookBackup: String?
+    @State private var hookError: String?
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var policy = AttentionPolicy()
+    @State private var routerURL = ""
+    @State private var routerKey = ""
+    @State private var routerError: String?
+    @FocusState private var routerURLFocused: Bool
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
+    /// The window, not the view, sets the size. A hosting controller would fit the area below the
+    /// titlebar to the view, which leaves the full-size content view taller than the view.
+    static func makeWindow<Root: View>(_ root: Root) -> NSWindow {
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.setContentSize(size)
+        return window
+    }
+
     var body: some View {
-        Form {
-            Picker("Global shortcut", selection: Binding(get: { hotkey.preset }, set: { hotkey.select($0) })) {
-                ForEach(HotkeyPreset.allCases) { Text($0.label).tag($0) }
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                sidebar(titlebar: proxy.safeAreaInsets.top)
+                Divider()
+                detail(titlebar: proxy.safeAreaInsets.top)
             }
-            if let error = hotkey.error {
-                Text(error).font(.caption).foregroundStyle(.red)
-            }
+            .ignoresSafeArea()
+        }
+        .onAppear {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+            policy = AttentionPolicy(defaults: defaults)
+            routerURL = defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL
+            refreshHookStatus()
+        }
+    }
 
-            Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
-            if let loginError {
-                Text(loginError).font(.caption).foregroundStyle(.red)
-            }
+    private var selected: SettingsPane { pane ?? SettingsPane.stored(in: defaults) }
 
-            LabeledContent("Log") {
-                Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
-            }
-            LabeledContent("Version", value: version)
-            LabeledContent("Engine") {
-                Text(enginePath)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .multilineTextAlignment(.trailing)
+    private var selection: Binding<SettingsPane?> {
+        Binding(get: { selected }, set: { new in
+            guard let new, new != selected else { return }
+            pane = new
+            new.store(in: defaults)
+        })
+    }
+
+    private func sidebar(titlebar: CGFloat) -> some View {
+        List(selection: selection) {
+            ForEach(SettingsPaneGroup.allCases) { group in
+                if let title = group.title {
+                    Section(title) { sidebarRows(group) }
+                } else {
+                    sidebarRows(group)
+                }
             }
         }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: titlebar) }
+        .frame(width: 196)
+    }
+
+    @ViewBuilder private func sidebarRows(_ group: SettingsPaneGroup) -> some View {
+        ForEach(SettingsPane.panes(in: group)) { pane in
+            HStack(spacing: 8) {
+                SettingsIcon(symbol: pane.symbol, tint: pane.tint)
+                Text(pane.title).font(.system(size: 13))
+            }
+            .tag(pane)
+        }
+    }
+
+    private func detail(titlebar: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                SettingsIcon(symbol: selected.symbol, tint: selected.tint, size: 22)
+                Text(selected.title).font(.system(size: 17, weight: .semibold))
+            }
+            .padding(.horizontal, 20)
+            .frame(height: titlebar)
+
+            // A form's scroll view reaches up under the pane title; clipping keeps scrolled rows from drawing over it.
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+        }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .onAppear { launchAtLogin = SMAppService.mainApp.status == .enabled }
+        .scrollContentBackground(.hidden)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch selected {
+        case .general: generalPane
+        case .appearance: appearancePane
+        case .sessions: sessionsPane
+        case .notifications: notificationsPane
+        case .shortcuts: shortcutsPane
+        case .claudeCode: claudeCodePane
+        case .usage: usagePane
+        case .about: aboutPane
+        }
+    }
+
+    private var generalPane: some View {
+        Form {
+            Section("Startup") {
+                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                if let loginError {
+                    Text(loginError).font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private var appearancePane: some View {
+        Form {
+            Section("Panel appearance") {
+                Picker("Accent color", selection: themeBinding(\.accent)) {
+                    ForEach(ThemeAccent.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Background", selection: themeBinding(\.background)) {
+                    ForEach(ThemeBackground.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Text size", selection: themeBinding(\.textSize)) {
+                    ForEach(ThemeTextSize.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Density", selection: themeBinding(\.density)) {
+                    ForEach(ThemeDensity.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Text("Red, orange, yellow and green are left out of the accent colors because the panel uses them for error, waiting and done.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var sessionsPane: some View {
+        Form {
+            Section("Session list") {
+                Picker("Group sessions by", selection: Binding(get: { store.grouping }, set: { store.setGrouping($0) })) {
+                    ForEach(Grouping.allCases) { Text($0.label).tag($0) }
+                }
+                Button("Reset custom names") { store.resetNames() }
+                    .disabled(store.names.isEmpty)
+                Text("Rename a session or a host from its context menu in the panel. An empty name restores the default.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var notificationsPane: some View {
+        Form {
+            Section {
+                ForEach(AttentionTrigger.allCases) { trigger in
+                    LabeledContent(trigger.title) {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.three) {
+                            Toggle("Open panel", isOn: reactionBinding(trigger, \.opensPanel)).toggleStyle(.checkbox)
+                            Picker("Sound", selection: soundBinding(trigger)) {
+                                Text("None").tag(SystemSound?.none)
+                                Divider()
+                                ForEach(SystemSound.all, id: \.self) { Text($0.name).tag(SystemSound?.some($0)) }
+                            }
+                            .labelsHidden()
+                            .frame(width: 120, alignment: .trailing)
+                        }
+                    }
+                }
+            } header: {
+                Text("Events")
+            } footer: {
+                Text("A sound plays even when the panel stays closed.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section("Closing") {
+                Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
+                    policy.closeDelay = $0
+                    defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
+                })) {
+                    ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                }
+                Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var shortcutsPane: some View {
+        Form {
+            Section("Global shortcuts") {
+                ForEach(HotkeyAction.allCases) { action in
+                    LabeledContent {
+                        ShortcutRecorder(title: action.title, combo: hotkey.combo(for: action), recording: hotkey.recording == action,
+                                         toggle: {
+                                             if hotkey.recording == action { hotkey.stopRecording() } else { hotkey.startRecording(action, in: NSApp.keyWindow) }
+                                         },
+                                         clear: { hotkey.bind(nil, to: action) })
+                    } label: {
+                        Text(action.title)
+                        if let message = hotkey.message(for: action) {
+                            Text(message).foregroundStyle(.red)
+                        }
+                    }
+                }
+                Text("Allow and Deny answer the permission request selected in the open panel. When the panel is closed, either one opens it on the newest request and answers nothing, so you see the command first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onDisappear { hotkey.stopRecording() }
+    }
+
+    private var claudeCodePane: some View {
+        Form {
+            Section("Session reporting") {
+                Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
+                Text(hookCaption).font(.caption).foregroundStyle(.secondary)
+                if let hookBackup {
+                    Text("Backup saved as \(hookBackup)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let hookError {
+                    Text(hookError).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Section("Connection") {
+                hookServerRow
+            }
+        }
+    }
+
+    private var usagePane: some View {
+        Form {
+            Section {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let report = store.routerReport {
+                        UsageListView(board: UsageBoard(report: report, labels: store.accountLabels, pins: store.accountPins, now: context.date),
+                                      now: context.date, nameWidth: 156, hovered: accountHover, onRename: { store.renameAccount($0, to: $1) },
+                                      onPin: { store.pinAccount($0, $1) },
+                                      checkAgain: { router.refresh() })
+                    } else {
+                        Text("Save an OmniRoute API key below to list the accounts and their limits here.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Limits")
+                    Spacer()
+                    if store.routerReport != nil {
+                        Text("Hover a name to rename it").font(.caption).fontWeight(.regular).foregroundStyle(.tertiary)
+                    }
+                }
+            } footer: {
+                Text("OmniRoute refreshes Claude limits about every 70 minutes unless its dashboard is open, so a number can lag behind your real usage.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section("OmniRoute quota for This Mac") {
+                TextField("URL", text: $routerURL)
+                    .focused($routerURLFocused)
+                    .onSubmit(commitRouterURL)
+                    .onChange(of: routerURLFocused) { _, focused in if !focused { commitRouterURL() } }
+                    .onDisappear(perform: commitRouterURL)
+                SecureField("API key", text: $routerKey)
+                HStack {
+                    Button("Save key", action: saveRouterKey)
+                        .disabled(routerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Remove key") {
+                        router.removeKey()
+                        routerError = nil
+                    }
+                }
+                Text(routerError ?? router.status.message)
+                    .font(.caption).foregroundStyle(routerError == nil ? Color.secondary : Color.red)
+                Text("Create a separate API key in OmniRoute's API key manager and turn on 'allow usage command' for it. VibeJump keeps the key in your login Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { router.setVisible(.settings, true) }
+        .onDisappear { router.setVisible(.settings, false) }
+    }
+
+    private var aboutPane: some View {
+        Form {
+            Section("Build") {
+                LabeledContent("Version", value: version)
+                LabeledContent("Engine") {
+                    Text(enginePath)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            Section("Logs") {
+                LabeledContent("Log") {
+                    Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
+                }
+            }
+        }
+    }
+
+    private func reactionBinding<T>(_ trigger: AttentionTrigger, _ path: WritableKeyPath<AttentionReaction, T>) -> Binding<T> {
+        Binding(get: { policy[trigger][keyPath: path] }, set: {
+            policy[trigger][keyPath: path] = $0
+            policy.save(trigger, to: defaults)
+        })
+    }
+
+    /// Picking a sound plays it once.
+    private func soundBinding(_ trigger: AttentionTrigger) -> Binding<SystemSound?> {
+        let stored = reactionBinding(trigger, \.sound)
+        return Binding(get: { stored.wrappedValue }, set: { sound in
+            stored.wrappedValue = sound
+            if let sound { previewSound(sound) }
+        })
+    }
+
+    /// Writes the open panel's theme and the saved copy together.
+    private func themeBinding<T: Equatable>(_ path: WritableKeyPath<PanelTheme, T>) -> Binding<T> {
+        Binding(get: { store.theme[keyPath: path] }, set: { value in
+            var theme = store.theme
+            theme[keyPath: path] = value
+            guard theme != store.theme else { return }
+            store.theme = theme
+            theme.save(to: defaults)
+        })
+    }
+
+    private func commitRouterURL() {
+        let typed = routerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed != (defaults.string(forKey: RouterUsagePoller.urlKey) ?? RouterUsagePoller.defaultURL) else { return }
+        defaults.set(typed, forKey: RouterUsagePoller.urlKey)
+        routerError = nil
+        router.configurationChanged()
+    }
+
+    private func saveRouterKey() {
+        commitRouterURL()
+        if router.saveKey(routerKey) {
+            routerKey = ""
+            routerError = nil
+        } else {
+            routerError = router.baseURL == nil ? "Enter a valid http or https URL first." : "Could not save the key to the Keychain."
+        }
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -50,5 +382,50 @@ struct SettingsView: View {
             loginError = "Launch at login failed: \(error.localizedDescription)"
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    private var hookCaption: String {
+        switch hookStatus {
+        case .current: "Installed in ~/.claude/settings.json."
+        case .stale: "Installed but out of date. Turn it off and on to update."
+        case .absent: "Not installed."
+        }
+    }
+
+    @ViewBuilder private var hookServerRow: some View {
+        switch eventLog.serverState {
+        case .starting:
+            LabeledContent("Hook server", value: "Starting…")
+        case .listening(let port):
+            LabeledContent("Hook server", value: "127.0.0.1:\(port)")
+        case .failed(let message):
+            LabeledContent("Hook server") {
+                HStack {
+                    Text(message).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing)
+                    Button("Use a new port", action: useNewPort)
+                }
+            }
+        }
+    }
+
+    private func refreshHookStatus() {
+        do {
+            hookStatus = try HookInstaller.status(ofFile: settingsFile)
+        } catch {
+            hookError = "Could not read settings: \(error)"
+        }
+    }
+
+    private func setHooks(_ enabled: Bool) {
+        do {
+            let supportDir = AppDelegate.supportDir
+            let result = enabled ? try HookInstaller.installAll(into: settingsFile, supportDir: supportDir)
+                                 : try HookInstaller.uninstallAll(from: settingsFile, supportDir: supportDir)
+            hookBackup = result.backup?.lastPathComponent
+            hookError = nil
+        } catch {
+            hookError = "Hook change failed: \(error)"
+        }
+        refreshHookStatus()
     }
 }

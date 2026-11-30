@@ -2,7 +2,47 @@ import Foundation
 import SwiftUI
 
 enum PanelCommand {
-    case closePanel, openSettings, quit
+    case closePanel, openSettings, quit, refreshUsage
+}
+
+enum HeldPrompt: Equatable {
+    case permission(PermissionPrompt)
+    case question(QuestionAsk)
+
+    var isPermission: Bool { if case .permission = self { true } else { false } }
+}
+
+private enum AskChannel {
+    case hook(CheckedContinuation<HookReply, Never>)
+    /// The hook already returned, so nothing waits on VibeJump. A click sends the dialog's digit to this pane.
+    case pane(host: String, pane: String)
+}
+
+struct HeldAsk {
+    let id: UUID
+    let tool: ToolCall
+    let prompt: HeldPrompt
+    let at: Date
+    fileprivate let channel: AskChannel
+    /// The answer on its way to a pane. Its buttons stay disabled until the host replies.
+    fileprivate(set) var sending: PermissionAnswer?
+
+    var route: AnswerRoute { if case .pane = channel { .pane } else { .hook } }
+    var card: CardAsk { CardAsk(id: id, prompt: prompt, route: route, sending: sending) }
+}
+
+struct CardAsk: Equatable {
+    let id: UUID
+    let prompt: HeldPrompt
+    let route: AnswerRoute
+    let sending: PermissionAnswer?
+}
+
+struct ScrollRequest: Equatable {
+    let id: SessionCard.ID
+    private let token = UUID()
+
+    init(id: SessionCard.ID) { self.id = id }
 }
 
 @MainActor
@@ -15,45 +55,346 @@ final class SessionStore: ObservableObject {
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
+            if !ListScope.isBlank(query) { scope = .all }
             selection = filtered.first?.id
         }
     }
-    @Published var selection: Session.ID?
+    @Published var selection: SessionCard.ID?
+    @Published private(set) var scrollRequest: ScrollRequest?
     @Published private(set) var pendingAction: PendingAction?
     @Published var banner: String?
+    @Published var theme = PanelTheme()
+    @Published private(set) var grouping: Grouping
+    @Published private(set) var names: DisplayNames
+    @Published private(set) var renaming: RenameTarget?
+    @Published var renameDraft = ""
     @Published var route: Route = .list
     @Published var pendingKill: Session?
     @Published var draft = NewSessionDraft()
+    @Published private(set) var live = SessionTable()
+    @Published private(set) var held: [SessionKey: HeldAsk] = [:]
+    @Published private(set) var agents: [String: LocalAgent] = [:]
+    @Published var tunnels: [String: TunnelPhase] = [:]
+    @Published private(set) var usage: [String: HostUsage] = [:]
+    /// OmniRoute's last answer for This Mac. Nil until a fetch answers, and again once the key is removed.
+    @Published private(set) var routerReport: RouterReport?
+    @Published private(set) var accountLabels: AccountLabels
+    @Published private(set) var accountPins: AccountPins
+    /// The account list popover on the This Mac header.
+    @Published var showingAccounts = false
+    @Published private(set) var archived: Set<SessionKey> = []
+    @Published private(set) var expanded: Set<SessionCard.ID> = []
+    @Published private(set) var scope = ListScope.all
+    /// The clock compaction reads. The refresh timer advances it, so a card crossing the threshold compacts while the panel is open.
+    @Published var now = Date()
 
     var onCommand: (PanelCommand) -> Void = { _ in }
+    var onAttention: (AttentionEvent) -> Void = { _ in }
     private(set) var refreshTask: Task<Void, Never>?
 
     private let engine: Engine
+    private let defaults: UserDefaults?
     private var refreshQueued = false
     private var timer: Timer?
     private var panelVisible = false
+    var answerFieldFocused = false
+    private var answeredAt: [SessionKey: Date] = [:]
+    static let openGrace: TimeInterval = 0.6
 
-    init(engine: Engine = .resolve()) {
+    init(engine: Engine = .resolve(), defaults: UserDefaults? = nil) {
         self.engine = engine
+        self.defaults = defaults
+        grouping = defaults.map { Grouping(defaults: $0) } ?? .host
+        names = defaults.map { DisplayNames(defaults: $0) } ?? DisplayNames()
+        accountLabels = defaults.map { AccountLabels(defaults: $0) } ?? AccountLabels()
+        accountPins = defaults.map { AccountPins(defaults: $0) } ?? AccountPins()
     }
 
     var snapshot: Snapshot? { state.snapshot }
 
+    var cards: [SessionCard] {
+        let labels = Dictionary(snapshot?.hosts.map { ($0.key, $0.label) } ?? [], uniquingKeysWith: { first, _ in first })
+        return live.rows(snapshot: snapshot)
+            .map { SessionCard(row: $0, hostLabels: labels, agents: agents, held: held, names: names) }
+            .filter { $0.sessionKey.map { !archived.contains($0) } ?? true }
+    }
+
+    var archivedCount: Int { archived.count }
+
+    /// Hides the card until the session has new activity. A card holding a permission or question stays, because Claude is blocked on it.
+    func archive(_ key: SessionKey) {
+        guard live.records[key] != nil, held[key] == nil, archived.insert(key).inserted else { return }
+        AppLog.write("archive \(key.host) \(key.sessionId.prefix(8))")
+        reconcileSelection()
+    }
+
+    func unarchiveAll() {
+        for key in archived { AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) all") }
+        archived = []
+    }
+
+    private func unarchive(_ key: SessionKey, reason: String) {
+        guard archived.remove(key) != nil else { return }
+        AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) \(reason)")
+    }
+
+    private func dropArchivedGone() {
+        for key in archived where live.records[key] == nil { unarchive(key, reason: "gone") }
+    }
+
+    func apply(_ request: HookRequest) {
+        switch request.event.kind {
+        case .userPromptSubmit(let prompt) where PromptText.isUserPrompt(prompt): unarchive(SessionKey(request), reason: "prompt")
+        case .permissionRequest: unarchive(SessionKey(request), reason: "permission")
+        default: break
+        }
+        let key = SessionKey(request)
+        let before = live.records[key]?.work
+        let change = live.apply(request)
+        if let after = live.records[key]?.work { logWork(key, before, after) }
+        releaseStale()
+        log(change)
+        if let change {
+            if change.new.isDone, !change.old.isDone,
+               let session = live.records[change.key],
+               session.status == .done, session.turnOrigin.raisesFinished {
+                onAttention(.raised(.finished, change.key))
+            }
+            if change.new.isFailed, !change.old.isFailed { onAttention(.raised(.failed, change.key)) }
+        }
+    }
+
+    func applyStatusline(_ post: StatuslinePost) {
+        if let usage = post.usage { applyUsage(usage, host: post.host) }
+        if let meta = post.meta { live.applyMeta(meta, host: post.host) }
+    }
+
+    func applyUsage(_ new: HostUsage, host: String) {
+        let old = usage[host]
+        if let old, old.receivedAt > new.receivedAt { return }
+        usage[host] = new
+        if old?.summary != new.summary { AppLog.write("usage \(host) \(new.summary)") }
+    }
+
+    func applyRouterReport(_ new: RouterReport?) {
+        routerReport = new
+        if new == nil { showingAccounts = false }
+    }
+
+    var usageBoard: UsageBoard? {
+        routerReport.map { UsageBoard(report: $0, labels: accountLabels, pins: accountPins, now: now) }
+    }
+
+    func pinAccount(_ id: String, _ pinned: Bool) {
+        accountPins.set(id, pinned: pinned)
+        if let defaults { accountPins.save(to: defaults) }
+    }
+
+    func renameAccount(_ id: String, to name: String) {
+        accountLabels.rename(id, to: name)
+        if let defaults { accountLabels.save(to: defaults) }
+    }
+
+    /// Counts only. Task subjects, subagent descriptions and commands stay out of the log.
+    private func logWork(_ key: SessionKey, _ before: SessionWork?, _ after: SessionWork) {
+        let was = [before?.tasks.count ?? 0, before?.subagents.count ?? 0, before?.runningSubagents ?? 0]
+        let now = [after.tasks.count, after.subagents.count, after.runningSubagents]
+        guard was != now else { return }
+        AppLog.write("work \(key.host) \(key.sessionId.prefix(8)) tasks=\(now[0]) subagents=\(now[1]) running=\(now[2])")
+    }
+
+    private func log(_ change: PhaseChange?) {
+        guard let change else { return }
+        AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
+    }
+
+    /// A permission from a VM tmux pane returns at once with no decision, so Vibe Island and the terminal answer
+    /// as if VibeJump were absent. Questions keep the held hook, because only a hook can carry the chosen answers.
+    func reply(to request: HookRequest) async -> HookReply {
+        guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
+        let key = SessionKey(request)
+        guard let prompt = live.records[key]?.phase.prompt(for: tool) else { return .empty }
+        let id = UUID()
+        if prompt.isPermission, case .pane(let host, let pane)? = SessionPlace(source: request.source) {
+            hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .pane(host: host, pane: pane)))
+            return .empty
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .hook(continuation)))
+            }
+        } onCancel: {
+            Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed) }
+        }
+    }
+
+    private func hold(_ key: SessionKey, _ ask: HeldAsk) {
+        release(key, reason: "replaced")
+        held[key] = ask
+        AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name)\(ask.route == .pane ? " on the pane" : "")")
+        onAttention(.raised(ask.prompt.isPermission ? .permission : .question, key))
+    }
+
+    func answer(_ key: SessionKey, _ answer: PermissionAnswer) {
+        guard let ask = held[key], case .permission(let prompt) = ask.prompt, ask.sending == nil, prompt.offers(answer, on: ask.route) else { return }
+        answeredAt[key] = Date()
+        switch ask.channel {
+        case .hook:
+            guard let reply = answer.hookReply(suggestions: prompt.suggestions) else { return }
+            release(key, reply, reason: "answered \(answer.rawValue)", outcome: answer.outcome(on: .hook))
+        case .pane(let host, let pane):
+            held[key]?.sending = answer
+            AppLog.write("ask send \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(answer.rawValue) to \(pane)")
+            Task { await send(answer, to: host, pane: pane, for: key, ask: ask.id, expect: prompt.expect) }
+        }
+    }
+
+    private func send(_ answer: PermissionAnswer, to host: String, pane: String, for key: SessionKey, ask id: UUID, expect: String) async {
+        let result: Result<PaneAnswer, Error>
+        do { result = .success(try await engine.answer(host: host, pane: pane, answer, expect: expect)) } catch { result = .failure(error) }
+        guard held[key]?.id == id else { return }
+        let headline = "Couldn't answer \(answer.label(on: .pane)) on \(names.host(host) ?? host)"
+        switch result {
+        case .success(.sent(cleared: true)):
+            answeredAt[key] = Date()
+            release(key, reason: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane))
+        case .success(.sent(cleared: false)):
+            held[key]?.sending = nil
+            report(headline, EngineError.rejected("The key was sent, but Claude still shows the prompt."))
+        case .success(.refused(let reason, dialogShown: false)):
+            release(key, reason: "no dialog on the pane", outcome: .dismissed)
+            report(headline, EngineError.rejected(reason))
+        case .success(.refused(let reason, dialogShown: true)):
+            held[key]?.sending = nil
+            report(headline, EngineError.rejected(reason))
+        case .failure(let error):
+            held[key]?.sending = nil
+            report(headline, error)
+        }
+    }
+
+    func answer(_ key: SessionKey, choices: [QuestionChoice]) {
+        guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
+        answeredAt[key] = Date()
+        release(key, reply, reason: "answered question", outcome: .allowed)
+    }
+
+    private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil) {
+        guard let ask = held[key], id == nil || ask.id == id else { return }
+        held[key] = nil
+        AppLog.write("ask release \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(reason)")
+        if let outcome { log(live.resolve(key, tool: ask.tool, outcome)) }
+        if case .hook(let continuation) = ask.channel { continuation.resume(returning: reply) }
+        if held.isEmpty { onAttention(.emptied) }
+    }
+
+    private func releaseStale() {
+        for (key, ask) in held {
+            switch live.records[key]?.phase {
+            case let phase? where phase.prompt(for: ask.tool) != nil: continue
+            case .needsPermission?, .answeringQuestion?: release(key, reason: "replaced")
+            case nil: release(key, reason: "session gone")
+            default: release(key, reason: "phase changed")
+            }
+        }
+    }
+
+    nonisolated static func processAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
+
+    private var orderedCards: [SessionCard] {
+        Compaction.order(scope.apply(to: cards, query: query), now: now)
+    }
+
     var groups: [HostGroup] {
-        guard let snapshot else { return [] }
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        return HostGroup.build(
-            hosts: snapshot.hosts,
-            sessions: SessionFilter.apply(snapshot.sessions, query: query),
-            includeEmpty: trimmed.isEmpty
+        HostGroup.build(
+            hosts: snapshot?.hosts ?? [],
+            cards: orderedCards,
+            includeEmpty: ListScope.isBlank(query) && !focusActive,
+            tunnels: tunnels,
+            usage: usage,
+            accounts: usageBoard,
+            names: names
         )
     }
 
-    var filtered: [Session] { groups.flatMap(\.sessions) }
+    var sections: [PanelSection] {
+        switch grouping {
+        case .host:
+            return groups.map { PanelSection(key: $0.key, label: $0.label, cards: $0.cards, host: $0) }
+        case .project:
+            return projectSections
+        }
+    }
+
+    /// Named projects alphabetically, case-insensitive, then the cards with no project.
+    private var projectSections: [PanelSection] {
+        let byProject = Dictionary(grouping: orderedCards, by: \.project)
+        let named = byProject.keys.filter { !$0.isEmpty }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return (byProject[""] == nil ? named : named + [""]).map {
+            PanelSection(key: $0, label: $0.isEmpty ? "No project" : $0, cards: byProject[$0] ?? [], host: nil)
+        }
+    }
+
+    var filtered: [SessionCard] { sections.flatMap(\.cards) }
+
+    func setGrouping(_ new: Grouping) {
+        guard new != grouping else { return }
+        grouping = new
+        cancelRename()
+        if let defaults { new.save(to: defaults) }
+    }
+
+    func resetNames() {
+        names = DisplayNames()
+        saveNames()
+        cancelRename()
+    }
+
+    func beginRename(_ target: RenameTarget) {
+        renaming = target
+        renameDraft = switch target {
+        case .session(let key): names.session(key) ?? ""
+        case .host(let key): names.host(key) ?? ""
+        }
+        answerFieldFocused = true
+    }
+
+    func commitRename() {
+        guard let target = renaming else { return }
+        names.rename(renameDraft, for: target)
+        saveNames()
+        cancelRename()
+    }
+
+    func clearName(_ target: RenameTarget) {
+        names.rename("", for: target)
+        saveNames()
+    }
+
+    func cancelRename() {
+        renaming = nil
+        renameDraft = ""
+        answerFieldFocused = false
+    }
+
+    private func saveNames() {
+        if let defaults { names.save(to: defaults) }
+    }
+
+    var focusActive: Bool { scope.isFocusing(cards: cards, query: query) }
+
+    var hiddenCount: Int { scope.hiddenCount(cards: cards, query: query) }
+
+    func showAll() { scope = .all }
+
+    func isCompact(_ card: SessionCard) -> Bool {
+        Compaction.isCompact(card, now: now, selected: selection == card.id, expanded: expanded.contains(card.id))
+    }
 
     var reachableHosts: [HostInfo] { snapshot?.hosts.filter(\.reachable) ?? [] }
 
-    var selectedSession: Session? {
+    var selectedCard: SessionCard? {
         guard let selection else { return nil }
         return filtered.first { $0.id == selection }
     }
@@ -73,16 +414,41 @@ final class SessionStore: ObservableObject {
 
     func setPanelVisible(_ visible: Bool) {
         panelVisible = visible
+        if !visible { expanded = [] }
         reschedule()
         if visible { refresh() }
     }
 
+    /// Expanding shows a done card's full reply. It is independent of the selection, so moving or clicking never opens a reply.
+    func toggleExpanded(_ id: SessionCard.ID) {
+        if expanded.remove(id) == nil { expanded.insert(id) }
+    }
+
+    func presentAttention(_ key: SessionKey, done: Bool) {
+        scope = .focused([key])
+        select(key, expand: done)
+    }
+
+    func select(_ key: SessionKey, expand: Bool = false) {
+        if expand { scope = scope.joining(key) }
+        guard let id = filtered.first(where: { $0.sessionKey == key })?.id else { return }
+        selection = id
+        if expand { expanded = [id] }
+        scrollRequest = ScrollRequest(id: id)
+    }
+
     func resetForOpen() {
+        now = Date()
+        cancelRename()
         route = .list
         pendingKill = nil
         banner = nil
+        scope = .all
         query = ""
         selection = filtered.first?.id
+        scrollRequest = nil
+        expanded = []
+        showingAccounts = false
     }
 
     func refresh() {
@@ -93,14 +459,23 @@ final class SessionStore: ObservableObject {
         state = .loading(previous: snapshot)
         refreshTask = Task {
             let previous = snapshot
+            let polledAt = Date()
+            async let listed = fetchAgents()
             do {
                 let fresh = try await engine.list()
+                live.prune(snapshot: fresh, polledAt: polledAt)
                 state = .loaded(fresh)
             } catch {
                 let message = error.localizedDescription
                 AppLog.write("list failed: \(message)")
                 state = .failed(message: message, previous: previous)
             }
+            for key in live.dropDead(isAlive: Self.processAlive) {
+                AppLog.write("session \(key.host) \(key.sessionId.prefix(8)) dropped, process gone")
+            }
+            dropArchivedGone()
+            releaseStale()
+            if let fetched = await listed { agents = fetched }
             reconcileSelection()
             refreshTask = nil
             if refreshQueued {
@@ -110,11 +485,24 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    private func fetchAgents() async -> [String: LocalAgent]? {
+        do {
+            let list = try await engine.localAgents()
+            return Dictionary(list.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            AppLog.write("local agents failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     private func reschedule() {
         timer?.invalidate()
         let interval: TimeInterval = panelVisible ? 5 : 60
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                self?.now = Date()
+                self?.refresh()
+            }
         }
     }
 
@@ -132,20 +520,61 @@ final class SessionStore: ObservableObject {
     }
 
     func attachSelected() {
-        if let session = selectedSession { attach(session) }
+        if let card = selectedCard { open(card) }
     }
 
-    func attach(_ session: Session) {
+    func hotkeyContext(shown: Bool) -> HotkeyContext {
+        let all = cards
+        let asks = all.compactMap { card -> HotkeyContext.Ask? in
+            guard let key = card.sessionKey, let ask = held[key] else { return nil }
+            return HotkeyContext.Ask(key: key, card: card.id, isPermission: ask.prompt.isPermission, at: ask.at)
+        }
+        let selected: HotkeyContext.Selected = switch (selectedCard?.sessionKey, selectedCard?.heldPrompt) {
+        case (let key?, .permission?): .permission(key)
+        case (_, .question?): .question
+        default: .nothing
+        }
+        return HotkeyContext(shown: shown, selected: selected, asks: asks,
+                             done: all.filter { $0.status == .done }.map { HotkeyContext.Done(card: $0.id, at: $0.since) })
+    }
+
+    /// Opens the card as Return would. False when the card is gone or has nothing to open.
+    func jump(to id: SessionCard.ID) -> Bool {
+        guard let card = cards.first(where: { $0.id == id }) else { return false }
+        if case .none = card.target { return false }
+        open(card)
+        return true
+    }
+
+    func selectCard(_ id: SessionCard.ID) {
+        guard filtered.contains(where: { $0.id == id }) else { return }
+        selection = id
+        scrollRequest = ScrollRequest(id: id)
+    }
+
+    func open(_ card: SessionCard) {
         guard pendingAction == nil else { return }
+        if let key = card.sessionKey, let answered = answeredAt[key], Date().timeIntervalSince(answered) < Self.openGrace { return }
+        let jump: () async throws -> Void
+        switch card.target {
+        case .pane(let session):
+            jump = { [engine] in try await engine.attach(host: session.host, session: session.session, pane: session.pane) }
+        case .iterm(let id):
+            jump = { [engine] in try await engine.focusITerm(id: id) }
+        case .background(let id, let name):
+            jump = { [engine] in try await engine.attachBackground(id: id, name: name) }
+        case .none:
+            return
+        }
         banner = nil
-        pendingAction = .attach(session.id)
+        pendingAction = .attach(card.id)
         Task {
             defer { pendingAction = nil }
             do {
-                try await engine.attach(host: session.host, session: session.session, pane: session.pane)
+                try await jump()
                 onCommand(.closePanel)
             } catch {
-                report("Couldn't attach \(session.name)", error)
+                report("Couldn't open \(card.customTitle ?? card.name)", error)
             }
         }
     }
@@ -156,7 +585,7 @@ final class SessionStore: ObservableObject {
     }
 
     func requestKillSelected() {
-        if let session = selectedSession { requestKill(session) }
+        if let session = selectedCard?.session { requestKill(session) }
     }
 
     func cancelKill() { pendingKill = nil }
@@ -179,7 +608,7 @@ final class SessionStore: ObservableObject {
 
     func openNewSession() {
         let hosts = reachableHosts
-        if let preferred = selectedSession?.host, hosts.contains(where: { $0.key == preferred }) {
+        if let preferred = selectedCard?.host, hosts.contains(where: { $0.key == preferred }) {
             draft.host = preferred
         } else {
             draft.host = hosts.first?.key ?? ""

@@ -94,12 +94,184 @@ enum LoadState {
     }
 }
 
+enum CardStatus: Equatable {
+    case starting, working, thinking, compacting, rateLimited, error(String), waiting, permission(tool: String), question, done, ended, idle, unknown
+
+    init(phase: SessionPhase) {
+        switch phase {
+        case .starting: self = .starting
+        case .working: self = .working
+        case .thinking: self = .thinking
+        case .compacting: self = .compacting
+        case .failed(let error): self = error == "rate_limit" ? .rateLimited : .error(error)
+        case .waitingInput: self = .waiting
+        case .needsPermission(let ask): self = .permission(tool: ask.tool.name)
+        case .answeringQuestion: self = .question
+        case .done: self = .done
+        case .ended: self = .ended
+        }
+    }
+
+    init(polled: SessionStatus) {
+        switch polled {
+        case .working: self = .working
+        case .idle: self = .idle
+        case .unknown: self = .unknown
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .starting: "starting"
+        case .working: "working"
+        case .thinking: "thinking"
+        case .compacting: "compacting"
+        case .rateLimited: "rate-limited"
+        case .error(let error): "error · \(error.replacingOccurrences(of: "_", with: " "))"
+        case .waiting: "waiting for you"
+        case .permission(let tool): "needs approval · \(tool)"
+        case .question: "asking a question"
+        case .done: "done"
+        case .ended: "ended"
+        case .idle: "idle"
+        case .unknown: ""
+        }
+    }
+
+    var pulses: Bool { [.working, .thinking, .compacting, .starting].contains(self) }
+}
+
+enum CardTarget: Equatable {
+    case pane(Session)
+    case iterm(String)
+    case background(id: String, name: String?)
+    case none
+
+    static func background(agent: LocalAgent?) -> CardTarget? {
+        guard let agent, agent.kind == "background", let id = agent.id,
+              id.range(of: "^[0-9a-f]{8}$", options: .regularExpression) != nil else { return nil }
+        return .background(id: id, name: agent.name.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    static func iterm(hookValue value: String) -> CardTarget {
+        let id = value.split(separator: ":", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let uuid = "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+        return id.range(of: uuid, options: .regularExpression) != nil ? .iterm(id) : .none
+    }
+}
+
+struct SessionCard: Identifiable, Equatable {
+    let id: String
+    let host: String
+    let hostLabel: String
+    let name: String
+    let customTitle: String?
+    let cwd: String
+    let status: CardStatus
+    let since: Date
+    let target: CardTarget
+    let sessionKey: SessionKey?
+    let ask: CardAsk?
+    let reply: String?
+    let lastPrompt: String?
+    let model: String?
+    let effortLabel: String?
+    let fullReply: String?
+    let work: SessionWork
+
+    var heldPrompt: HeldPrompt? { ask?.prompt }
+    var heldAskId: UUID? { ask?.id }
+    var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
+
+    var session: Session? {
+        if case .pane(let session) = target { session } else { nil }
+    }
+
+    init(row: SessionRow, hostLabels: [String: String], agents: [String: LocalAgent] = [:], held: [SessionKey: HeldAsk] = [:],
+         names: DisplayNames = DisplayNames()) {
+        switch row {
+        case .polled(let session, let live):
+            id = session.id
+            host = session.host
+            hostLabel = names.host(session.host) ?? hostLabels[session.host] ?? session.hostLabel
+            name = session.name
+            customTitle = names.session(NameKey.pane(host: session.host, session: session.session))
+            cwd = session.cwd
+            status = live?.status ?? CardStatus(polled: session.status)
+            since = max(live?.lastEventAt ?? .distantPast, session.activity)
+            target = .pane(session)
+            sessionKey = live?.key
+            reply = live.flatMap { ReplySummary.text(for: $0.phase) }
+        case .hookOnly(let live):
+            id = "hook|\(live.key.host)|\(live.key.sessionId)"
+            host = live.key.host
+            let listedLabel = live.key.host == SessionKey.local ? SessionKey.localLabel : hostLabels[live.key.host] ?? live.key.host
+            hostLabel = names.host(live.key.host) ?? listedLabel
+            customTitle = names.session(NameKey.hook(host: live.key.host, sessionId: live.key.sessionId))
+            let agent = live.key.host == SessionKey.local ? agents[live.key.sessionId] : nil
+            let listed = agent?.name.flatMap { $0.isEmpty ? nil : $0 }
+            name = listed ?? Self.project(of: live.cwd) ?? String(live.key.sessionId.prefix(8))
+            cwd = live.cwd
+            status = live.status
+            since = live.lastEventAt
+            sessionKey = live.key
+            reply = ReplySummary.text(for: live.phase)
+            if let background = CardTarget.background(agent: agent) {
+                target = background
+            } else if live.key.host == SessionKey.local, case .iterm(let value)? = live.place {
+                target = .iterm(hookValue: value)
+            } else {
+                target = .none
+            }
+        }
+        let record: LiveSession?
+        switch row {
+        case .polled(_, let live): record = live
+        case .hookOnly(let live): record = live
+        }
+        work = record?.work ?? SessionWork()
+        lastPrompt = record?.lastPrompt
+        model = record?.model
+        effortLabel = record?.effort.map(SessionEffort.label)
+        if case .done(let message)? = record?.phase { fullReply = message } else { fullReply = nil }
+        ask = sessionKey.flatMap { held[$0]?.card }
+    }
+
+    var project: String { Self.project(of: cwd) ?? "" }
+
+    var shortCwd: String {
+        for root in ["/Users/", "/home/"] where cwd.hasPrefix(root) {
+            let rest = cwd.dropFirst(root.count)
+            return "~" + rest.drop { $0 != "/" }
+        }
+        return cwd
+    }
+
+    private static func project(of cwd: String) -> String? {
+        let last = cwd.split(separator: "/").last.map(String.init)
+        return last?.isEmpty == false ? last : nil
+    }
+}
+
+enum ToolPreview {
+    private static let primary = ["Bash": "command", "Edit": "file_path", "Write": "file_path", "Read": "file_path", "NotebookEdit": "file_path",
+                                  "WebFetch": "url", "Grep": "pattern", "Glob": "pattern"]
+
+    static func line(for tool: ToolCall) -> String {
+        guard case .object(let input) = tool.input else { return "" }
+        func string(_ key: String) -> String? { if case .string(let s)? = input[key] { s } else { nil } }
+        let value = primary[tool.name].flatMap(string) ?? input.keys.sorted().lazy.compactMap(string).first ?? ""
+        return String(value.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(400))
+    }
+}
+
 enum SessionFilter {
-    static func apply(_ sessions: [Session], query: String) -> [Session] {
+    static func apply(_ cards: [SessionCard], query: String) -> [SessionCard] {
         let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !tokens.isEmpty else { return sessions }
-        return sessions.filter { s in
-            let haystack = [s.name, s.hostLabel, s.session, s.cwd, s.title].joined(separator: "\u{1}")
+        guard !tokens.isEmpty else { return cards }
+        return cards.filter { c in
+            let haystack = [c.name, c.customTitle ?? "", c.hostLabel, c.session?.session ?? "", c.cwd, c.session?.title ?? ""]
+                .joined(separator: "\u{1}")
             return tokens.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }
@@ -109,22 +281,34 @@ struct HostGroup: Identifiable {
     let key: String
     let label: String
     let reachable: Bool
-    let sessions: [Session]
+    let cards: [SessionCard]
+    let tunnel: TunnelPhase?
+    let usage: HostUsage?
+    /// OmniRoute's accounts for This Mac, when OmniRoute answered.
+    let accounts: UsageBoard?
 
     var id: String { key }
 
-    static func build(hosts: [HostInfo], sessions: [Session], includeEmpty: Bool) -> [HostGroup] {
+    static func build(hosts: [HostInfo], cards: [SessionCard], includeEmpty: Bool, tunnels: [String: TunnelPhase] = [:],
+                      usage: [String: HostUsage] = [:], accounts: UsageBoard? = nil, names: DisplayNames = DisplayNames()) -> [HostGroup] {
+        let snapshotKeys = Set(hosts.map(\.key))
         var order = hosts.map(\.key)
-        for s in sessions where !order.contains(s.host) { order.append(s.host) }
+        for c in cards where c.host != SessionKey.local && !order.contains(c.host) { order.append(c.host) }
+        let localShown = usage[SessionKey.local] != nil || accounts != nil
+        if cards.contains(where: { $0.host == SessionKey.local }) || (includeEmpty && localShown) { order.append(SessionKey.local) }
         return order.compactMap { key in
             let info = hosts.first { $0.key == key }
-            let mine = sessions.filter { $0.host == key }
-            guard includeEmpty || !mine.isEmpty else { return nil }
+            let mine = cards.filter { $0.host == key }
+            let meterOnly = key == SessionKey.local && localShown
+            guard !mine.isEmpty || (includeEmpty && (snapshotKeys.contains(key) || meterOnly)) else { return nil }
             return HostGroup(
                 key: key,
-                label: info?.label ?? mine.first?.hostLabel ?? key,
+                label: names.host(key) ?? info?.label ?? mine.first?.hostLabel ?? (key == SessionKey.local ? SessionKey.localLabel : key),
                 reachable: info?.reachable ?? true,
-                sessions: mine
+                cards: mine,
+                tunnel: tunnels[key],
+                usage: usage[key],
+                accounts: key == SessionKey.local ? accounts : nil
             )
         }
     }

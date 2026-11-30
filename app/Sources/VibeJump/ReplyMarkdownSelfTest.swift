@@ -1,0 +1,211 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+extension SelfTest {
+    private static let markdownSample = """
+    CI on #166 now passes all 15 jobs, so the PR is waiting only on human approvals: the base branch `main` requires 3, including a code owner.
+
+    This was attempt 3 of run 123: https://github.com/example/charts/actions/runs/123. `release_charts` was skipped; that job only runs after a merge.
+
+    | Job | Last attempt | This run |
+    |---|---|---|
+    | `test_api` | failed on a TLS error | ✅ 14 minutes (fix from Example_Utils #29) |
+    | `install_db_on_vm` | failed after about 2.5 hours (API server down) | ✅ **12 minutes** (fix from example_charts #134) |
+    | `test_db` | skipped | ✅ |
+    | web, worker, radius | ✅ | ✅ |
+    """
+
+    private static let wrappingHeader = """
+    | Stage | Result of the last attempt | `max_retries` | Duration of this run |
+    |---|---|---|---|
+    | `unit_tests` | failed on a timeout | 2 | ✅ 4 minutes |
+    """
+
+    private static let everyBlock = """
+    # Release status
+
+    The pipeline is green. Read the **notes** and the *summary* before you merge, or open [the run](https://example.com/run).
+
+    ## Steps
+
+    1. Tag the build
+    2. Publish the package
+      - upload the archive
+      - update the index
+    3. Announce it
+
+    ### Caveats
+
+    > The mirror lags by about ten minutes,
+    > so links may 404 at first.
+
+    ---
+
+    ```sh
+    make release VERSION=2.0.0 CHANNEL=stable SIGN=1 NOTARIZE=1 UPLOAD=1 MIRRORS=all
+    ```
+
+    | Check | State |
+    |---|---|
+    | lint | ✅ |
+    | tests | ✅ `412` passed |
+    """
+
+    static func checkReplyMarkdown() async {
+        checkMarkdownBlocks()
+        checkMarkdownInline()
+        await checkMarkdownRender()
+    }
+
+    private static func checkMarkdownBlocks() {
+        func blocks(_ text: String) -> [ReplyBlock] { ReplyMarkdown.blocks(text) }
+
+        let sample = blocks(markdownSample)
+        check("the sample parses into two paragraphs and a table", sample.count == 3, "\(sample.count)")
+        if sample.count == 3 {
+            check("the first paragraph keeps its inline code marks",
+                  sample[0] == .paragraph("CI on #166 now passes all 15 jobs, so the PR is waiting only on human approvals: the base branch `main` requires 3, including a code owner."))
+            check("the second paragraph keeps the link and the code span", {
+                guard case .paragraph(let text) = sample[1] else { return false }
+                return text.contains("https://github.com/example/charts/actions/runs/123.") && text.contains("`release_charts`")
+            }())
+            check("the table has the three header cells", {
+                guard case .table(let header, _) = sample[2] else { return false }
+                return header == ["Job", "Last attempt", "This run"]
+            }())
+            check("the table has four rows of three cells", {
+                guard case .table(_, let rows) = sample[2] else { return false }
+                return rows.count == 4 && rows.allSatisfy { $0.count == 3 }
+            }())
+            check("table cells keep emoji, bold and parentheses", {
+                guard case .table(_, let rows) = sample[2] else { return false }
+                return rows[1] == ["`install_db_on_vm`", "failed after about 2.5 hours (API server down)", "✅ **12 minutes** (fix from example_charts #134)"]
+                    && rows[3] == ["web, worker, radius", "✅", "✅"]
+            }())
+        }
+
+        check("an unclosed fence runs to the end", blocks("Run:\n\n```sh\nswift build\nswift test") == [.paragraph("Run:"), .code(language: "sh", text: "swift build\nswift test")])
+        check("a closed fence ends before the next paragraph and has no language when none is given",
+              blocks("```\na\n\nb\n```\nafter") == [.code(language: nil, text: "a\n\nb"), .paragraph("after")])
+        check("a table separator with alignment colons is accepted", blocks("| a | b |\n|:--|--:|\n| 1 | 2 |") == [.table(header: ["a", "b"], rows: [["1", "2"]])])
+        check("a table without outer pipes is accepted", blocks("a | b\n--- | ---\n1 | 2") == [.table(header: ["a", "b"], rows: [["1", "2"]])])
+        check("an escaped pipe and a pipe inside backticks stay in their cell",
+              blocks("| a | b |\n|---|---|\n| x \\| y | `p | q` |") == [.table(header: ["a", "b"], rows: [["x | y", "`p | q`"]])])
+        check("a row with missing cells is padded and extra cells are dropped",
+              blocks("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |") == [.table(header: ["a", "b", "c"], rows: [["1", "", ""], ["1", "2", "3"]])])
+        check("a table ends at a blank line", blocks("| a |\n|---|\n| 1 |\n\ntext") == [.table(header: ["a"], rows: [["1"]]), .paragraph("text")])
+        check("a list followed by a paragraph gives two blocks",
+              blocks("- one\n- two\n* three\n\nDone.") == [.list(ordered: false, items: ["one", "two", "three"]), .paragraph("Done.")])
+        check("an ordered list keeps its items", blocks("1. a\n2. b\n10) c") == [.list(ordered: true, items: ["a", "b", "c"])])
+        check("nested items carry an indent level", {
+            let result = blocks("- a\n  - b\n    - c\n- d")
+            guard case .list(_, let items) = result.first else { return false }
+            return items.map { ReplyMarkdown.listLevel($0).level } == [0, 1, 2, 0] && items.map { ReplyMarkdown.listLevel($0).text } == ["a", "b", "c", "d"]
+        }())
+        check("ordered markers restart under a new parent", ReplyMarkdown.listMarkers(["a", "  b", "  c", "d", "  e"], ordered: true) == ["1.", "1.", "2.", "2.", "1."])
+        check("a wrapped list item continues the previous item", blocks("- one\n  more\n- two") == [.list(ordered: false, items: ["one more", "two"])])
+        check("headings of levels 1 to 3 are parsed with closing hashes removed",
+              blocks("# One\n## Two ##\n### Three") == [.heading(level: 1, text: "One"), .heading(level: 2, text: "Two"), .heading(level: 3, text: "Three")])
+        check("a hash without a space is a paragraph", blocks("#tag") == [.paragraph("#tag")])
+        check("a rule between paragraphs is a rule, not a table", blocks("a\n\n---\n\nb") == [.paragraph("a"), .rule, .paragraph("b")])
+        check("a rule right after a text line without a pipe splits the paragraph", blocks("a\n---\nb") == [.paragraph("a"), .rule, .paragraph("b")])
+        check("a table separator is not a rule when it follows a header row", blocks("a | b\n---|---\n1 | 2") == [.table(header: ["a", "b"], rows: [["1", "2"]])])
+        check("a spaced star line is a rule", blocks("* * *") == [.rule])
+        check("quote lines join into one quote", blocks("> a\n> b\n\nc") == [.quote("a\nb"), .paragraph("c")])
+        check("CRLF input parses like LF", blocks("# T\r\n\r\n- a\r\n- b\r\n\r\ntext\r\nmore") == [.heading(level: 1, text: "T"), .list(ordered: false, items: ["a", "b"]), .paragraph("text\nmore")])
+        check("empty and whitespace-only input give no blocks", blocks("").isEmpty && blocks(" \n\t\n").isEmpty)
+        check("plain text gives one paragraph", blocks("Just a sentence.") == [.paragraph("Just a sentence.")])
+        check("lines of one paragraph join with a soft break", blocks("one\ntwo\n\nthree") == [.paragraph("one\ntwo"), .paragraph("three")])
+    }
+
+    private static func checkMarkdownInline() {
+        let code = ReplyMarkdown.inline("see `main` now")
+        let codeRuns = code.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+        check("backticks give one code run with the code text", codeRuns.count == 1 && String(code[codeRuns[0].range].characters) == "main")
+        let shown = ReplyText.inline("see `main` now", size: 12)
+        let codeFont = shown.attribute(.font, at: 4, effectiveRange: nil) as? NSFont
+        check("the code run shows in a monospaced font on a background", shown.attribute(.backgroundColor, at: 4, effectiveRange: nil) != nil && codeFont?.isFixedPitch == true,
+              "\(String(describing: codeFont))")
+
+        let explicit = ReplyMarkdown.inline("open [the run](https://github.com/example/charts/actions/runs/123) please")
+        let link = explicit.runs.first { $0.link != nil }
+        check("a markdown link keeps its URL and text", link?.link?.absoluteString == "https://github.com/example/charts/actions/runs/123" && link.map { String(explicit[$0.range].characters) } == "the run")
+
+        let bare = ReplyMarkdown.inline("Run: https://github.com/example/charts/actions/runs/123.")
+        let bareRun = bare.runs.first { $0.link != nil }
+        check("a bare URL becomes a link without the trailing period",
+              bareRun?.link?.absoluteString == "https://github.com/example/charts/actions/runs/123" && String(bare.characters).hasSuffix("123."))
+        let inCode = ReplyMarkdown.inline("`https://example.com/x`")
+        check("a URL inside a code span is not linked", inCode.runs.allSatisfy { $0.link == nil })
+        let bold = ReplyMarkdown.inline("a **b** c")
+        check("bold gives a strong run", bold.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        check("spaces around marks are preserved", String(ReplyMarkdown.inline("a  **b**  c").characters) == "a  b  c")
+        check("an unmatched mark falls back to plain text", String(ReplyMarkdown.inline("5 * 3 and `open").characters).contains("5"))
+    }
+
+    private static func checkMarkdownRender() async {
+        func render(_ width: CGFloat, dark: Bool, text: String? = nil) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
+            let hosting = NSHostingView(rootView: ReplyMarkdownView(text: text ?? markdownSample)
+                .padding(12)
+                .frame(width: width)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light))
+            hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = hosting
+            for _ in 0..<3 {
+                hosting.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            let size = hosting.fittingSize
+            window.setContentSize(size)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(100))
+            return (window, hosting, size)
+        }
+
+        let narrow = await render(520, dark: false)
+        let wide = await render(2_000, dark: false)
+        check("the sample renders with a height", narrow.size.height > 0, "\(narrow.size)")
+        check("the sample fits a 520-point width", narrow.size.width <= 520, "\(narrow.size)")
+        check("table cells wrap at 520 points instead of widening the view", narrow.size.height > wide.size.height, "narrow \(narrow.size.height), wide \(wide.size.height)")
+        wide.window.orderOut(nil)
+
+        func headerFills(_ text: String) async -> [CGRect] {
+            let shot = await render(484, dark: false, text: text)
+            defer { shot.window.orderOut(nil) }
+            guard let view = findViews(ReplyTextView.self, in: shot.hosting).first, let layout = view.layoutManager, let storage = view.textStorage else { return [] }
+            var fills: [Int: CGRect] = [:]
+            (storage.string as NSString).enumerateSubstrings(in: NSRange(location: 0, length: storage.length), options: [.byParagraphs, .substringNotRequired]) { _, _, range, _ in
+                guard let cell = (storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.last as? NSTextTableBlock,
+                      cell.startingRow == 0 else { return }
+                fills[cell.startingColumn] = layout.boundsRect(for: cell, glyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil))
+            }
+            return fills.keys.sorted().compactMap { fills[$0] }
+        }
+        let fills = await headerFills(wrappingHeader)
+        let oneLine = await headerFills("| a | b |\n|---|---|\n| 1 | 2 |").first?.height ?? 0
+        check("every header cell fills the whole header row when one header wraps to two lines",
+              fills.count == 4 && (fills.map(\.height).max() ?? 0) > oneLine + 8
+              && fills.allSatisfy { abs($0.minY - fills[0].minY) < 0.5 && abs($0.height - fills[0].height) < 0.5 },
+              "fills \(fills.map { "y \(Int($0.minY)) h \(Int($0.height))" }), one-line header \(Int(oneLine))")
+
+        if let dir = ProcessInfo.processInfo.environment["VJ_RENDER_DIR"] {
+            let dark = await render(520, dark: true)
+            let every = await render(520, dark: false, text: everyBlock), everyDark = await render(520, dark: true, text: everyBlock)
+            let rich = await render(520, dark: false, text: richReply), richDark = await render(520, dark: true, text: richReply)
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            for (name, shot) in [("markdown-sample.png", narrow), ("markdown-sample-dark.png", dark), ("markdown-every-block.png", every), ("markdown-every-block-dark.png", everyDark),
+                                 ("markdown-rich.png", rich), ("markdown-rich-dark.png", richDark)] {
+                let rect = NSRect(origin: .zero, size: shot.size)
+                guard let rep = shot.hosting.bitmapImageRepForCachingDisplay(in: rect) else { continue }
+                shot.hosting.cacheDisplay(in: rect, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            }
+            for shot in [dark, every, everyDark, rich, richDark] { shot.window.orderOut(nil) }
+        }
+        narrow.window.orderOut(nil)
+    }
+}

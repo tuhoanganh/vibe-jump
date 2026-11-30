@@ -1,0 +1,49 @@
+{
+  "seq": 2,
+  "received_at": "2026-11-09T00:27:55.926+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "621",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "4d08dceb-21d6-4fd1-916f-732e7a18681b",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/4d08dceb-21d6-4fd1-916f-732e7a18681b.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "b4f07cee-27b3-4e99-b317-a0b7872a22bc",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "tool_input": {
+      "questions": [
+        {
+          "question": "Pick a color.",
+          "header": "Color",
+          "options": [
+            {
+              "label": "Red",
+              "description": "Choose red"
+            },
+            {
+              "label": "Blue",
+              "description": "Choose blue"
+            }
+          ],
+          "multiSelect": false
+        }
+      ]
+    },
+    "tool_use_id": "toolu_01V9qD3DtU5rdN1yrX5efFZs"
+  }
+}

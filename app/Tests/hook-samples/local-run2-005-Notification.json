@@ -1,0 +1,26 @@
+{
+  "seq": 5,
+  "received_at": "2026-11-08T22:40:51.776+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "375",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "c89db5e8-43e6-497c-afef-09383d3406ef",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/c89db5e8-43e6-497c-afef-09383d3406ef.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "f11aa952-c26d-4829-9612-571b68e20ad3",
+    "hook_event_name": "Notification",
+    "message": "Claude is waiting for your input",
+    "notification_type": "idle_prompt"
+  }
+}

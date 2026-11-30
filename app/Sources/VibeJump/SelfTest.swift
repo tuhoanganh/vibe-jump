@@ -4,7 +4,7 @@ import Foundation
 enum SelfTest {
     private static var failures = 0
 
-    private static func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    static func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
         print("\(ok ? "PASS" : "FAIL")  \(name)\(ok ? "" : "  " + detail())")
         if !ok { failures += 1 }
     }
@@ -31,6 +31,7 @@ enum SelfTest {
             check("activity is a Date from seconds", abs(snapshot.sessions[0].activity.timeIntervalSinceNow) < 5)
             check("shortAge formats", shortAge(since: snapshot.sessions[1].activity) == "2h" && shortAge(since: snapshot.sessions[2].activity) == "2d")
 
+            let cards = snapshot.sessions.map { SessionCard(row: .polled($0, live: nil), hostLabels: [:]) }
             let cases: [(String, [String])] = [
                 ("", ["my-project", "infra-2", "a-very-long-session-name-that-should-truncate-in-the-middle-of-the-row"]),
                 ("my-pro", ["my-project"]),
@@ -42,13 +43,13 @@ enum SelfTest {
                 ("nomatch", []),
             ]
             for (query, expected) in cases {
-                let got = SessionFilter.apply(snapshot.sessions, query: query).map(\.name)
+                let got = SessionFilter.apply(cards, query: query).map(\.name)
                 check("filter \"\(query)\"", got == expected, "got \(got)")
             }
 
-            let groups = HostGroup.build(hosts: snapshot.hosts, sessions: snapshot.sessions, includeEmpty: true)
+            let groups = HostGroup.build(hosts: snapshot.hosts, cards: cards, includeEmpty: true)
             check("groups keep unreachable host header", groups.map(\.label) == ["192.0.2.10", "192.0.2.11", "192.0.2.12"] && !groups[2].reachable)
-            let filteredGroups = HostGroup.build(hosts: snapshot.hosts, sessions: SessionFilter.apply(snapshot.sessions, query: "infra"), includeEmpty: false)
+            let filteredGroups = HostGroup.build(hosts: snapshot.hosts, cards: SessionFilter.apply(cards, query: "infra"), includeEmpty: false)
             check("groups hide empty hosts while filtering", filteredGroups.map(\.label) == ["192.0.2.10"])
 
             let store = SessionStore(engine: engine)
@@ -91,6 +92,40 @@ enum SelfTest {
         catch { check("engineMissing for absent path", (error as? EngineError) == .engineMissing(path: "/nonexistent/engine"), "\(error)") }
 
         await checkNewSessionKinds(engine)
+        checkForeignHome()
+        let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
+        await checkSessions(engine, samplesDir: samplesDir)
+        await checkHooks(samplesDir: samplesDir)
+        await checkHookInstaller()
+        await checkTunnels()
+        await checkCards(engine)
+        await checkPermissions(engine)
+        await checkAnswers(engine)
+        await checkQuestions(engine, samplesDir: samplesDir)
+        await checkAttention()
+        await checkGlyph(engine)
+        checkIndicator()
+        await checkReplies(engine)
+        await checkUsage(engine)
+        await checkRouterUsage(engine)
+        await checkUsageSections()
+        await checkSessionData(engine)
+        checkWork()
+        await checkWorkArchive(engine)
+        checkWorkBackgroundStop()
+        checkWorkBackgroundStopRace()
+        checkFinishedTurnOrigin()
+        await checkWorkCard(engine)
+        await checkPanelLayout(engine)
+        await checkPanelBehavior(engine)
+        await checkFocus(engine)
+        await checkAskAutoOpenFocus(engine)
+        await checkCompaction(engine)
+        await checkTheme(engine)
+        await checkSettings()
+        await checkEditMenu()
+        await checkNaming(engine)
+        await checkHotkeys(engine)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
@@ -115,6 +150,19 @@ extension SelfTest {
         }
         check("form starts on Claude", SessionStore(engine: engine).draft.kind == .claude)
     }
+
+    static func checkForeignHome() {
+        let real = NSTemporaryDirectory() + "vj-selftest-home-\(getpid())"
+        let link = real + "-link"
+        try? FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        defer { try? FileManager.default.removeItem(atPath: link); try? FileManager.default.removeItem(atPath: real) }
+        check("no HOME is not a foreign home", foreignHome(env: [:], realHome: real) == nil)
+        check("the user's own HOME is not foreign, with a trailing slash or through a symlink",
+              foreignHome(env: ["HOME": real], realHome: real) == nil && foreignHome(env: ["HOME": real + "/"], realHome: real) == nil
+                && foreignHome(env: ["HOME": link], realHome: real) == nil)
+        check("a sandbox HOME is foreign, so the UI refuses to start", foreignHome(env: ["HOME": real + "/sandbox"], realHome: real) == real + "/sandbox")
+    }
 }
 
 import AppKit
@@ -122,32 +170,22 @@ import SwiftUI
 
 extension SelfTest {
     static func renderPanels(prefix: String) async -> Int32 {
+        renderMenuBar(prefix: prefix)
+        renderIndicators(prefix: prefix)
         let store = SessionStore(engine: .resolve())
+        store.tunnels = [
+            "user@192.0.2.10": .up(remotePort: 42421),
+            "dev@192.0.2.11": .connecting,
+            "old@192.0.2.12": .down(reason: "ssh: connect to host 192.0.2.12 port 22: Operation timed out", retryAt: Date().addingTimeInterval(8)),
+        ]
+        store.applyUsage(usageFixture(), host: usageHost)
         store.refresh()
         while let task = store.refreshTask { await task.value }
         store.resetForOpen()
 
         func snap(_ name: String, dark: Bool = false) async {
-            let scheme: ColorScheme = dark ? .dark : .light
-            let hosting = NSHostingView(rootView: PanelView(store: store)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, scheme))
-            hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 100),
-                                  styleMask: .borderless, backing: .buffered, defer: false)
-            window.contentView = hosting
-            for _ in 0..<3 {
-                hosting.layoutSubtreeIfNeeded()
-                try? await Task.sleep(for: .milliseconds(150))
-            }
-            let size = hosting.fittingSize
-            window.setContentSize(size)
-            hosting.frame = NSRect(origin: .zero, size: size)
-            hosting.layoutSubtreeIfNeeded()
-            try? await Task.sleep(for: .milliseconds(150))
-            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+            guard let (data, size) = await PanelRender.png(of: store, dark: dark) else { return }
+            try? data.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
             print("wrote \(prefix)-\(name).png \(Int(size.width))x\(Int(size.height))")
         }
 
@@ -162,8 +200,15 @@ extension SelfTest {
             await snap("new-\(kind.rawValue)")
         }
         store.closeNewSession()
-        store.requestKill(store.filtered[0])
+        store.requestKill(store.filtered[0].session!)
         await snap("kill")
+        await renderCards(prefix: prefix, engine: .resolve())
+        await renderWork(prefix: prefix, engine: .resolve())
+        await renderFocus(prefix: prefix, engine: .resolve())
+        await renderCompaction(prefix: prefix, engine: .resolve())
+        await renderTheme(prefix: prefix, engine: .resolve())
+        await renderNaming(prefix: prefix, engine: .resolve())
+        await renderUsageAccounts(prefix: prefix)
         return 0
     }
 }

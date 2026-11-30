@@ -32,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>VJUninstall</key><integer>1</integer>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSAppleEventsUsageDescription</key><string>VibeJump opens and focuses iTerm2 tabs for your Claude sessions.</string>
 	<key>CFBundleURLTypes</key>

@@ -19,6 +19,37 @@ enum EngineError: Error, LocalizedError, Equatable {
     }
 }
 
+enum PaneAnswer: Equatable {
+    /// `cleared` is whether the dialog left the screen within about 2 s of the key.
+    case sent(cleared: Bool)
+    /// No key was sent. `dialogShown` is false when the pane shows no permission dialog at all.
+    case refused(String, dialogShown: Bool)
+}
+
+struct LocalAgent: Decodable, Equatable {
+    let sessionId: String
+    let kind: String
+    let id: String?
+    let name: String?
+
+    private enum Keys: String, CodingKey { case sessionId, kind, id, name }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+    }
+
+    init(sessionId: String, kind: String, id: String? = nil, name: String? = nil) {
+        self.sessionId = sessionId
+        self.kind = kind
+        self.id = id
+        self.name = name
+    }
+}
+
 enum AppLog {
     static var path: String {
         ProcessInfo.processInfo.environment["VIBE_JUMP_LOG"]
@@ -26,15 +57,12 @@ enum AppLog {
     }
 
     static func write(_ message: String) {
-        let line = "[app \(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
-            FileManager.default.createFile(atPath: path, contents: data)
-        }
+        let line = Array("[app \(ISO8601DateFormatter().string(from: Date()))] \(message)\n".utf8)
+        // Writers on other threads and the engine's `>>` share this file, so each line is one write(2) on an O_APPEND descriptor.
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard fd >= 0 else { return }
+        _ = Darwin.write(fd, line, line.count)
+        close(fd)
     }
 }
 
@@ -83,6 +111,23 @@ struct Engine {
         _ = try await run(["--attach", host, session, pane], requireSuccess: true)
     }
 
+    func focusITerm(id: String) async throws {
+        _ = try await run(["--focus-iterm", id], requireSuccess: true)
+    }
+
+    func localAgents() async throws -> [LocalAgent] {
+        let out = try await run(["--local-agents"], requireSuccess: true)
+        do {
+            return try JSONDecoder().decode([LocalAgent].self, from: out.stdout)
+        } catch {
+            throw EngineError.badOutput(String(describing: error))
+        }
+    }
+
+    func attachBackground(id: String, name: String?) async throws {
+        _ = try await run(["--attach-bg", id] + (name.map { [$0] } ?? []), requireSuccess: true)
+    }
+
     func newSession(host: String, dir: String, kind: NewSessionKind) async throws {
         _ = try await run([kind.engineCommand, host, kind.directory(chosen: dir)], requireSuccess: true)
     }
@@ -98,8 +143,40 @@ struct Engine {
         throw EngineError.badOutput("kill reply was not JSON")
     }
 
+    /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer.
+    func answer(host: String, pane: String, _ answer: PermissionAnswer, expect: String) async throws -> PaneAnswer {
+        struct Reply: Decodable { let ok: Bool; let error: String?; let dialog: Bool?; let cleared: Bool? }
+        let choice = switch answer {
+        case .deny: "no"
+        case .allowOnce: "yes"
+        case .alwaysAllow: "always"
+        case .bypass: "auto"
+        }
+        let out = try await run(["--answer", host, pane, choice, expect], requireSuccess: false)
+        if let reply = try? JSONDecoder().decode(Reply.self, from: out.stdout) {
+            return reply.ok ? .sent(cleared: reply.cleared ?? false) : .refused(reply.error ?? "The host refused the answer.", dialogShown: reply.dialog ?? true)
+        }
+        if out.status != 0 { throw EngineError.nonZeroExit(code: out.status, stderr: out.stderr) }
+        throw EngineError.badOutput("answer reply was not JSON")
+    }
+
     func open(url: URL) async throws {
         _ = try await run([url.absoluteString], requireSuccess: true)
+    }
+
+    func tunnelProcess(host: String, localPort: UInt16) -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = [path, "--tunnel", host, String(localPort)]
+        process.environment = Self.childEnvironment()
+        return process
+    }
+
+    private static func childEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
+        return env
     }
 
     struct Output {
@@ -123,10 +200,7 @@ struct Engine {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = [path] + args
-        var env = ProcessInfo.processInfo.environment
-        let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
-        process.environment = env
+        process.environment = Self.childEnvironment()
         process.standardInput = FileHandle.nullDevice
 
         let outPipe = Pipe(), errPipe = Pipe()

@@ -35,6 +35,8 @@ In order, deduplicated by `user@host`:
 - `~/.config/vibe-jump/version`.
 - Backups, made once: `~/.bashrc.vibe-jump.bak` (also `.zshrc` / `.tmux.conf` equivalents if they existed).
 
+VMs set up by `vibe-jump --sync` also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `remote-setup.sh --uninstall`, which `./uninstall.sh` runs on every VM. `--uninstall-hooks` removes only the hooks and the statusLine wrapper. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
+
 ## Find sessions Vibe Island has hidden
 
 Vibe Island removes a remote session from its list after 2 hours without hook events (log: `cleanup: session ... remote idle 7202s > 7200s -> removing`). Claude keeps running in tmux on the VM; only the list entry is gone.
@@ -59,6 +61,10 @@ Vibe Island removes a remote session from its list after 2 hours without hook ev
 On the VM: `command claude ...` or `VIBE_JUMP_NO_TMUX=1 claude ...` run Claude directly. The wrapper also skips
 non-interactive use (`-p`, `--version`, subcommands like `mcp`, ...) and when already inside tmux.
 
+## Menu bar creature
+
+The menu bar shows the same pixel creature as the session cards, for the most urgent session status, next to the session count. With nothing urgent it sleeps in the menu bar's own text color. Other states use the card colors and play the card animation. With Reduce Motion on, it holds still.
+
 ## Debugging
 
 - Log: `~/Library/Logs/vibe-jump.log` (override with `VIBE_JUMP_LOG`).
@@ -67,7 +73,36 @@ non-interactive use (`-p`, `--version`, subcommands like `mcp`, ...) and when al
 
 ## Uninstall
 
-1. Delete `~/Applications/VibeJump.app`.
-2. Delete `~/.local/bin/vibe-jump`, `~/.local/share/vibe-jump/`, `~/.config/vibe-jump/`, `~/Library/Caches/vibe-jump/`.
-3. Delete `~/.vibe-island/integrations/iterm2.json` and restart Vibe Island.
-4. On each VM, remove the lines between `# >>> vibe-jump >>>` and `# <<< vibe-jump <<<` in `~/.bashrc`, `~/.zshrc` and `~/.tmux.conf`, and delete `~/.config/vibe-jump/`.
+Run `./uninstall.sh` from this repo. It removes what `install.sh`, the app and `vibe-jump --sync` added, on this Mac and on every VM. It keeps the settings backups.
+
+On this Mac it runs these steps in order.
+
+1. Stop the running app and its tunnels.
+2. Remove the Claude Code hooks and statusLine wrapper.
+3. Remove the login item.
+4. Remove every saved OmniRoute key.
+5. Remove the app preferences.
+6. Reset the privacy permissions.
+7. Delete `VibeJump.app`.
+8. Delete the engine.
+9. Delete the config.
+10. Delete the installed `remote-setup.sh` copy.
+11. Delete the caches.
+12. Delete the support files.
+13. Delete the log.
+14. Close the shared ssh connections.
+15. Delete the Vibe Island `iterm2.json`, only when it is VibeJump's.
+
+On each VM it removes the hooks, the statusLine wrapper, the rc and tmux blocks, and `~/.config/vibe-jump`.
+
+It keeps `~/.claude/settings.json.vibejump-*.bak` and, on the VMs, `*.vibe-jump.bak`.
+
+`./uninstall.sh --list-targets` prints the processes it would stop. It stops none.
+
+The app does steps 2 to 5. If the installed app is older than this script, the script never runs it. It builds the app from this repo, uses that build, then deletes the build. Without `swift`, or if that build fails, it reports the hooks as failed and exits 1. It then keeps `VibeJump.app` and the support files, because `~/.claude/settings.json` still uses them. Run `./install.sh`, then `./uninstall.sh` again.
+
+If a VM is unreachable, the script keeps the engine and the host list, prints that VM's command, and exits 1. The command is `ssh <host> 'sh -s -- --uninstall' < remote-setup.sh`. Run `./uninstall.sh` again later.
+
+`--uninstall-hooks` still removes only the hooks and the statusLine wrapper.
+
+Restart Vibe Island when the script says to.

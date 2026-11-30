@@ -1,0 +1,28 @@
+{
+  "seq": 18,
+  "received_at": "2026-11-08T22:58:17.362+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "%2",
+    "x-vj-iterm": "",
+    "x-vj-host": "user@192.0.2.10",
+    "user-agent": "axios/1.15.2",
+    "content-length": "453",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "d9bf7f0f-d32a-4651-87de-33ad77678406",
+    "transcript_path": "/home/user/.claude/projects/-tmp-vj-s02-scratch/d9bf7f0f-d32a-4651-87de-33ad77678406.jsonl",
+    "cwd": "/tmp/vj-s02-scratch",
+    "scratchpad_dir": "/tmp/claude-1000/-tmp-vj-s02-scratch/d9bf7f0f-d32a-4651-87de-33ad77678406/scratchpad",
+    "prompt_id": "37c0b64c-9d71-434c-a65f-0f59a2ea4837",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Reply with exactly PONG-U."
+  }
+}

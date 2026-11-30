@@ -1,0 +1,26 @@
+{
+  "seq": 1,
+  "received_at": "2026-11-08T23:16:11.200+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "",
+    "x-vj-iterm": "w0t1p0:197B1D4D-F95F-466E-AD36-828621ED6F9A",
+    "user-agent": "axios/1.15.2",
+    "content-length": "556",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "cd6ab09b-80c5-453f-9162-f7ab40476bd1",
+    "transcript_path": "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/cd6ab09b-80c5-453f-9162-f7ab40476bd1.jsonl",
+    "cwd": "/private/tmp/vj-s01-scratch",
+    "prompt_id": "e89166bc-3c64-4330-b6eb-116391ba9c1a",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Use the Bash tool to run exactly this command: touch s03-deny.txt . If the permission is denied, do not retry and do not try any other way, just reply with exactly DENIED-DENY. Otherwise reply with exactly DONE-DENY."
+  }
+}

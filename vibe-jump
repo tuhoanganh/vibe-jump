@@ -5,9 +5,16 @@
 #   vibe-jump --pick                       choose one in a dialog and attach (what launching VibeJump.app does)
 #   vibe-jump --exec-attach <host> <sess> <pane> / --exec-new <host> <dir | --home <rest>> / --exec-shell <host> [cwd | --home <rest>]   (run inside the new iTerm2 tab)
 #   vibe-jump --hosts                      print resolved host list with ssh options (debug)
+#   vibe-jump --tunnel <host> <localPort>  exec a reverse-tunnel ssh to a resolved host (used by the VibeJump app; the app then writes "<vmPort> <token>" on stdin)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
+#   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
+#   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
+#   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
+#   vibe-jump --attach-bg <id> [name] / --exec-attach-bg <id>   focus the iTerm2 tab showing a Claude background session (8 hex chars), else open one via `claude attach`
+#   vibe-jump --find-bg-tab <id> <name>    print the unique ID of the iTerm2 session showing that background session (read-only; exit 1 if none)
 #   vibe-jump --attach <host> <sess> <pane> / --new <host> <dir> / --shell <host> <dir> / --kill <host> <pane>   (VibeJump app actions)
+#   vibe-jump --answer <host> <pane> <yes|always|auto|no> <request text>   answer the Claude permission dialog shown in that pane
 # Security model: every value is regex-validated before use, values reach osascript only as argv,
 # and nothing from the URL is ever evaluated by a shell (the only text typed into a shell is built
 # from validated tokens).
@@ -194,6 +201,27 @@ if [[ "${1:-}" == --hosts ]]; then
   exit 0
 fi
 
+# --tunnel <host> <localPort>: reverse tunnel for the app; the VM sshd picks the port (-R ...:0:...) and
+# ssh prints "Allocated port N ..." when it is up. The VM-side script reads "<vm port> <token>" from the app on stdin,
+# writes the VM hook curl config at 0600 (and re-wraps the statusLine, which Vibe Island may have rewritten), holds the session open until the app closes stdin, then removes the
+# config only if it is still its own (a newer tunnel may have replaced it).
+if [[ "${1:-}" == --tunnel ]]; then
+  th="${2-}"; tport="${3-}"
+  if [[ ! "$tport" =~ '^[0-9]{1,5}$' ]] || (( 10#$tport < 1 || 10#$tport > 65535 )); then
+    log "REJECT tunnel port ${(q)tport}"; print -u2 "VibeJump: invalid tunnel port"; exit 2
+  fi
+  resolve_hosts
+  if (( ! ${hosts[(Ie)$th]} )); then log "REJECT tunnel host ${(q)th}"; print -u2 "VibeJump: unknown or invalid host"; exit 2; fi
+  vm_script='umask 077; d="$HOME/.config/vibe-jump"; f="$d/hook.curlrc"; read -r p t || exit 0; case "$p" in ""|*[!0-9]*) exit 2;; esac; case "$t" in ""|*[!0-9a-f]*) exit 2;; esac; c=$(printf "url = \"http://127.0.0.1:%s/hook\"\nheader = \"Authorization: Bearer %s\"\nheader = \"Content-Type: application/json\"" "$p" "$t"); mkdir -p "$d" && printf "%s\n" "$c" > "$f.$$" && mv -f "$f.$$" "$f" || exit 2; command -v python3 >/dev/null 2>&1 && [ -r "$d/statusline.py" ] && python3 -I "$d/statusline.py" ensure >/dev/null 2>&1 </dev/null; cat >/dev/null; [ "$(cat "$f" 2>/dev/null)" = "$c" ] && rm -f "$f"; exit 0'
+  tunnel_argv=(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=no -o ControlPath=none
+               -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+               ${=hopts[$th]-} -R "127.0.0.1:0:127.0.0.1:$(( 10#$tport ))" "$th" "exec sh -c ${(qq)vm_script}")
+  log "tunnel ${(q)th} local port $(( 10#$tport )): ssh argv: ${(j: :)${(q)tunnel_argv[@]}}"
+  if [[ "$DRYRUN" == 1 ]]; then print -r -- "${(j: :)${(q)tunnel_argv[@]}}"; exit 0; fi
+  [[ -n "$tmpd" && -d "$tmpd" ]] && rm -rf "$tmpd"
+  exec "${tunnel_argv[@]}"
+fi
+
 sync_one() {   # <key> <force 0|1>
   local k="$1" force="$2" san stamp a b c ver out now=$EPOCHSECONDS
   local -a sa vl
@@ -237,8 +265,27 @@ sync_one() {   # <key> <force 0|1>
   fi
 }
 
+# take_sync_lock <seconds to wait>: sync and --uninstall-remote share one lock, so a background sync never
+# sets up a VM while it is being cleaned
+take_sync_lock() {
+  local lock="$CACHE/sync.lock" mt waited=0
+  mkdir -p "$CACHE" 2>/dev/null
+  until mkdir "$lock" 2>/dev/null; do
+    mt="$(stat -f %m "$lock" 2>/dev/null || print 0)"
+    if (( EPOCHSECONDS - mt > 300 )); then
+      log "sync: stale lock (${$(( EPOCHSECONDS - mt ))}s), removing"
+      rm -rf "$lock"
+      mkdir "$lock" 2>/dev/null && break
+      return 1
+    fi
+    (( waited++ < $1 )) || return 1
+    sleep 1
+  done
+  synclock="$lock"
+}
+
 do_sync() {
-  local force=0 target="" a lock mt k
+  local force=0 target="" a k
   local -a sel
   shift
   for a in "$@"; do
@@ -251,19 +298,7 @@ do_sync() {
     log "sync: invalid target ${(q)target}"; return 1
   fi
   if [[ -z "$VJ_VERSION" ]]; then log "sync: cannot determine VJ_VERSION from ${(q)SETUP}"; return 1; fi
-  mkdir -p "$CACHE" 2>/dev/null
-  lock="$CACHE/sync.lock"
-  if ! mkdir "$lock" 2>/dev/null; then
-    mt="$(stat -f %m "$lock" 2>/dev/null || print 0)"
-    if (( EPOCHSECONDS - mt > 300 )); then
-      log "sync: stale lock (${$(( EPOCHSECONDS - mt ))}s), removing"
-      rm -rf "$lock"
-      mkdir "$lock" 2>/dev/null || { log "sync: cannot take lock"; return 0; }
-    else
-      log "sync: another sync is running, skipping"; return 0
-    fi
-  fi
-  synclock="$lock"
+  take_sync_lock 0 || { log "sync: another sync is running, skipping"; return 0; }
   resolve_hosts
   if [[ -n "$target" ]]; then
     if [[ -n "${hseen[$target]-}" ]]; then sel=("$target"); else log "sync: ${(q)target} is not a known host"; return 1; fi
@@ -284,6 +319,72 @@ if [[ "${1:-}" == --sync ]]; then
   exit $?
 fi
 
+unsync_one() {   # <key> <result file>: writes "<key> ok <fields>" or "<key> failed <reason>"
+  local k="$1" out rc line reason
+  local -a sa lines results
+  vj_ssh_args "$k"; sa=("${reply[@]}")
+  # the next sync must check this VM again instead of trusting an "ok" stamp
+  rm -f "$CACHE/sync-${k//[^A-Za-z0-9_.@-]/_}"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN ssh ${(j: :)${(q)sa[@]}} $k 'sh -s -- --uninstall' < ${(q)SETUP}"
+    print -r -- "$k ok dry-run" > "$2"; return 0
+  fi
+  out="$(ssh "${sa[@]}" "$k" 'sh -s -- --uninstall' < "$SETUP" 2>&1)"; rc=$?
+  lines=( ${(f)out} ); results=( ${(M)lines:#VJ_UNINSTALL_*} )
+  line="${results[-1]-}"
+  if [[ "$line" == "VJ_UNINSTALL_OK "* ]]; then
+    log "unsync $k ok ${line#VJ_UNINSTALL_OK }"
+    print -r -- "$k ok ${line#VJ_UNINSTALL_OK }" > "$2"; return 0
+  fi
+  if [[ -n "$line" ]]; then reason="${line#VJ_UNINSTALL_FAIL }"
+  elif (( rc == 255 )); then reason="unreachable: ${lines[-1]-}"
+  else reason="no result (exit $rc)"; fi
+  reason="${${reason//[^[:print:]]/ }[1,200]}"
+  log "unsync $k failed ${(q)reason}"
+  print -r -- "$k failed $reason" > "$2"; return 1
+}
+
+# --uninstall-remote [user@host]: run remote-setup.sh --uninstall on every host (or one), in parallel.
+# One line per host; exit 1 when any host failed, 2 when nothing could be tried.
+do_uninstall_remote() {
+  local target="${1-}" i res failed=0
+  local -a sel
+  if [[ -n "$target" ]] && { [[ ! "$target" =~ '^[A-Za-z0-9_.@:-]+$' ]] || [[ "$target" == -* ]]; }; then
+    print -u2 "VibeJump: invalid host"; return 2
+  fi
+  # an older remote-setup.sh ignores --uninstall and would run a full setup instead
+  if ! grep -qF -- '"--uninstall" ]' "$SETUP" 2>/dev/null; then
+    print -u2 -r -- "VibeJump: $SETUP has no --uninstall; point VIBE_JUMP_SETUP at the repo's remote-setup.sh"; return 2
+  fi
+  take_sync_lock 60 || { print -u2 "VibeJump: a sync is still running, try again"; return 2; }
+  resolve_hosts
+  if [[ -n "$target" ]]; then
+    [[ -n "${hseen[$target]-}" ]] || { print -u2 -r -- "VibeJump: $target is not a known host"; return 2; }
+    sel=("$target")
+  else
+    sel=("${hosts[@]}")
+  fi
+  if (( ${#sel} == 0 )); then print "(no hosts)"; return 0; fi
+  ensure_tmpd || return 2
+  # reuse a shared connection if one is up, but leave no new one behind
+  sshopts[4]="ConnectTimeout=8"; sshopts[6]="ControlMaster=no"
+  log "unsync: hosts: ${(j:, :)sel}"
+  for (( i = 1; i <= ${#sel}; i++ )); do unsync_one "${sel[i]}" "$tmpd/unsync-$i" & done
+  wait
+  for (( i = 1; i <= ${#sel}; i++ )); do
+    res="$(cat "$tmpd/unsync-$i" 2>/dev/null)"
+    [[ -n "$res" ]] || res="${sel[i]} failed no result"
+    [[ "$res" == "${sel[i]} ok "* ]] || failed=1
+    print -r -- "$res"
+  done
+  return $failed
+}
+
+if [[ "${1:-}" == --uninstall-remote ]]; then
+  do_uninstall_remote "${2-}"
+  exit $?
+fi
+
 # focus iTerm2 tab whose session tty == $1; prints found/notfound
 focus_tty() {
   local t="$1"
@@ -300,6 +401,37 @@ on run argv
 			repeat with t in tabs of w
 				repeat with s in sessions of t
 					if (tty of s) is targetTTY then
+						select w
+						tell t to select
+						tell s to select
+						activate
+						return "found"
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return "notfound"
+end run
+OSA
+}
+
+# focus the iTerm2 session whose unique ID is $1; prints found/notfound
+focus_iterm_id() {
+  local id="$1"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN osascript - ${(q)id} (script=iterm-focus-id)"
+    print -r -- found
+    return 0
+  fi
+  osascript - "$id" <<'OSA'
+on run argv
+	set targetID to item 1 of argv
+	tell application "iTerm2"
+		repeat with w in windows
+			repeat with t in tabs of w
+				repeat with s in sessions of t
+					if (unique ID of s) is targetID then
 						select w
 						tell t to select
 						tell s to select
@@ -1024,6 +1156,114 @@ do_attach_cli() {   # <host> <sess> <pane>
   attach_remote "${1-}" "${2-}" "${3-}"
 }
 
+vj_uuid_ok() { [[ "$1" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]]; }
+
+do_focus_iterm() {   # <session-uuid>
+  local id="${1-}" r
+  if ! vj_uuid_ok "$id"; then
+    log "REJECT iterm id=${(q)id}"
+    return 2
+  fi
+  if [[ "$DRYRUN" != 1 ]] && ! pgrep -x iTerm2 >/dev/null 2>&1; then
+    log "iterm focus id=$id -> iTerm2 not running"
+    print -u2 "iTerm2 is not running"
+    return 1
+  fi
+  r="$(focus_iterm_id "$id")"
+  log "iterm focus id=$id -> ${r:-error}"
+  [[ "$r" == found ]] && return 0
+  print -u2 "iTerm2 tab not found"
+  return 1
+}
+
+vj_claude_bin() {
+  REPLY="$(command -v claude 2>/dev/null)"
+  [[ -x "$REPLY" ]] || REPLY="$HOME/.local/bin/claude"
+  [[ -x "$REPLY" ]]
+}
+
+do_local_agents() {
+  local bin pid wd rc
+  vj_claude_bin || { print -u2 "claude not found"; return 1; }
+  bin="$REPLY"
+  ensure_tmpd || return 1
+  "$bin" agents --json >"$tmpd/agents" 2>/dev/null </dev/null &
+  pid=$!
+  { sleep 5; kill $pid; } >/dev/null 2>&1 &
+  wd=$!
+  wait $pid; rc=$?
+  kill $wd >/dev/null 2>&1
+  if (( rc != 0 )); then print -u2 "claude agents failed (exit $rc)"; return 1; fi
+  cat "$tmpd/agents"
+}
+
+vj_bg_id_ok() { [[ "$1" =~ '^[0-9a-f]{8}$' ]]; }
+
+vj_bg_name_ok() { (( ${#1} >= 1 && ${#1} <= 200 )) && [[ "$1" != *[[:cntrl:]]* ]]; }
+
+# vj_bg_match <id> <name>: stdin lines "<unique ID><TAB><session name>"; prints the first matching unique ID
+vj_bg_match() {
+  local id="$1" name="$2" uid sname base prefix
+  while IFS=$'\t' read -r uid sname; do
+    vj_uuid_ok "$uid" || continue
+    base="$sname"
+    [[ "$sname" =~ '^(.*) \([^()]*\)$' ]] && base="${match[1]}"
+    if [[ "$base" == "$name" || "$base" == "$id" ]]; then print -r -- "$uid"; return 0; fi
+    if [[ "$base" == *" $name" ]]; then
+      prefix="${base%" $name"}"
+      if [[ -n "$prefix" && ${#prefix} -le 4 && "$prefix" != *[[:alnum:][:space:]]* ]]; then print -r -- "$uid"; return 0; fi
+    fi
+  done
+  return 1
+}
+
+do_find_bg_tab() {   # <id> <name>
+  local id="${1-}" name="${2-}"
+  if ! vj_bg_id_ok "$id" || ! vj_bg_name_ok "$name"; then
+    log "REJECT bg find id=${(q)id}"
+    return 2
+  fi
+  pgrep -x iTerm2 >/dev/null 2>&1 || return 1
+  osascript <<'OSA' 2>/dev/null | vj_bg_match "$id" "$name"
+set sep to character id 9
+tell application "iTerm2"
+	set out to ""
+	repeat with w in windows
+		repeat with t in tabs of w
+			repeat with s in sessions of t
+				set out to out & (unique ID of s) & sep & (name of s) & linefeed
+			end repeat
+		end repeat
+	end repeat
+	return out
+end tell
+OSA
+}
+
+do_attach_bg() {   # <id> [name]
+  local id="${1-}" name="${2-}" uid r
+  if ! vj_bg_id_ok "$id"; then
+    log "REJECT bg id=${(q)id}"
+    return 2
+  fi
+  vj_bg_name_ok "$name" || name=""
+  if [[ -n "$name" ]] && uid="$(do_find_bg_tab "$id" "$name")" && [[ -n "$uid" ]]; then
+    r="$(focus_iterm_id "$uid")"
+    log "bg tab reuse id=$id -> ${r:-notfound}"
+    [[ "$r" == found ]] && return 0
+  fi
+  open_helper_tab "${name:-$id}" "claude attach $id" --exec-attach-bg "$id"
+}
+
+do_exec_attach_bg() {   # <id>
+  local id="${1-}"
+  vj_bg_id_ok "$id" || exec_fail "invalid background session id. Press Enter to close."
+  set_title "$id"
+  if [[ "$DRYRUN" == 1 ]]; then log "DRYRUN exec claude attach $id"; return 0; fi
+  vj_claude_bin || exec_fail "claude not found. Press Enter to close."
+  exec "$REPLY" attach "$id"
+}
+
 # vj_dir_ok <dir>: absolute path, "~", or "~/rest"; no ".." segment
 vj_dir_ok() {
   local d="$1"
@@ -1135,8 +1375,8 @@ do_exec_new() {
   run_ssh_tab "$label" "${reply[@]}"
 }
 
-# kill_json <ok 0|1> [error]: print the result line
-kill_json() {
+# result_json <ok 0|1> [error]: print the result line
+result_json() {
   if [[ "$1" == 1 ]]; then print -r -- '{"ok":true}'; return 0; fi
   json_str "$2"; print -r -- "{\"ok\":false,\"error\":$REPLY}"; return 1
 }
@@ -1144,8 +1384,8 @@ kill_json() {
 do_kill() {   # <host> <pane>
   local host="${1-}" pane="${2-}" rcmd out rc
   resolve_hosts
-  if ! vj_host_ok "$host"; then log "REJECT kill host ${(q)host}"; kill_json 0 "unknown or invalid host"; return 1; fi
-  if [[ ! "$pane" =~ '^%[0-9]+$' ]]; then log "REJECT kill pane ${(q)pane}"; kill_json 0 "invalid pane id"; return 1; fi
+  if ! vj_host_ok "$host"; then log "REJECT kill host ${(q)host}"; result_json 0 "unknown or invalid host"; return 1; fi
+  if [[ ! "$pane" =~ '^%[0-9]+$' ]]; then log "REJECT kill pane ${(q)pane}"; result_json 0 "invalid pane id"; return 1; fi
   rcmd="t='$pane'; set -- \$(tmux display -p -t \"\$t\" '#{pane_current_command} #{session_name}' 2>/dev/null); case \"\$1:\$2\" in claude:*|*:claude-*) tmux kill-pane -t \"\$t\" && echo VJ_KILLED ;; *) echo VJ_REFUSED ;; esac"
   vj_ssh_args "$host"
   if [[ "$DRYRUN" == 1 ]]; then
@@ -1155,12 +1395,106 @@ do_kill() {   # <host> <pane>
   fi
   out="$(ssh -n "${reply[@]}" "$host" "$rcmd" 2>/dev/null)"; rc=$?
   log "kill $host $pane: rc=$rc out=${(q)out}"
-  if (( rc != 0 )); then kill_json 0 "host unreachable (ssh exit $rc)"; return 1; fi
+  if (( rc != 0 )); then result_json 0 "host unreachable (ssh exit $rc)"; return 1; fi
   case "$out" in
-    *VJ_KILLED*) kill_json 1 ;;
-    *VJ_REFUSED*) kill_json 0 "refused: not a Claude pane, or pane not found" ;;
-    *) kill_json 0 "kill failed" ;;
+    *VJ_KILLED*) result_json 1 ;;
+    *VJ_REFUSED*) result_json 0 "refused: not a Claude pane, or pane not found" ;;
+    *) result_json 0 "kill failed" ;;
   esac
+}
+
+# Runs on the VM for --answer, as `python3 -I - <pane> <choice> <base64 request text>`. It answers Claude's
+# permission dialog only when the pane shows one for the expected request and the dialog offers the choice.
+# It prints one JSON line and never echoes the request or option text, which can hold the command.
+read -r -d '' VJ_ANSWER_PY <<'VJ_PY'
+import base64, json, re, subprocess, sys, time
+
+RULE = re.compile(r"^\s*─+\s*$")
+QUESTION = re.compile(r"^\s*Do you want to .+\?\s*$")
+OPTION = re.compile(r"^[\s❯>]*(\d+)\.\s+(\S.*?)\s*$")
+CHOICES = {
+    "yes": lambda text: text == "Yes",
+    "always": lambda text: text.startswith("Yes,") and "auto mode" not in text
+        and re.search(r"don.t ask again|always allow|accept edits|this session", text, re.I) is not None,
+    "auto": lambda text: text.startswith("Yes,") and "auto mode" in text,
+    "no": lambda text: re.match(r"No\b", text) is not None,
+}
+
+def tmux(*args):
+    return subprocess.run(["tmux", *args], capture_output=True).stdout.decode("utf-8", "replace")
+
+def squash(text):
+    return re.sub(r"\s+", "", text)
+
+def dialog(screen):
+    """The permission dialog at the bottom of the screen, as (request text, [[digit, option text]]), or None."""
+    lines = screen.splitlines()
+    asks = [i for i, line in enumerate(lines) if QUESTION.match(line)]
+    if not asks:
+        return None
+    q = asks[-1]
+    options, i = [], q + 1
+    while i < len(lines) and lines[i].strip():
+        m = OPTION.match(lines[i])
+        if m:
+            options.append([int(m[1]), m[2]])
+        elif options:
+            options[-1][1] += " " + lines[i].strip()
+        else:
+            return None
+        i += 1
+    # Claude's prompt box below the options means the dialog was answered and this is its leftover text.
+    if any(RULE.match(line) for line in lines[i:]):
+        return None
+    if len(options) < 2 or [n for n, _ in options] != list(range(1, len(options) + 1)) or options[0][1] != "Yes":
+        return None
+    top = max((j for j in range(q) if RULE.match(lines[j])), default=-1)
+    return " ".join(lines[top + 1:q + 1]), options
+
+def answer(pane, choice, expect):
+    found = dialog(tmux("capture-pane", "-p", "-t", pane))
+    if found is None:
+        return {"ok": False, "dialog": False, "error": "Claude shows no permission prompt in that pane."}
+    request, options = found
+    if not expect.strip() or squash(expect)[:160] not in squash(request):
+        return {"ok": False, "dialog": True, "error": "Claude's prompt is for another request, so nothing was sent."}
+    digit = next((n for n, text in options if CHOICES[choice](text)), None)
+    if digit is None or digit > 9:
+        return {"ok": False, "dialog": True, "error": f"Claude's prompt has no {choice} option, so nothing was sent."}
+    tmux("send-keys", "-t", pane, str(digit))
+    for _ in range(8):
+        time.sleep(0.25)
+        after = dialog(tmux("capture-pane", "-p", "-t", pane))
+        if after is None or after[0] != request:
+            return {"ok": True, "option": digit, "cleared": True}
+    return {"ok": True, "option": digit, "cleared": False}
+
+pane, choice = sys.argv[1], sys.argv[2]
+expect = base64.b64decode(sys.argv[3]).decode("utf-8", "replace")
+print(json.dumps(answer(pane, choice, expect)))
+VJ_PY
+
+do_answer() {   # <host> <pane> <yes|always|auto|no> <request text>
+  local host="${1-}" pane="${2-}" choice="${3-}" expect="${4-}" b64 out rc
+  local -a lines
+  resolve_hosts
+  if ! vj_host_ok "$host"; then log "REJECT answer host ${(q)host}"; result_json 0 "unknown or invalid host"; return 1; fi
+  if [[ ! "$pane" =~ '^%[0-9]+$' ]]; then log "REJECT answer pane ${(q)pane}"; result_json 0 "invalid pane id"; return 1; fi
+  if [[ "$choice" != (yes|always|auto|no) ]]; then log "REJECT answer choice ${(q)choice}"; result_json 0 "invalid choice"; return 1; fi
+  if [[ -z "${expect//[[:space:]]/}" || ${#expect} -gt 4000 ]]; then log "REJECT answer request text (${#expect} chars)"; result_json 0 "missing or oversized request text"; return 1; fi
+  b64="$(print -rn -- "$expect" | base64 | tr -d '\n')"
+  vj_ssh_args "$host"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN ssh ${(j: :)${(q)reply[@]}} $host python3 -I - $pane $choice <request>"
+    print -r -- '{"ok":true,"dryRun":true}'
+    return 0
+  fi
+  out="$(print -r -- "$VJ_ANSWER_PY" | ssh "${reply[@]}" "$host" "python3 -I - '$pane' $choice $b64" 2>/dev/null)"; rc=$?
+  lines=(${(f)out}); out="${lines[-1]-}"
+  log "answer $host $pane $choice: rc=$rc out=${(q)out}"
+  if (( rc != 0 )); then result_json 0 "host unreachable (ssh exit $rc)"; return 1; fi
+  if [[ "$out" != \{*\} ]]; then result_json 0 "answer failed"; return 1; fi
+  print -r -- "$out"
 }
 
 case "${1:-}" in
@@ -1170,6 +1504,13 @@ case "${1:-}" in
   --new) shift; do_new "$@"; exit $? ;;
   --shell) shift; do_shell "$@"; exit $? ;;
   --kill) shift; do_kill "$@"; exit $? ;;
+  --answer) shift; do_answer "$@"; exit $? ;;
+  --focus-iterm) shift; do_focus_iterm "$@"; exit $? ;;
+  --local-agents) do_local_agents; exit $? ;;
+  --attach-bg) shift; do_attach_bg "$@"; exit $? ;;
+  --find-bg-tab) shift; do_find_bg_tab "$@"; exit $? ;;
+  --match-bg-tab) shift; vj_bg_match "${1-}" "${2-}"; exit $? ;;
+  --exec-attach-bg) shift; do_exec_attach_bg "$@"; exit $? ;;
   --exec-new) shift; do_exec_new "$@"; exit $? ;;
   --exec-attach) shift; do_exec_attach "$@"; exit $? ;;
   --exec-shell) shift; do_exec_shell "$@"; exit $? ;;

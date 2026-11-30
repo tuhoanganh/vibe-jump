@@ -1,0 +1,28 @@
+{
+  "seq": 2,
+  "received_at": "2026-11-08T22:55:36.606+07:00",
+  "method": "POST",
+  "path": "/hook",
+  "headers": {
+    "accept": "application/json, text/plain, */*",
+    "content-type": "application/json",
+    "x-vj-pane": "%2",
+    "x-vj-iterm": "",
+    "x-vj-host": "user@192.0.2.10",
+    "user-agent": "axios/1.15.2",
+    "content-length": "498",
+    "accept-encoding": "gzip, compress, deflate, br",
+    "host": "127.0.0.1:48731",
+    "connection": "keep-alive"
+  },
+  "body": {
+    "session_id": "556d5810-2dcf-4c16-a8a8-0a579aa04317",
+    "transcript_path": "/home/user/.claude/projects/-tmp-vj-s02-scratch/556d5810-2dcf-4c16-a8a8-0a579aa04317.jsonl",
+    "cwd": "/tmp/vj-s02-scratch",
+    "scratchpad_dir": "/tmp/claude-1000/-tmp-vj-s02-scratch/556d5810-2dcf-4c16-a8a8-0a579aa04317/scratchpad",
+    "prompt_id": "b4276b0a-2e40-4f5a-bcb1-cf42de308115",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Run the command pwd with the Bash tool, then reply with exactly PONG-A."
+  }
+}
