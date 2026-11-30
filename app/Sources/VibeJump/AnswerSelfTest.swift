@@ -9,6 +9,7 @@ extension SelfTest {
         await checkPaneReplyIsImmediate(engine)
         await checkPaneAskClears()
         await checkPaneAnswers()
+        await checkAnswerStdinWithNoReader()
         await checkHeldAlwaysAllow()
         await checkAnswerRow(engine)
     }
@@ -197,6 +198,28 @@ extension SelfTest {
         store.answer(stuck, .allowOnce)
         _ = await waitFor(seconds: 3) { store.banner != nil }
         check("a key that leaves the dialog on screen keeps the ask and says so", store.held[stuck] != nil && store.held[stuck]?.sending == nil && store.banner?.contains("still shows") == true, store.banner ?? "")
+    }
+
+    @MainActor private final class SettleBox {
+        var settled = false
+    }
+
+    /// The engine rejects the host, pane or choice by exiting without reading stdin. A request larger than the pipe buffer must settle without killing the app with SIGPIPE or stalling the timeout on a read that never comes.
+    private static func checkAnswerStdinWithNoReader() async {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("engine.sh").path
+        try? Data("exit 0\n".utf8).write(to: URL(fileURLWithPath: script))
+        let request = String(repeating: "x", count: 128 * 1024)
+        let box = SettleBox()
+        let task = Task { @MainActor in
+            _ = try? await Engine(path: script, timeout: 3).answer(host: "h", pane: "%3", .allowOnce, expect: request)
+            box.settled = true
+        }
+        let settled = await waitFor(seconds: 6) { box.settled }
+        if !settled { task.cancel() }
+        check("an answer larger than the pipe buffer settles when the engine exits without reading it", settled)
     }
 
     private static func checkHeldAlwaysAllow() async {
