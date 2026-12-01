@@ -138,8 +138,35 @@ extension SelfTest {
         check("backticks give one code run with the code text", codeRuns.count == 1 && String(code[codeRuns[0].range].characters) == "main")
         let shown = ReplyText.inline("see `main` now", size: 12)
         let codeFont = shown.attribute(.font, at: 4, effectiveRange: nil) as? NSFont
-        check("the code run shows in a monospaced font on a chip fill", shown.attribute(.replyInlineCode, at: 4, effectiveRange: nil) is NSColor && codeFont?.isFixedPitch == true,
+        func resolved(_ color: NSColor?, dark: Bool) -> NSColor? {
+            var out: NSColor?
+            NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance { out = color?.usingColorSpace(.sRGB) }
+            return out
+        }
+        func matches(_ color: NSColor?, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> Bool {
+            guard let c = color else { return false }
+            return abs(c.redComponent - r) < 0.01 && abs(c.greenComponent - g) < 0.01
+                && abs(c.blueComponent - b) < 0.01 && abs(c.alphaComponent - a) < 0.01
+        }
+        let chipFill = shown.attribute(.replyInlineCode, at: 4, effectiveRange: nil) as? NSColor
+        let codeText = shown.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor
+        check("the code run shows in a monospaced font on a chip fill", chipFill != nil && codeFont?.isFixedPitch == true,
               "\(String(describing: codeFont))")
+        check("inline code text and fill resolve to the style D values in dark appearance",
+              matches(resolved(chipFill, dark: true), 0, 0, 0, 0.24)
+                && matches(resolved(codeText, dark: true), 1, 210 / 255, 176 / 255, 1),
+              "fill \(String(describing: resolved(chipFill, dark: true))), text \(String(describing: resolved(codeText, dark: true)))")
+        check("inline code text and fill resolve to the style D values in light appearance",
+              matches(resolved(chipFill, dark: false), 0, 0, 0, 0.10)
+                && matches(resolved(codeText, dark: false), 140 / 255, 63 / 255, 22 / 255, 1),
+              "fill \(String(describing: resolved(chipFill, dark: false))), text \(String(describing: resolved(codeText, dark: false)))")
+        check("the inline code font draws one point under the 13-point body", codeFont?.pointSize == 12, "\(String(describing: codeFont?.pointSize))")
+        check("the plain run keeps the label color, so the warm code text applies only to inline code", {
+            let plain = resolved(shown.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, dark: true)
+            let label = resolved(NSColor.labelColor, dark: true)
+            return plain != nil && label != nil
+                && matches(plain, label!.redComponent, label!.greenComponent, label!.blueComponent, label!.alphaComponent)
+        }())
         check("the code run draws no square background", shown.attribute(.backgroundColor, at: 4, effectiveRange: nil) == nil)
         let pad = codeFont.map(ReplyText.chipPadding) ?? 0
         check("the chip padding is kerned onto the characters around the span, not inserted as text",
@@ -166,11 +193,11 @@ extension SelfTest {
     }
 
     private static func checkMarkdownRender() async {
-        func render(_ width: CGFloat, dark: Bool, text: String? = nil) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
+        func render(_ width: CGFloat, dark: Bool, text: String? = nil, background: NSColor = .windowBackgroundColor) async -> (window: NSWindow, hosting: NSView, size: CGSize) {
             let hosting = NSHostingView(rootView: ReplyMarkdownView(text: text ?? markdownSample)
                 .padding(12)
                 .frame(width: width)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(Color(nsColor: background))
                 .environment(\.colorScheme, dark ? .dark : .light))
             hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
@@ -221,16 +248,19 @@ extension SelfTest {
             let every = await render(520, dark: false, text: everyBlock), everyDark = await render(520, dark: true, text: everyBlock)
             let rich = await render(520, dark: false, text: richReply), richDark = await render(520, dark: true, text: richReply)
             let spansDark = await render(520, dark: true, text: inlineCodeSample)
+            let livePanel = NSColor(srgbRed: 82 / 255, green: 82 / 255, blue: 82 / 255, alpha: 1)
+            let spansDarkLive = await render(520, dark: true, text: inlineCodeSample, background: livePanel)
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             for (name, shot) in [("markdown-sample.png", narrow), ("markdown-sample-dark.png", dark), ("markdown-every-block.png", every), ("markdown-every-block-dark.png", everyDark),
                                  ("markdown-rich.png", rich), ("markdown-rich-dark.png", richDark),
-                                 ("markdown-inline-code.png", spans), ("markdown-inline-code-dark.png", spansDark)] {
+                                 ("markdown-inline-code.png", spans), ("markdown-inline-code-dark.png", spansDark),
+                                 ("markdown-inline-code-dark-live-gray.png", spansDarkLive)] {
                 let rect = NSRect(origin: .zero, size: shot.size)
                 guard let rep = shot.hosting.bitmapImageRepForCachingDisplay(in: rect) else { continue }
                 shot.hosting.cacheDisplay(in: rect, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
             }
-            for shot in [dark, every, everyDark, rich, richDark, spansDark] { shot.window.orderOut(nil) }
+            for shot in [dark, every, everyDark, rich, richDark, spansDark, spansDarkLive] { shot.window.orderOut(nil) }
         }
         spans.window.orderOut(nil)
         narrow.window.orderOut(nil)
@@ -254,7 +284,7 @@ extension SelfTest {
         let wrapping = (storage.string as NSString).range(of: "svtech-itim-production-overlay-vars.yml")
         let chips = layout.chips(forGlyphRange: layout.glyphRange(forCharacterRange: wrapping, actualCharacterRange: nil))
         check("a wrapped inline code span draws one chip per line, neither reaching the right margin",
-              chips.count == 2 && chips[1].minY > chips[0].minY && chips.allSatisfy { $0.maxX < container.size.width - 20 },
+              chips.count == 2 && chips[1].minY > chips[0].minY && chips.allSatisfy { $0.maxX < container.size.width - 12 },
               "container \(Int(container.size.width)) wide, chips \(chips.map { "x \(Int($0.minX))-\(Int($0.maxX)) y \(Int($0.minY))" })")
 
         view.setSelectedRange(NSRange(location: 0, length: storage.length))

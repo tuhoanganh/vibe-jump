@@ -428,7 +428,8 @@ enum ReplyText {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
             if intent.contains(.code) {
-                attributes[.font] = NSFont.monospacedSystemFont(ofSize: body - 1.5, weight: weight)
+                attributes[.font] = NSFont.monospacedSystemFont(ofSize: body - 1, weight: weight)
+                attributes[.foregroundColor] = inlineCodeText
                 attributes[.replyInlineCode] = inlineCodeFill
             } else {
                 var font = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .bold : weight)
@@ -455,11 +456,18 @@ enum ReplyText {
         if span.location > 0 { out.addAttribute(.kern, value: pad, range: NSRange(location: span.location - 1, length: 1)) }
     }
 
-    /// GitHub's markdown preview fill, resolved per appearance like `faded`.
-    private static let inlineCodeFill = NSColor(name: nil) { appearance in
+    /// Pure black at low alpha, so the chip darkens whatever surface it is drawn on. A fixed gray was nearly the same luminance as the panel's own mid-gray, so the chip was invisible against it.
+    static let inlineCodeFill = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 110 / 255, green: 118 / 255, blue: 129 / 255, alpha: 0.40)
-            : NSColor(srgbRed: 175 / 255, green: 184 / 255, blue: 193 / 255, alpha: 0.20)
+            ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
+            : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.10)
+    }
+
+    /// Tuned to contrast against the composited chip fill in either appearance.
+    static let inlineCodeText = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 255 / 255, green: 210 / 255, blue: 176 / 255, alpha: 1)
+            : NSColor(srgbRed: 140 / 255, green: 63 / 255, blue: 22 / 255, alpha: 1)
     }
 }
 
