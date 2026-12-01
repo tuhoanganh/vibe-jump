@@ -22,6 +22,19 @@ extension SelfTest {
     | `unit_tests` | failed on a timeout | 2 | ✅ 4 minutes |
     """
 
+    static let inlineCodeSample = """
+    **Changes made outside the playbook:**
+
+    Your global current-context is now `tu.hoang-itim-10.98.99.104`. It was `tu.hoang-nmaa-10.98.99.107`. The three overlays left in `/tmp` are `svtech-itim-production-overlay-vars.yml` (mode 600) and `.env.local`.
+
+    - `k8s_itim_mariadb_single.yml` leaves `registry.http_secret` and `mariadb_root_password` empty.
+    - `k8s_private_registry_helm` waits about 5 minutes for a `seaweedfs` namespace.
+
+    | Gap | Owner |
+    |---|---|
+    | syncthing refers to a `ghcr-pull-secret` that does not exist in the `registry` namespace | `itim chart` |
+    """
+
     private static let everyBlock = """
     # Release status
 
@@ -125,8 +138,16 @@ extension SelfTest {
         check("backticks give one code run with the code text", codeRuns.count == 1 && String(code[codeRuns[0].range].characters) == "main")
         let shown = ReplyText.inline("see `main` now", size: 12)
         let codeFont = shown.attribute(.font, at: 4, effectiveRange: nil) as? NSFont
-        check("the code run shows in a monospaced font on a background", shown.attribute(.backgroundColor, at: 4, effectiveRange: nil) != nil && codeFont?.isFixedPitch == true,
+        check("the code run shows in a monospaced font on a chip fill", shown.attribute(.replyInlineCode, at: 4, effectiveRange: nil) is NSColor && codeFont?.isFixedPitch == true,
               "\(String(describing: codeFont))")
+        check("the code run draws no square background", shown.attribute(.backgroundColor, at: 4, effectiveRange: nil) == nil)
+        let pad = codeFont.map(ReplyText.chipPadding) ?? 0
+        check("the chip padding is kerned onto the characters around the span, not inserted as text",
+              String(shown.string) == "see main now" && pad > 0
+                && shown.attribute(.kern, at: 3, effectiveRange: nil) as? CGFloat == pad
+                && shown.attribute(.kern, at: 7, effectiveRange: nil) as? CGFloat == pad
+                && shown.attribute(.kern, at: 5, effectiveRange: nil) == nil,
+              "pad \(pad), string \(shown.string.debugDescription)")
 
         let explicit = ReplyMarkdown.inline("open [the run](https://github.com/example/charts/actions/runs/123) please")
         let link = explicit.runs.first { $0.link != nil }
@@ -192,20 +213,58 @@ extension SelfTest {
               && fills.allSatisfy { abs($0.minY - fills[0].minY) < 0.5 && abs($0.height - fills[0].height) < 0.5 },
               "fills \(fills.map { "y \(Int($0.minY)) h \(Int($0.height))" }), one-line header \(Int(oneLine))")
 
+        let spans = await render(520, dark: false, text: inlineCodeSample)
+        checkInlineCodeChips(spans.hosting)
+
         if let dir = ProcessInfo.processInfo.environment["VJ_RENDER_DIR"] {
             let dark = await render(520, dark: true)
             let every = await render(520, dark: false, text: everyBlock), everyDark = await render(520, dark: true, text: everyBlock)
             let rich = await render(520, dark: false, text: richReply), richDark = await render(520, dark: true, text: richReply)
+            let spansDark = await render(520, dark: true, text: inlineCodeSample)
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             for (name, shot) in [("markdown-sample.png", narrow), ("markdown-sample-dark.png", dark), ("markdown-every-block.png", every), ("markdown-every-block-dark.png", everyDark),
-                                 ("markdown-rich.png", rich), ("markdown-rich-dark.png", richDark)] {
+                                 ("markdown-rich.png", rich), ("markdown-rich-dark.png", richDark),
+                                 ("markdown-inline-code.png", spans), ("markdown-inline-code-dark.png", spansDark)] {
                 let rect = NSRect(origin: .zero, size: shot.size)
                 guard let rep = shot.hosting.bitmapImageRepForCachingDisplay(in: rect) else { continue }
                 shot.hosting.cacheDisplay(in: rect, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
             }
-            for shot in [dark, every, everyDark, rich, richDark] { shot.window.orderOut(nil) }
+            for shot in [dark, every, everyDark, rich, richDark, spansDark] { shot.window.orderOut(nil) }
         }
+        spans.window.orderOut(nil)
         narrow.window.orderOut(nil)
+    }
+
+    private static let inlineCodePlain = """
+    Changes made outside the playbook:
+    Your global current-context is now tu.hoang-itim-10.98.99.104. It was tu.hoang-nmaa-10.98.99.107. The three overlays left in /tmp are svtech-itim-production-overlay-vars.yml (mode 600) and .env.local.
+    •\tk8s_itim_mariadb_single.yml leaves registry.http_secret and mariadb_root_password empty.
+    •\tk8s_private_registry_helm waits about 5 minutes for a seaweedfs namespace.
+    Gap\tOwner
+    syncthing refers to a ghcr-pull-secret that does not exist in the registry namespace\titim chart
+    """
+
+    private static func checkInlineCodeChips(_ hosting: NSView) {
+        guard let view = findViews(ReplyTextView.self, in: hosting).first, let layout = view.layoutManager as? ReplyLayoutManager,
+              let container = view.textContainer, let storage = view.textStorage else {
+            check("the inline code sample renders in a reply text view", false)
+            return
+        }
+        let wrapping = (storage.string as NSString).range(of: "svtech-itim-production-overlay-vars.yml")
+        let chips = layout.chips(forGlyphRange: layout.glyphRange(forCharacterRange: wrapping, actualCharacterRange: nil))
+        check("a wrapped inline code span draws one chip per line, neither reaching the right margin",
+              chips.count == 2 && chips[1].minY > chips[0].minY && chips.allSatisfy { $0.maxX < container.size.width - 20 },
+              "container \(Int(container.size.width)) wide, chips \(chips.map { "x \(Int($0.minX))-\(Int($0.maxX)) y \(Int($0.minY))" })")
+
+        view.setSelectedRange(NSRange(location: 0, length: storage.length))
+        let board = NSPasteboard(name: NSPasteboard.Name("vj-selftest-chips-\(getpid())"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        let wrote = view.writeSelection(to: board, type: .string)
+        check("copying a reply with inline code gives the exact source text, with no padding characters",
+              wrote && board.string(forType: .string) == inlineCodePlain,
+              "copied \(String(describing: board.string(forType: .string)?.debugDescription))")
+        view.setSelectedRange(NSRange(location: 0, length: 0))
     }
 }

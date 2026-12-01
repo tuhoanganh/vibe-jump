@@ -429,7 +429,7 @@ enum ReplyText {
             var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
             if intent.contains(.code) {
                 attributes[.font] = NSFont.monospacedSystemFont(ofSize: body - 1.5, weight: weight)
-                attributes[.backgroundColor] = NSColor.quaternaryLabelColor
+                attributes[.replyInlineCode] = inlineCodeFill
             } else {
                 var font = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .bold : weight)
                 if intent.contains(.emphasized) { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? font }
@@ -437,9 +437,67 @@ enum ReplyText {
             }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attributes[.link] = link }
+            let start = out.length
             out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            if intent.contains(.code), out.length > start, let font = attributes[.font] as? NSFont { padChip(out, span: NSRange(location: start, length: out.length - start), font: font) }
         }
         return out
+    }
+
+    static let chipRadius: CGFloat = 4
+
+    /// Half the gap GitHub leaves around an inline code chip. It is kerned onto the character before the span and onto the span's own last character, so the chip never touches a glyph and the copied text keeps no padding characters.
+    static func chipPadding(for font: NSFont) -> CGFloat { (font.pointSize * 0.3).rounded() }
+
+    private static func padChip(_ out: NSMutableAttributedString, span: NSRange, font: NSFont) {
+        let pad = chipPadding(for: font)
+        out.addAttribute(.kern, value: pad, range: NSRange(location: span.upperBound - 1, length: 1))
+        if span.location > 0 { out.addAttribute(.kern, value: pad, range: NSRange(location: span.location - 1, length: 1)) }
+    }
+
+    /// GitHub's markdown preview fill, resolved per appearance like `faded`.
+    private static let inlineCodeFill = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 110 / 255, green: 118 / 255, blue: 129 / 255, alpha: 0.40)
+            : NSColor(srgbRed: 175 / 255, green: 184 / 255, blue: 193 / 255, alpha: 0.20)
+    }
+}
+
+extension NSAttributedString.Key {
+    /// The chip fill of an inline code span. `ReplyLayoutManager` draws it; `.backgroundColor` would fill a wrapped span to the right margin.
+    static let replyInlineCode = NSAttributedString.Key("replyInlineCode")
+}
+
+/// Inline code chips, one per line fragment so a wrapped span stays tight to its glyphs.
+final class ReplyLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.replyInlineCode, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let fill = value as? NSColor else { return }
+            let glyphs = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard NSIntersectionRange(glyphs, glyphsToShow).length > 0 else { return }
+            fill.setFill()
+            for chip in self.chips(forGlyphRange: glyphs) {
+                NSBezierPath(roundedRect: chip.offsetBy(dx: origin.x, dy: origin.y), xRadius: ReplyText.chipRadius, yRadius: ReplyText.chipRadius).fill()
+            }
+        }
+    }
+
+    /// The trailing padding rides in the last glyph's kern, so it is already inside the bounding rect. The leading padding rides in the kern of the character before the span, which a continuation fragment does not have, so it is clamped to the line.
+    func chips(forGlyphRange glyphs: NSRange) -> [NSRect] {
+        guard let storage = textStorage, glyphs.length > 0 else { return [] }
+        let characters = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let pad = (storage.attribute(.font, at: characters.location, effectiveRange: nil) as? NSFont).map(ReplyText.chipPadding) ?? 0
+        var rects: [NSRect] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { _, used, container, line, _ in
+            let part = NSIntersectionRange(glyphs, line)
+            guard part.length > 0 else { return }
+            let box = self.boundingRect(forGlyphRange: part, in: container)
+            let left = max(used.minX, box.minX - pad)
+            rects.append(NSRect(x: left, y: used.minY + 1, width: box.maxX - left, height: used.height - 2))
+        }
+        return rects
     }
 }
 
@@ -485,7 +543,7 @@ final class ReplyTextView: NSTextView {
 
     init() {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = ReplyLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
