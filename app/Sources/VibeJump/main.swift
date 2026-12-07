@@ -10,6 +10,27 @@ if CommandLine.arguments.contains("--uninstall") {
     })
 }
 
+if let flag = CommandLine.arguments.firstIndex(of: "--bridge-config") {
+    guard CommandLine.arguments.count > flag + 1 else {
+        FileHandle.standardError.write(Data("error: --bridge-config needs a host\n".utf8))
+        exit(2)
+    }
+    exit(MainActor.assumeIsolated {
+        BridgeConfig.run(host: CommandLine.arguments[flag + 1], defaults: AppDelegate.userDefaults)
+    })
+}
+
+if let flag = CommandLine.arguments.firstIndex(of: "--telegram-check") {
+    let next = CommandLine.arguments.count > flag + 1 ? CommandLine.arguments[flag + 1] : nil
+    let host = next?.hasPrefix("-") == true ? nil : next
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in exit(await TelegramCheckCommand.run(host: host, defaults: AppDelegate.userDefaults)) }
+        app.run()
+    }
+}
+
 func foreignHome(env: [String: String], realHome: String) -> String? {
     guard let home = env["HOME"], !home.isEmpty else { return nil }
     let resolve = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }

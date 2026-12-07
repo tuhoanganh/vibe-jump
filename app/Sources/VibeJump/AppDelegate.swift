@@ -17,11 +17,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var panelAutoOpened = false
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
-    private let defaults = AppDelegate.supportDirOverride == nil ? UserDefaults.standard : UserDefaults(suiteName: AppDelegate.testDefaultsSuite) ?? .standard
+    private let defaults = AppDelegate.userDefaults
     static let testDefaultsSuite = "local.vibejump.test"
+    static var userDefaults: UserDefaults {
+        supportDirOverride == nil ? .standard : UserDefaults(suiteName: testDefaultsSuite) ?? .standard
+    }
     private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] report in
         self?.store.applyRouterReport(report)
     }
+    private lazy var telegramSettings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
     private let sounds = SoundPlayer()
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
@@ -503,6 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if settingsWindow == nil {
             let window = SettingsView.makeWindow(
                 SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
+                             telegram: telegramSettings,
                              useNewPort: { [weak self] in self?.useNewHookPort() },
                              settingsFile: HookInstaller.userSettingsFile,
                              previewSound: { [weak self] in self?.sounds.play($0, for: "preview") }))

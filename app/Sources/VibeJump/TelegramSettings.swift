@@ -1,0 +1,201 @@
+import Combine
+import Foundation
+
+protocol SecretStore {
+    func read(_ account: String) -> String?
+    @discardableResult func save(_ value: String, account: String) -> Bool
+    @discardableResult func delete(_ account: String) -> Bool
+}
+
+extension KeychainService: SecretStore {}
+
+@MainActor
+final class TelegramSettings: ObservableObject {
+    static let service = KeychainService.scoped("VibeJump Telegram bot token")
+    static let enabledKey = "telegram.enabled"
+    static let chatIdKey = "telegram.chatId"
+    static let allowedKey = "telegram.allowedUserIds"
+    static let macAccount = "mac"
+
+    static func vmAccount(_ host: String) -> String { "vm:\(host)" }
+
+    let defaults: UserDefaults
+    let secrets: SecretStore
+
+    @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Self.enabledKey) } }
+    @Published var chatId: String { didSet { defaults.set(chatId, forKey: Self.chatIdKey) } }
+    @Published var allowedUserIds: String { didSet { defaults.set(allowedUserIds, forKey: Self.allowedKey) } }
+    init(defaults: UserDefaults, secrets: SecretStore) {
+        self.defaults = defaults
+        self.secrets = secrets
+        enabled = defaults.bool(forKey: Self.enabledKey)
+        chatId = defaults.string(forKey: Self.chatIdKey) ?? ""
+        allowedUserIds = defaults.string(forKey: Self.allowedKey) ?? ""
+    }
+
+    var chatID: Int64? {
+        Int64(chatId.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    var allowed: [Int64] {
+        allowedUserIds.split(whereSeparator: { $0 == "," || $0.isWhitespace }).compactMap { Int64($0) }
+    }
+
+    func token(_ account: String) -> String? {
+        guard let saved = secrets.read(account)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !saved.isEmpty else { return nil }
+        return saved
+    }
+
+    func hasToken(_ account: String) -> Bool { token(account) != nil }
+
+    @discardableResult
+    func saveToken(_ raw: String, account: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return secrets.save(trimmed, account: account)
+    }
+
+    @discardableResult
+    func removeToken(_ account: String) -> Bool { secrets.delete(account) }
+}
+
+enum TelegramConnection: Equatable {
+    case connected(username: String, title: String)
+    case badToken
+    case unreachable
+    case notAForum
+    case notAdmin
+    case missingManageTopics
+    case missingPinMessages
+    case failed(String)
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+
+    var message: String {
+        switch self {
+        case .connected(let username, let title): "Connected as @\(username) in \(title)"
+        case .badToken: "Bad token"
+        case .unreachable: "Unreachable"
+        case .notAForum: "Not a forum"
+        case .notAdmin: "Bot is not an admin"
+        case .missingManageTopics: "Missing Manage Topics"
+        case .missingPinMessages: "Missing Pin Messages"
+        case .failed(let description): description
+        }
+    }
+}
+
+enum TelegramCheck {
+    static func verdict(bot: [String: Any], chat: [String: Any], member: [String: Any]) -> TelegramConnection {
+        guard let username = bot["username"] as? String else { return .failed("Telegram did not return a bot username.") }
+        guard chat["type"] as? String == "supergroup", chat["is_forum"] as? Bool == true else { return .notAForum }
+        guard let status = member["status"] as? String, status == "administrator" || status == "creator" else { return .notAdmin }
+        guard member["can_manage_topics"] as? Bool == true else { return .missingManageTopics }
+        guard member["can_pin_messages"] as? Bool == true else { return .missingPinMessages }
+        return .connected(username: username, title: chat["title"] as? String ?? "")
+    }
+
+    static func run(token: String, chatId: Int64, base: URL,
+                    transport: TelegramClient.Transport? = nil) async -> TelegramConnection {
+        let client = TelegramClient(base: base, token: token,
+                                    transport: transport ?? { try await TelegramClient.liveTransport($0) })
+
+        let bot: [String: Any]
+        switch await client.reply("getMe") {
+        case .reply(let value): bot = value
+        case .failure(let result): return failure(result, method: "getMe")
+        }
+        guard let botId = bot["id"] as? Int else { return .failed("Telegram did not return a bot id.") }
+
+        let chat: [String: Any]
+        switch await client.reply("getChat", body: TelegramCall.json("getChat", ["chat_id": chatId]).body) {
+        case .reply(let value): chat = value
+        case .failure(let result): return failure(result, method: "getChat")
+        }
+
+        let member: [String: Any]
+        switch await client.reply("getChatMember", body: TelegramCall.json("getChatMember", ["chat_id": chatId, "user_id": botId]).body) {
+        case .reply(let value): member = value
+        case .failure(let result): return failure(result, method: "getChatMember")
+        }
+
+        return verdict(bot: bot, chat: chat, member: member)
+    }
+
+    private static func failure(_ result: TelegramResult, method: String) -> TelegramConnection {
+        switch result {
+        case .unreachable: return .unreachable
+        case .retryAfter(let seconds): return .failed("Telegram is rate limited. Try again in \(seconds) s.")
+        case .failed(let description):
+            if description.contains("Unauthorized") { return .badToken }
+            if method == "getChat", description.contains("chat not found") { return .failed("Chat not found") }
+            return .failed(description)
+        case .ok, .threadGone, .notModified: return .failed("Unexpected Telegram response")
+        }
+    }
+}
+
+/// `VibeJump --telegram-check [host]` runs the Settings check headlessly. A token piped on stdin
+/// stands in for the saved one, so a test instance can check against a stub without touching the Keychain.
+@MainActor
+enum TelegramCheckCommand {
+    static func run(host: String?, defaults: UserDefaults) async -> Int32 {
+        let settings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
+        let account = host.map(TelegramSettings.vmAccount) ?? TelegramSettings.macAccount
+        let piped = isatty(STDIN_FILENO) == 0
+            ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        guard let token = piped.isEmpty ? settings.token(account) : piped else {
+            print("No bot token saved for \(host ?? "This Mac").")
+            return 2
+        }
+        guard let chatId = settings.chatID else {
+            print("No group chat id saved.")
+            return 2
+        }
+        guard let base = TelegramAPI.baseURL(setting: nil) else {
+            print("The Bot API base URL is invalid.")
+            return 2
+        }
+        let result = await TelegramCheck.run(token: token, chatId: chatId, base: base)
+        print(result.message)
+        return result.isConnected ? 0 : 1
+    }
+}
+
+/// `VibeJump --bridge-config <host>` prints the lines `vibe-jump --bridge-setup <host>` reads on stdin.
+/// The token goes through a pipe, never an argv, a temp file, or the log.
+@MainActor
+enum BridgeConfig {
+    static func lines(token: String, chatId: Int64, allowed: [Int64]) -> String {
+        "TG_TOKEN=\(token)\nTG_CHAT_ID=\(chatId)\nTG_ALLOW=\(allowed.map(String.init).joined(separator: ","))\n"
+    }
+
+    static func run(host: String, defaults: UserDefaults) -> Int32 {
+        let settings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
+        guard let token = settings.token(TelegramSettings.vmAccount(host)) else {
+            FileHandle.standardError.write(Data("error: no bot token saved for \(host)\n".utf8))
+            return 2
+        }
+        guard let chatId = settings.chatID else {
+            FileHandle.standardError.write(Data("error: no group chat id saved\n".utf8))
+            return 2
+        }
+        let allowed = settings.allowed
+        guard !allowed.isEmpty else {
+            FileHandle.standardError.write(Data("error: no allowed user ids saved\n".utf8))
+            return 2
+        }
+        guard isatty(STDOUT_FILENO) == 0 else {
+            FileHandle.standardError.write(Data("error: pipe this into vibe-jump --bridge-setup <host>, never a terminal\n".utf8))
+            return 2
+        }
+        FileHandle.standardOutput.write(Data(lines(token: token, chatId: chatId, allowed: allowed).utf8))
+        return 0
+    }
+}

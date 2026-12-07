@@ -49,10 +49,29 @@ private final class TelegramWire: @unchecked Sendable {
     var lastRequest: URLRequest? { lock.withLock { requests.last } }
 }
 
+final class EphemeralSecrets: SecretStore {
+    private var values: [String: String]
+
+    init(_ values: [String: String] = [:]) { self.values = values }
+
+    func read(_ account: String) -> String? { values[account] }
+
+    @discardableResult
+    func save(_ value: String, account: String) -> Bool {
+        values[account] = value
+        return true
+    }
+
+    @discardableResult
+    func delete(_ account: String) -> Bool { values.removeValue(forKey: account) != nil }
+}
+
 extension SelfTest {
     static func checkTelegram() async {
         checkTelegramParsing()
         checkTelegramBaseURL()
+        checkTelegramSettings()
+        await checkTelegramConnection()
         await checkTelegramClient()
         checkTelegramPriority()
         checkTelegramStatusMerge()
@@ -117,6 +136,132 @@ extension SelfTest {
         check("VIBE_JUMP_TG_API is ignored outside a test instance", TelegramAPI.baseURL(
             setting: nil, environment: ["VIBE_JUMP_TG_API": "http://127.0.0.1:8765"])?.absoluteString == TelegramAPI.defaultBase)
         check("a base URL without http is refused", TelegramAPI.baseURL(setting: "ftp://example.com", environment: [:]) == nil)
+    }
+
+    private static func checkTelegramSettings() {
+        let suite = "local.vibejump.selftest.telegram.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = "424242:VJ-FAKE-TG-TOKEN"
+        let secrets = EphemeralSecrets()
+        let settings = TelegramSettings(defaults: defaults, secrets: secrets)
+        settings.enabled = true
+        settings.chatId = "-1005617049053"
+        settings.allowedUserIds = "263847120, 42"
+
+        let reloaded = TelegramSettings(defaults: defaults, secrets: secrets)
+        check("Telegram settings round-trip through UserDefaults",
+              reloaded.enabled && reloaded.chatId == "-1005617049053" && reloaded.allowed == [263847120, 42],
+              "\(reloaded.enabled) \(reloaded.chatId) \(reloaded.allowed)")
+        check("the group chat id parses as a negative id", reloaded.chatID == -1005617049053)
+
+        check("a bot token saves to the secret store", settings.saveToken(" \(token)\n", account: TelegramSettings.macAccount))
+        check("a saved token reads back trimmed", settings.token(TelegramSettings.macAccount) == token)
+        check("another settings object reads the same token", reloaded.token(TelegramSettings.macAccount) == token)
+        check("the token never reaches UserDefaults", !defaultsDescribes(defaults, token))
+        check("removing a token deletes it",
+              settings.removeToken(TelegramSettings.macAccount) && !settings.hasToken(TelegramSettings.macAccount))
+        check("an empty token is not saved", !settings.saveToken("  ", account: TelegramSettings.macAccount))
+
+        let host = "juniper@10.98.99.100"
+        check("a VM token is keyed by host",
+              settings.saveToken("VM-\(token)", account: TelegramSettings.vmAccount(host))
+                && reloaded.token(TelegramSettings.vmAccount(host)) == "VM-\(token)"
+                && reloaded.token(TelegramSettings.macAccount) == nil)
+        check("RouterKeychain keeps its service name",
+              RouterKeychain.service == KeychainService.scoped("VibeJump OmniRoute API key"))
+
+        let service = "VibeJump Telegram bot token (selftest \(UUID().uuidString))"
+        let keychain = KeychainService(name: service)
+        defer { _ = try? keychain.deleteAll() }
+        let onKeychain = TelegramSettings(defaults: defaults, secrets: keychain)
+        check("a bot token round-trips through the real Keychain",
+              onKeychain.saveToken(token, account: TelegramSettings.macAccount)
+                && onKeychain.token(TelegramSettings.macAccount) == token)
+        check("a Keychain-backed token stays out of UserDefaults", !defaultsDescribes(defaults, token))
+        check("removing a Keychain token leaves nothing behind",
+              onKeychain.removeToken(TelegramSettings.macAccount) && !onKeychain.hasToken(TelegramSettings.macAccount))
+
+        let bridgeLines = BridgeConfig.lines(token: token, chatId: -1005617049053, allowed: [263847120, 42])
+        check("bridge-config emits the lines vibe-jump --bridge-setup reads",
+              bridgeLines == "TG_TOKEN=\(token)\nTG_CHAT_ID=-1005617049053\nTG_ALLOW=263847120,42\n", bridgeLines)
+        check("bridge-config leaves the token out of UserDefaults", !defaultsDescribes(defaults, token))
+    }
+
+    private static func checkTelegramConnection() async {
+        let bot = object(#"{"id":9247257825,"is_bot":true,"first_name":"VibeJump Mac","username":"jarvis_circle_bot"}"#)
+        let chat = object(#"{"id":-1005617049053,"type":"supergroup","is_forum":true,"title":"VibeJump"}"#)
+        let admin = object(#"{"status":"administrator","can_manage_topics":true,"can_pin_messages":true,"can_delete_messages":true}"#)
+
+        check("an admin bot in a forum connects",
+              TelegramCheck.verdict(bot: bot, chat: chat, member: admin) == .connected(username: "jarvis_circle_bot", title: "VibeJump"))
+        check("the connected line names the bot and the group",
+              TelegramCheck.verdict(bot: bot, chat: chat, member: admin).message == "Connected as @jarvis_circle_bot in VibeJump")
+        check("a chat that is not a forum is reported",
+              TelegramCheck.verdict(bot: bot, chat: object(#"{"id":-1005617049053,"type":"supergroup","is_forum":false,"title":"VibeJump"}"#),
+                                    member: admin) == .notAForum)
+        check("a chat with no forum flag is reported",
+              TelegramCheck.verdict(bot: bot, chat: object(#"{"id":-1005617049053,"type":"group","title":"VibeJump"}"#),
+                                    member: admin) == .notAForum)
+        check("a member bot is not an admin",
+              TelegramCheck.verdict(bot: bot, chat: chat, member: object(#"{"status":"member"}"#)) == .notAdmin)
+        check("an admin without Manage Topics is reported",
+              TelegramCheck.verdict(bot: bot, chat: chat,
+                                    member: object(#"{"status":"administrator","can_manage_topics":false,"can_pin_messages":true}"#)) == .missingManageTopics)
+        check("an admin without Pin Messages is reported",
+              TelegramCheck.verdict(bot: bot, chat: chat,
+                                    member: object(#"{"status":"administrator","can_manage_topics":true,"can_pin_messages":false}"#)) == .missingPinMessages)
+        check("Missing Manage Topics comes before Missing Pin Messages",
+              TelegramCheck.verdict(bot: bot, chat: chat,
+                                    member: object(#"{"status":"administrator","can_manage_topics":false,"can_pin_messages":false}"#)) == .missingManageTopics)
+        check("the creator counts as an admin",
+              TelegramCheck.verdict(bot: bot, chat: chat,
+                                    member: object(#"{"status":"creator","can_manage_topics":true,"can_pin_messages":true}"#)).isConnected)
+
+        let wire = TelegramWire()
+        wire.reply = { method, _ in
+            switch method {
+            case "getMe": return (200, Data(#"{"ok":true,"result":{"id":9247257825,"username":"jarvis_circle_bot"}}"#.utf8))
+            case "getChat": return (200, Data(#"{"ok":true,"result":{"id":-1005617049053,"type":"supergroup","is_forum":true,"title":"VibeJump"}}"#.utf8))
+            default: return (200, Data(#"{"ok":true,"result":{"status":"administrator","can_manage_topics":true,"can_pin_messages":true}}"#.utf8))
+            }
+        }
+        check("Test connection calls getMe, getChat, then getChatMember",
+              await runConnection(wire) == .connected(username: "jarvis_circle_bot", title: "VibeJump") && wire.seen == ["getMe", "getChat", "getChatMember"],
+              "\(wire.seen)")
+        let memberBody = wire.lastRequest?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        check("getChatMember asks about this bot in the configured group",
+              memberBody["chat_id"] as? Int == -1005617049053 && memberBody["user_id"] as? Int == 9247257825,
+              "\(memberBody)")
+
+        let denied = TelegramWire()
+        denied.reply = { _, _ in (401, Data(#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#.utf8)) }
+        check("a 401 is a bad token", await runConnection(denied) == .badToken)
+        check("a bad token stops after getMe", denied.seen == ["getMe"], "\(denied.seen)")
+
+        let missing = TelegramWire()
+        missing.reply = { method, _ in
+            if method == "getMe" { return (200, Data(#"{"ok":true,"result":{"id":9247257825,"username":"jarvis_circle_bot"}}"#.utf8)) }
+            return (400, Data(#"{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}"#.utf8))
+        }
+        check("an unknown group chat id is reported", await runConnection(missing) == .failed("Chat not found"))
+
+        let down = TelegramWire()
+        down.reply = { _, _ in throw URLError(.timedOut) }
+        check("a transport failure is unreachable", await runConnection(down) == .unreachable)
+    }
+
+    private static func runConnection(_ wire: TelegramWire) async -> TelegramConnection {
+        await TelegramCheck.run(token: TelegramFixture.token, chatId: -1005617049053, base: TelegramFixture.base,
+                                transport: { request in try wire.send(request) })
+    }
+
+    private static func object(_ json: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    }
+
+    private static func defaultsDescribes(_ defaults: UserDefaults, _ needle: String) -> Bool {
+        defaults.dictionaryRepresentation().values.contains { String(describing: $0).contains(needle) }
     }
 
     private static func checkTelegramClient() async {

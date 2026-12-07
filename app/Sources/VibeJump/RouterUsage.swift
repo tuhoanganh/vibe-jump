@@ -257,17 +257,24 @@ enum OmniRouteUsage {
     }
 }
 
-enum RouterKeychain {
-    /// A test instance (VIBE_JUMP_SUPPORT_DIR set) keeps its keys apart from the installed app's.
-    static let service = "VibeJump OmniRoute API key"
-        + (ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR", default: ""].isEmpty ? "" : " (test)")
-
-    private static func query(_ account: String, _ service: String) -> [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+struct KeychainService {
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
     }
 
-    static func read(_ account: String, service: String = RouterKeychain.service) -> String? {
-        var find = query(account, service)
+    let name: String
+
+    /// A test instance (VIBE_JUMP_SUPPORT_DIR set) keeps its keys apart from the installed app's.
+    static func scoped(_ base: String) -> String {
+        base + (ProcessInfo.processInfo.environment["VIBE_JUMP_SUPPORT_DIR", default: ""].isEmpty ? "" : " (test)")
+    }
+
+    private func query(_ account: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: account]
+    }
+
+    func read(_ account: String) -> String? {
+        var find = query(account)
         find[kSecReturnData] = true
         find[kSecMatchLimit] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -276,28 +283,24 @@ enum RouterKeychain {
     }
 
     @discardableResult
-    static func save(_ key: String, account: String, service: String = RouterKeychain.service) -> Bool {
+    func save(_ key: String, account: String) -> Bool {
         let data = Data(key.utf8)
-        let updated = SecItemUpdate(query(account, service) as CFDictionary, [kSecValueData: data] as CFDictionary)
+        let updated = SecItemUpdate(query(account) as CFDictionary, [kSecValueData: data] as CFDictionary)
         guard updated == errSecItemNotFound else { return updated == errSecSuccess }
-        var add = query(account, service)
+        var add = query(account)
         add[kSecValueData] = data
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     @discardableResult
-    static func delete(_ account: String, service: String = RouterKeychain.service) -> Bool {
-        let status = SecItemDelete(query(account, service) as CFDictionary)
+    func delete(_ account: String) -> Bool {
+        let status = SecItemDelete(query(account) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    struct Failure: Error, CustomStringConvertible {
-        let description: String
-    }
-
     /// Deletes the keys of every account and returns how many it deleted.
-    static func deleteAll(service: String = RouterKeychain.service) throws(Failure) -> Int {
-        let all: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
+    func deleteAll() throws(Failure) -> Int {
+        let all: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name]
         let before = try count(all)
         // A file-based keychain deletes only the first match per call.
         var status = errSecSuccess
@@ -310,7 +313,7 @@ enum RouterKeychain {
         return before
     }
 
-    private static func count(_ query: [CFString: Any]) throws(Failure) -> Int {
+    private func count(_ query: [CFString: Any]) throws(Failure) -> Int {
         var find = query
         find[kSecMatchLimit] = kSecMatchLimitAll
         find[kSecReturnAttributes] = true
@@ -319,6 +322,29 @@ enum RouterKeychain {
         if status == errSecItemNotFound { return 0 }
         guard status == errSecSuccess else { throw Failure(description: "OSStatus \(status)") }
         return (found as? [Any])?.count ?? 1
+    }
+}
+
+enum RouterKeychain {
+    static let service = KeychainService.scoped("VibeJump OmniRoute API key")
+    typealias Failure = KeychainService.Failure
+
+    static func read(_ account: String, service: String = service) -> String? {
+        KeychainService(name: service).read(account)
+    }
+
+    @discardableResult
+    static func save(_ key: String, account: String, service: String = service) -> Bool {
+        KeychainService(name: service).save(key, account: account)
+    }
+
+    @discardableResult
+    static func delete(_ account: String, service: String = service) -> Bool {
+        KeychainService(name: service).delete(account)
+    }
+
+    static func deleteAll(service: String = service) throws(Failure) -> Int {
+        try KeychainService(name: service).deleteAll()
     }
 }
 
