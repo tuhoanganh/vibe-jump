@@ -1,0 +1,375 @@
+import Foundation
+
+private enum TelegramFixture {
+    static let token = "424242:VJ-FAKE-TG-TOKEN"
+    static let start = Date(timeIntervalSince1970: 1_800_000_000)
+    static let base = URL(string: "http://127.0.0.1:8765")!
+}
+
+private final class TelegramResults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: [TelegramResult]] = [:]
+
+    func record(_ key: String, _ result: TelegramResult) {
+        lock.withLock { values[key, default: []].append(result) }
+    }
+
+    func take(_ key: String) -> [TelegramResult] {
+        lock.withLock { values.removeValue(forKey: key) ?? [] }
+    }
+}
+
+private final class TelegramClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) { current = start }
+
+    func now() -> Date { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(max(0, seconds)) } }
+}
+
+private final class TelegramWire: @unchecked Sendable {
+    private let lock = NSLock()
+    private var methods: [String] = []
+    private var requests: [URLRequest] = []
+    var reply: @Sendable (String, Int) throws -> (Int, Data) = { _, _ in (200, Data(#"{"ok":true,"result":{}}"#.utf8)) }
+
+    func send(_ request: URLRequest) throws -> (Int, Data) {
+        let method = request.url?.lastPathComponent ?? "?"
+        let index = lock.withLock { () -> Int in
+            methods.append(method)
+            requests.append(request)
+            return methods.count - 1
+        }
+        return try reply(method, index)
+    }
+
+    var seen: [String] { lock.withLock { methods } }
+    var lastRequest: URLRequest? { lock.withLock { requests.last } }
+}
+
+extension SelfTest {
+    static func checkTelegram() async {
+        checkTelegramParsing()
+        checkTelegramBaseURL()
+        await checkTelegramClient()
+        checkTelegramPriority()
+        checkTelegramStatusMerge()
+        checkTelegramStatusFloor()
+        checkTelegramAskReserve()
+        checkTelegramCostsTwoSlots()
+        checkTelegramRateLimit()
+        checkTelegramSettles()
+        await checkTelegramDriver()
+    }
+
+    private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],
+                           topic: Int? = nil, text: String? = nil, results: TelegramResults? = nil) -> TelegramOp {
+        return TelegramOp(key: key, priority: priority, calls: methods.map { TelegramCall.json($0, ["body": text ?? key]) },
+                          statusTopic: topic) { result in results?.record(key, result) }
+    }
+
+    private static func recordCalls(_ entry: TelegramOutbox.Pending, in box: inout TelegramOutbox, at now: Date) {
+        for _ in entry.from..<entry.op.calls.count { box.recordCall(now: now, statusTopic: entry.op.statusTopic) }
+        box.succeeded(entry.op)
+    }
+
+    private static func deliver(_ entry: TelegramOutbox.Pending, in box: inout TelegramOutbox, at now: inout Date) {
+        recordCalls(entry, in: &box, at: now)
+        now = now.addingTimeInterval(1.1)
+    }
+
+    private static func isIdle(_ step: TelegramOutbox.Step) -> Bool {
+        if case .idle = step { return true }
+        return false
+    }
+
+    private static func checkTelegramParsing() {
+        func body(_ text: String) -> Data { Data(text.utf8) }
+        check("429 carries retry_after", TelegramClient.parse(status: 429, body: body(
+            #"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 17","parameters":{"retry_after":17}}"#)) == .retryAfter(seconds: 17))
+        check("a 429 without retry_after waits 30 s", TelegramClient.parse(status: 429, body: body(
+            #"{"ok":false,"error_code":429,"description":"Too Many Requests"}"#)) == .retryAfter(seconds: 30))
+        check("message thread not found is threadGone", TelegramClient.parse(status: 400, body: body(
+            #"{"ok":false,"error_code":400,"description":"Bad Request: message thread not found"}"#)) == .threadGone)
+        check("message is not modified is its own case", TelegramClient.parse(status: 400, body: body(
+            #"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#)) == .notModified)
+        check("a sent message reports its ids", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_id":41,"message_thread_id":12,"text":"x"}}"#)) == .ok(TelegramReply(messageId: 41, threadId: 12)))
+        check("a created topic reports its thread", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_thread_id":77,"name":"t"}}"#)) == .ok(TelegramReply(messageId: nil, threadId: 77)))
+        check("a boolean result is a success", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":true}"#)) == .ok(TelegramReply()))
+        check("a refusal keeps Telegram's description", TelegramClient.parse(status: 400, body: body(
+            #"{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_DATA_INVALID"}"#)) == .failed(description: "Bad Request: BUTTON_DATA_INVALID"))
+        check("an unreadable body is a refusal", TelegramClient.parse(status: 500, body: body("<html>")) == .failed(description: "unreadable response"))
+    }
+
+    private static func checkTelegramBaseURL() {
+        check("the base URL defaults to the Bot API",
+              TelegramAPI.baseURL(setting: nil, environment: [:])?.absoluteString == TelegramAPI.defaultBase)
+        check("a setting moves the base URL",
+              TelegramAPI.baseURL(setting: "http://127.0.0.1:8765/", environment: [:])?.absoluteString == "http://127.0.0.1:8765")
+        check("a test instance follows VIBE_JUMP_TG_API", TelegramAPI.baseURL(
+            setting: "http://127.0.0.1:1",
+            environment: ["VIBE_JUMP_SUPPORT_DIR": "/tmp/vj", "VIBE_JUMP_TG_API": "http://127.0.0.1:8765"])?.absoluteString == "http://127.0.0.1:8765")
+        check("VIBE_JUMP_TG_API is ignored outside a test instance", TelegramAPI.baseURL(
+            setting: nil, environment: ["VIBE_JUMP_TG_API": "http://127.0.0.1:8765"])?.absoluteString == TelegramAPI.defaultBase)
+        check("a base URL without http is refused", TelegramAPI.baseURL(setting: "ftp://example.com", environment: [:]) == nil)
+    }
+
+    private static func checkTelegramClient() async {
+        let wire = TelegramWire()
+        let client = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                    transport: { request in try wire.send(request) })
+        let sent = await client.call("sendMessage", body: Data(#"{"chat_id":-1001,"text":"hi"}"#.utf8))
+        check("a call returns the parsed success", sent == .ok(TelegramReply()))
+        check("a call posts to /bot<token>/<method> as JSON",
+              wire.lastRequest?.url?.path.hasSuffix("/bot\(TelegramFixture.token)/sendMessage") == true
+                && wire.lastRequest?.httpMethod == "POST"
+                && wire.lastRequest?.value(forHTTPHeaderField: "Content-Type") == "application/json")
+
+        wire.reply = { _, _ in (400, Data("{\"ok\":false,\"description\":\"Bad Request: \(TelegramFixture.token)\"}".utf8)) }
+        let echoed = await client.call("sendMessage")
+        check("a description that echoes the token is refused", echoed == .failed(description: "refused"))
+        check("the token never appears in a result", !String(describing: echoed).contains(TelegramFixture.token))
+
+        let failing = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                     transport: { _ in throw URLError(.timedOut) })
+        check("a transport failure is unreachable", await failing.call("getMe") == .unreachable)
+    }
+
+    private static func checkTelegramPriority() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        let tiers: [(String, TelegramPriority)] = [("status", .status), ("notice", .notice), ("reply", .reply),
+                                                   ("close", .lifecycle), ("ask", .ask)]
+        for (key, priority) in tiers {
+            box.put(op(key, priority, ["sendMessage"]), now: now)
+        }
+        var order: [String] = []
+        while order.count < 5, case .send(let entry) = box.next(now: now) {
+            order.append(entry.op.key)
+            deliver(entry, in: &box, at: &now)
+        }
+        check("asks, lifecycle, replies, notices, then status", order == ["ask", "close", "reply", "notice", "status"], "\(order)")
+    }
+
+    private static func checkTelegramStatusMerge() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "first"), now: now)
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "second"), now: now)
+        guard case .send(let entry) = box.next(now: now) else { return check("a newer status replaces the queued one", false) }
+        check("a newer status replaces the queued one",
+              entry.op.calls == op("status:1", .status, ["editMessageText"], topic: 7, text: "second").calls)
+        recordCalls(entry, in: &box, at: now)
+        now = now.addingTimeInterval(21)
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "second"), now: now)
+        check("an unchanged status edit is not queued", isIdle(box.next(now: now)))
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "third"), now: now)
+        if case .send(let next) = box.next(now: now) {
+            check("a changed status is queued", next.op.calls == op("status:1", .status, ["editMessageText"], topic: 7, text: "third").calls)
+        } else {
+            check("a changed status is queued", false)
+        }
+    }
+
+    private static func checkTelegramStatusFloor() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "first"), now: now)
+        guard case .send(let first) = box.next(now: now) else { return check("a status edit keeps a 20 s floor", false) }
+        recordCalls(first, in: &box, at: now)
+        now = now.addingTimeInterval(2)
+        box.put(op("status:1", .status, ["editMessageText"], topic: 7, text: "second"), now: now)
+        if case .wait(let until) = box.next(now: now) {
+            check("a status edit keeps a 20 s floor per topic", until == TelegramFixture.start.addingTimeInterval(20))
+        } else {
+            check("a status edit keeps a 20 s floor per topic", false)
+        }
+        box.put(op("status:2", .status, ["editMessageText"], topic: 8, text: "first"), now: now)
+        if case .send(let second) = box.next(now: now) {
+            check("one topic's floor does not hold another topic", second.op.key == "status:2")
+        } else {
+            check("one topic's floor does not hold another topic", false)
+        }
+    }
+
+    private static func checkTelegramAskReserve() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        for i in 0..<19 { box.put(op("notice-\(i)", .notice, ["sendMessage"]), now: now) }
+        var sent = 0
+        while sent < 19, case .send(let entry) = box.next(now: now) {
+            deliver(entry, in: &box, at: &now)
+            sent += 1
+        }
+        check("nineteen non-ask calls fill the window", sent == 19)
+        box.put(op("notice-x", .notice, ["sendMessage"]), now: now)
+        if case .wait = box.next(now: now) {
+            check("a non-ask op waits at nineteen", true)
+        } else {
+            check("a non-ask op waits at nineteen", false)
+        }
+        box.put(op("ask-1", .ask, ["sendMessage"]), now: now)
+        if case .send(let entry) = box.next(now: now) {
+            check("the reserved slot lets an ask through", entry.op.key == "ask-1")
+        } else {
+            check("the reserved slot lets an ask through", false)
+        }
+    }
+
+    private static func checkTelegramCostsTwoSlots() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        for i in 0..<9 { box.put(op("pair-\(i)", .reply, ["sendMessage", "pinChatMessage"]), now: now) }
+        var sent = 0
+        while sent < 9, case .send(let entry) = box.next(now: now) {
+            deliver(entry, in: &box, at: &now)
+            sent += 1
+        }
+        check("nine pairs spend eighteen slots", sent == 9)
+        box.put(op("pair-9", .reply, ["sendMessage", "pinChatMessage"]), now: now)
+        if case .wait = box.next(now: now) {
+            check("a two-call op needs two slots", true)
+        } else {
+            check("a two-call op needs two slots", false)
+        }
+        box.put(op("ask-1", .ask, ["sendMessage"]), now: now)
+        if case .send(let entry) = box.next(now: now) {
+            check("an ask still fits beside the pairs", entry.op.key == "ask-1")
+        } else {
+            check("an ask still fits beside the pairs", false)
+        }
+    }
+
+    private static func checkTelegramRateLimit() {
+        var box = TelegramOutbox()
+        let now = TelegramFixture.start
+        box.put(op("reply-1", .reply, ["sendMessage"]), now: now)
+        box.put(op("reply-2", .reply, ["sendMessage"]), now: now)
+        guard case .send(let first) = box.next(now: now) else { return check("a 429 pauses the whole queue", false) }
+        box.pause(until: now.addingTimeInterval(18))
+        box.requeue(first, from: 0, at: now, attempts: 0)
+        if case .wait(let until) = box.next(now: now.addingTimeInterval(1)) {
+            check("a 429 pauses the whole queue", until == now.addingTimeInterval(18))
+        } else {
+            check("a 429 pauses the whole queue", false)
+        }
+        if case .send(let retried) = box.next(now: now.addingTimeInterval(18)) {
+            check("the queue resumes at retry_after", retried.op.key == "reply-1")
+        } else {
+            check("the queue resumes at retry_after", false)
+        }
+
+        var gap = TelegramOutbox()
+        gap.put(op("a", .reply, ["sendMessage"]), now: now)
+        gap.put(op("b", .reply, ["sendMessage"]), now: now)
+        guard case .send(let entry) = gap.next(now: now) else { return check("sends keep a 1 s gap", false) }
+        recordCalls(entry, in: &gap, at: now)
+        if case .wait(let until) = gap.next(now: now.addingTimeInterval(0.5)) {
+            check("sends keep a 1 s gap", until == now.addingTimeInterval(1))
+        } else {
+            check("sends keep a 1 s gap", false)
+        }
+    }
+
+    private static func checkTelegramSettles() {
+        var box = TelegramOutbox()
+        let results = TelegramResults()
+        var now = TelegramFixture.start
+        let same = op("status:1", .status, ["editMessageText"], topic: 7, text: "same", results: results)
+        box.put(same, now: now)
+        guard case .send(let entry) = box.next(now: now) else { return check("notModified is a success", false) }
+        recordCalls(entry, in: &box, at: now)
+        entry.op.onResult(.notModified)
+        check("notModified reaches the caller as success", results.take("status:1") == [.notModified])
+        now = now.addingTimeInterval(21)
+        check("a notModified op is not retried", isIdle(box.next(now: now)))
+        box.put(same, now: now)
+        check("an unchanged edit is not queued again", isIdle(box.next(now: now)))
+
+        let goneResults = TelegramResults()
+        box.put(op("reply-1", .reply, ["sendMessage"], results: goneResults), now: now)
+        guard case .send(let gone) = box.next(now: now) else { return check("threadGone reaches the caller", false) }
+        gone.op.onResult(.threadGone)
+        check("threadGone reaches the caller", goneResults.take("reply-1") == [.threadGone])
+        check("a threadGone op is not retried", isIdle(box.next(now: now)))
+    }
+
+    private static func makeQueue(_ wire: TelegramWire, _ clock: TelegramClock) -> TelegramBotQueue {
+        TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                             transport: { request in try wire.send(request) }),
+                      clock: { clock.now() }, sleep: { seconds in clock.advance(seconds) })
+    }
+
+    private static func checkTelegramDriver() async {
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { _, _ in (200, Data(#"{"ok":true,"result":{"message_id":5}}"#.utf8)) }
+        let queue = makeQueue(wire, clock)
+        let results = TelegramResults()
+        await queue.stageForTest(op("notice-1", .notice, ["answerCallbackQuery"], results: results))
+        await queue.stageForTest(op("reply-1", .reply, ["sendMessage"], results: results))
+        var steps = 0
+        while steps < 20, await queue.step() == .more { steps += 1 }
+        check("the driver sends replies before notices", wire.seen == ["sendMessage", "answerCallbackQuery"], "\(wire.seen)")
+        check("every op reports its result",
+              results.take("reply-1") == [.ok(TelegramReply(messageId: 5))] && results.take("notice-1") == [.ok(TelegramReply(messageId: 5))])
+
+        let goneWire = TelegramWire()
+        goneWire.reply = { _, _ in (400, Data(#"{"ok":false,"error_code":400,"description":"Bad Request: message thread not found"}"#.utf8)) }
+        let goneQueue = makeQueue(goneWire, clock)
+        let goneResults = TelegramResults()
+        await goneQueue.stageForTest(op("reply-1", .reply, ["sendMessage"], results: goneResults))
+        var goneSteps = 0
+        while goneSteps < 5, await goneQueue.step() == .more { goneSteps += 1 }
+        check("the driver surfaces threadGone", goneResults.take("reply-1") == [.threadGone])
+        check("the driver does not retry threadGone", goneWire.seen == ["sendMessage"])
+
+        let sameWire = TelegramWire()
+        sameWire.reply = { _, _ in (400, Data(#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}"#.utf8)) }
+        let sameQueue = makeQueue(sameWire, clock)
+        let sameResults = TelegramResults()
+        await sameQueue.stageForTest(op("status:1", .status, ["editMessageText"], topic: 7, text: "same", results: sameResults))
+        var sameSteps = 0
+        while sameSteps < 5, await sameQueue.step() == .more { sameSteps += 1 }
+        check("the driver treats notModified as success", sameResults.take("status:1") == [.notModified])
+        check("the driver does not retry notModified", sameWire.seen == ["editMessageText"])
+
+        let limitClock = TelegramClock(TelegramFixture.start)
+        let limitWire = TelegramWire()
+        limitWire.reply = { _, index in
+            if index == 0 { return (429, Data(#"{"ok":false,"error_code":429,"parameters":{"retry_after":5}}"#.utf8)) }
+            return (200, Data(#"{"ok":true,"result":{"message_id":6}}"#.utf8))
+        }
+        let limitQueue = makeQueue(limitWire, limitClock)
+        let limitResults = TelegramResults()
+        await limitQueue.stageForTest(op("reply-1", .reply, ["sendMessage"], results: limitResults))
+        await limitQueue.stageForTest(op("reply-2", .reply, ["sendMessage"], results: limitResults))
+        var limitSteps = 0
+        while limitSteps < 20, await limitQueue.step() == .more { limitSteps += 1 }
+        check("a 429 pauses the driver for retry_after",
+              limitWire.seen.count == 3 && limitClock.now().timeIntervalSince(TelegramFixture.start) == 6)
+        check("both ops report success after the pause",
+              limitResults.take("reply-1") == [.ok(TelegramReply(messageId: 6))]
+                && limitResults.take("reply-2") == [.ok(TelegramReply(messageId: 6))])
+
+        let downClock = TelegramClock(TelegramFixture.start)
+        let downWire = TelegramWire()
+        downWire.reply = { _, index in
+            if index < 2 { throw URLError(.timedOut) }
+            return (200, Data(#"{"ok":true,"result":{}}"#.utf8))
+        }
+        let downQueue = makeQueue(downWire, downClock)
+        let downResults = TelegramResults()
+        await downQueue.stageForTest(op("reply-1", .reply, ["sendMessage"], results: downResults))
+        var downSteps = 0
+        while downSteps < 30, await downQueue.step() == .more { downSteps += 1 }
+        check("an unreachable call retries with backoff", downWire.seen.count == 3)
+        check("the retries wait 1 s then 2 s", downClock.now().timeIntervalSince(TelegramFixture.start) == 3)
+        check("the retried op reports its success", downResults.take("reply-1") == [.ok(TelegramReply())])
+    }
+}

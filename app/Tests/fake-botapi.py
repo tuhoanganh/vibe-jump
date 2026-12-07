@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+import argparse
+import itertools
+import json
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
+         "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "answerCallbackQuery"}
+MESSAGE_IDS = itertools.count(1000)
+THREAD_IDS = itertools.count(1)
+
+
+class Handler(BaseHTTPRequestHandler):
+    mode_file = ""
+    updates_file = ""
+    token = ""
+
+    def mode(self):
+        try:
+            with open(self.mode_file) as f:
+                return f.read().strip() or "ok"
+        except OSError:
+            return "ok"
+
+    def updates(self):
+        if not self.updates_file:
+            return []
+        try:
+            with open(self.updates_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return []
+
+    def send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        parts = self.path.split("?")[0].strip("/").split("/")
+        method = parts[-1] if parts else "?"
+        token = parts[0][3:] if parts and parts[0].startswith("bot") else ""
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            params = json.loads(self.rfile.read(length) if length else b"{}")
+        except ValueError:
+            params = {}
+        if not isinstance(params, dict):
+            params = {}
+        if self.token and token != self.token:
+            self.log(method, params, 401, False)
+            return self.send(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+        if method not in KNOWN:
+            self.log(method, params, 404, False)
+            return self.send(404, {"ok": False, "error_code": 404, "description": f"Not Found: {method}"})
+        mode = self.mode()
+        if mode == "threadgone":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"})
+        if mode == "notmodified":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description":
+                                   "Bad Request: message is not modified: specified new message content and reply "
+                                   "markup are exactly the same as a current content and reply markup of the message"})
+        if mode == "429" or mode.startswith("429:"):
+            seconds = int(mode.split(":", 1)[1]) if ":" in mode else 18
+            self.log(method, params, 429, False)
+            return self.send(429, {"ok": False, "error_code": 429,
+                                   "description": f"Too Many Requests: retry after {seconds}",
+                                   "parameters": {"retry_after": seconds}})
+        body = self.result(method, params)
+        self.log(method, params, 200, True)
+        self.send(200, body)
+
+    def result(self, method, params):
+        if method == "getMe":
+            return {"ok": True, "result": {"id": 424242, "is_bot": True, "first_name": "VibeJump Test",
+                                           "username": "vj_test_bot"}}
+        if method == "getChat":
+            return {"ok": True, "result": {"id": params.get("chat_id"), "type": "supergroup", "is_forum": True,
+                                           "title": "VibeJump"}}
+        if method == "getChatMember":
+            return {"ok": True, "result": {"status": "administrator", "can_manage_topics": True,
+                                           "can_pin_messages": True, "can_delete_messages": False}}
+        if method == "getUpdates":
+            return {"ok": True, "result": self.updates()}
+        if method in ("sendMessage", "editMessageText"):
+            message = {"message_id": params.get("message_id") or next(MESSAGE_IDS),
+                       "date": int(time.time()),
+                       "chat": {"id": params.get("chat_id")},
+                       "text": params.get("text", "")}
+            if "message_thread_id" in params:
+                message["message_thread_id"] = params["message_thread_id"]
+            return {"ok": True, "result": message}
+        if method == "createForumTopic":
+            return {"ok": True, "result": {"message_thread_id": next(THREAD_IDS),
+                                           "name": params.get("name", ""),
+                                           "icon_color": params.get("icon_color")}}
+        return {"ok": True, "result": True}
+
+    def log(self, method, params, status, ok):
+        text = params.get("text")
+        entry = {"method": method, "status": status, "ok": bool(ok),
+                 "text_len": len(text.encode()) if isinstance(text, str) else 0}
+        if "message_thread_id" in params:
+            entry["thread"] = params["message_thread_id"]
+        print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
+
+    def log_message(self, *args):
+        pass
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, required=True)
+parser.add_argument("--mode-file", required=True)
+parser.add_argument("--token", default="")
+parser.add_argument("--updates-file", default="")
+args = parser.parse_args()
+Handler.mode_file = args.mode_file
+Handler.token = args.token
+Handler.updates_file = args.updates_file
+ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

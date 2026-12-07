@@ -1,0 +1,237 @@
+import Foundation
+
+enum TelegramPriority: Int, CaseIterable, Comparable, Sendable {
+    case ask = 0
+    case lifecycle = 1
+    case reply = 2
+    case notice = 3
+    case status = 4
+
+    static func < (lhs: TelegramPriority, rhs: TelegramPriority) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// One queued unit. Its calls run in order and each spends one budget slot, so a send plus pin costs 2.
+struct TelegramOp: Sendable {
+    let key: String
+    let priority: TelegramPriority
+    let calls: [TelegramCall]
+    let statusTopic: Int?
+    let onResult: @Sendable (TelegramResult) -> Void
+
+    init(key: String, priority: TelegramPriority, calls: [TelegramCall], statusTopic: Int? = nil,
+         onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
+        self.key = key
+        self.priority = priority
+        self.calls = calls
+        self.statusTopic = statusTopic
+        self.onResult = onResult
+    }
+}
+
+struct TelegramOutbox {
+    static let budget = 20
+    static let askReserve = 1
+    static let window: TimeInterval = 61
+    static let minimumGap: TimeInterval = 1
+    static let statusFloor: TimeInterval = 20
+    private static let retryDelays: [TimeInterval] = [1, 2, 4, 8, 16, 30]
+
+    struct Pending: Sendable {
+        let op: TelegramOp
+        let seq: Int
+        var from: Int
+        var attempts: Int
+        var notBefore: Date
+    }
+
+    enum Step {
+        case send(Pending)
+        case wait(until: Date)
+        case idle
+    }
+
+    private(set) var pausedUntil: Date?
+    private var pending: [String: Pending] = [:]
+    private var sent: [Date] = []
+    private var statusSent: [Int: Date] = [:]
+    private var lastSent: [String: [TelegramCall]] = [:]
+    private var lastCall: Date?
+    private var seq = 0
+
+    var hasWork: Bool { !pending.isEmpty }
+
+    static func retryDelay(after attempts: Int) -> TimeInterval {
+        retryDelays[min(max(attempts, 1), retryDelays.count) - 1]
+    }
+
+    mutating func put(_ op: TelegramOp, now: Date) {
+        guard !op.calls.isEmpty, lastSent[op.key] != op.calls else { return }
+        seq += 1
+        pending[op.key] = Pending(op: op, seq: seq, from: 0, attempts: 0, notBefore: now)
+    }
+
+    mutating func next(now: Date) -> Step {
+        let horizon = now.addingTimeInterval(-Self.window)
+        while let first = sent.first, first <= horizon { sent.removeFirst() }
+        if pending.isEmpty { return .idle }
+        if let pausedUntil, pausedUntil > now { return .wait(until: pausedUntil) }
+        if let lastCall, lastCall.addingTimeInterval(Self.minimumGap) > now {
+            return .wait(until: lastCall.addingTimeInterval(Self.minimumGap))
+        }
+        var blockedUntil: Date?
+        for entry in pending.values.sorted(by: { ($0.op.priority, $0.seq) < ($1.op.priority, $1.seq) }) {
+            if entry.notBefore > now {
+                blockedUntil = earlier(blockedUntil, entry.notBefore)
+                continue
+            }
+            if let topic = entry.op.statusTopic, let last = statusSent[topic],
+               last.addingTimeInterval(Self.statusFloor) > now {
+                blockedUntil = earlier(blockedUntil, last.addingTimeInterval(Self.statusFloor))
+                continue
+            }
+            let cap = entry.op.priority == .ask ? Self.budget : Self.budget - Self.askReserve
+            if sent.count + entry.op.calls.count > cap {
+                let needed = sent.count + entry.op.calls.count - cap
+                if sent.count >= needed, needed > 0 {
+                    blockedUntil = earlier(blockedUntil, sent[needed - 1].addingTimeInterval(Self.window))
+                }
+                continue
+            }
+            pending[entry.op.key] = nil
+            return .send(entry)
+        }
+        if let blockedUntil { return .wait(until: blockedUntil) }
+        return .idle
+    }
+
+    mutating func recordCall(now: Date, statusTopic: Int?) {
+        sent.append(now)
+        lastCall = now
+        if let statusTopic { statusSent[statusTopic] = now }
+    }
+
+    mutating func succeeded(_ op: TelegramOp) {
+        lastSent[op.key] = op.calls
+        if pending[op.key]?.op.calls == op.calls { pending[op.key] = nil }
+    }
+
+    mutating func pause(until: Date) {
+        pausedUntil = pausedUntil.map { max($0, until) } ?? until
+    }
+
+    mutating func requeue(_ entry: Pending, from: Int, at: Date, attempts: Int) {
+        guard pending[entry.op.key] == nil else { return }
+        var next = entry
+        next.from = from
+        next.attempts = attempts
+        next.notBefore = at
+        pending[entry.op.key] = next
+    }
+
+    private func earlier(_ lhs: Date?, _ rhs: Date) -> Date {
+        lhs.map { min($0, rhs) } ?? rhs
+    }
+}
+
+actor TelegramBotQueue {
+    enum Progress { case more, idle }
+
+    private let client: TelegramClient
+    private let clock: @Sendable () -> Date
+    private let sleeper: @Sendable (TimeInterval) async -> Void
+    private var outbox = TelegramOutbox()
+    private var driver: Task<Void, Never>?
+
+    init(client: TelegramClient, clock: @escaping @Sendable () -> Date = { Date() },
+         sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in await TelegramBotQueue.realSleep(seconds) }) {
+        self.client = client
+        self.clock = clock
+        self.sleeper = sleep
+    }
+
+    nonisolated func enqueue(_ op: TelegramOp) {
+        Task { await self.send(op) }
+    }
+
+    func send(_ op: TelegramOp) {
+        outbox.put(op, now: clock())
+        startDriver()
+    }
+
+    func stageForTest(_ op: TelegramOp) {
+        outbox.put(op, now: clock())
+    }
+
+    func step() async -> Progress {
+        switch outbox.next(now: clock()) {
+        case .idle:
+            return .idle
+        case .wait(let until):
+            await sleeper(max(0, until.timeIntervalSince(clock())))
+            return .more
+        case .send(let entry):
+            await deliver(entry)
+            return .more
+        }
+    }
+
+    private func startDriver() {
+        guard driver == nil else { return }
+        driver = Task { [weak self] in
+            guard let self else { return }
+            while await self.step() == .more {}
+            await self.finishDriver()
+        }
+    }
+
+    private func finishDriver() {
+        driver = nil
+        if outbox.hasWork { startDriver() }
+    }
+
+    private func deliver(_ entry: TelegramOutbox.Pending) async {
+        let op = entry.op
+        var reply: TelegramReply?
+        for index in entry.from..<op.calls.count {
+            let call = op.calls[index]
+            switch await client.call(call.method, body: call.body) {
+            case .ok(let value):
+                if reply == nil { reply = value }
+                outbox.recordCall(now: clock(), statusTopic: op.statusTopic)
+            case .retryAfter(let seconds):
+                let now = clock()
+                outbox.pause(until: now.addingTimeInterval(TimeInterval(seconds)))
+                outbox.requeue(entry, from: index, at: now, attempts: entry.attempts)
+                AppLog.write("tg \(call.method) retry-after \(seconds)")
+                return
+            case .unreachable:
+                let now = clock()
+                let attempts = entry.attempts + 1
+                outbox.requeue(entry, from: index,
+                               at: now.addingTimeInterval(TelegramOutbox.retryDelay(after: attempts)), attempts: attempts)
+                AppLog.write("tg \(call.method) unreachable")
+                return
+            case .notModified:
+                outbox.succeeded(op)
+                op.onResult(.notModified)
+                AppLog.write("tg \(call.method) not-modified")
+                return
+            case .threadGone:
+                op.onResult(.threadGone)
+                AppLog.write("tg \(call.method) thread-gone")
+                return
+            case .failed(let description):
+                op.onResult(.failed(description: description))
+                AppLog.write("tg \(call.method) failed \(description)")
+                return
+            }
+        }
+        outbox.succeeded(op)
+        op.onResult(.ok(reply ?? TelegramReply()))
+    }
+
+    private static func realSleep(_ seconds: TimeInterval) async {
+        guard seconds > 0 else { return }
+        try? await Task.sleep(nanoseconds: UInt64(min(seconds, 3_600) * 1_000_000_000))
+    }
+}
