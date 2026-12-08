@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import tempfile
 from pathlib import Path
 
@@ -23,6 +24,7 @@ import service
 import spool
 import store
 import telegram
+import topics
 from model import Command, CommandName, Config, Drop, DropReason, Press, Text
 
 TOKEN = "123456789:" + "a" * 32
@@ -442,6 +444,500 @@ def _check_state_codec() -> None:
     _eq(reducer.from_state({"phase": {"kind": "thinking"}}), None)
 
 
+SID = "41503308-aaaa-bbbb"
+
+
+def _hook(kind: str, sid: str = SID, pane: str | None = None, cwd: str = "/home/jun/proj",
+          seq: int = 0, **extra) -> model.Record:
+    body = {"hook_event_name": kind, "session_id": sid, "cwd": cwd, "transcript_path": "/t"}
+    body.update(extra)
+    return model.Record(seq, model.RecordKind.HOOK, model.PaneId.parse(pane), body)
+
+
+def _notify(sid: str = SID, **fields) -> model.Record:
+    body = {"sessionId": sid}
+    body.update(fields)
+    return model.Record(0, model.RecordKind.NOTIFY, None, body)
+
+
+def _batch(records, inode: int = 1, offset: int = 0) -> model.SpoolBatch:
+    return model.SpoolBatch(tuple(records), model.Cursor(inode, offset), 0, True)
+
+
+def _accept(op, thread: int | None = None, message_id: int | None = None) -> model.OpResult:
+    reply = model.Ok(thread, message_id)
+    return model.OpResult(op, reply, reply)
+
+
+def _accept_all(core, effects, now: float, thread: int = 42, message_id: int = 500):
+    results = []
+    for op in effects.ops:
+        if isinstance(op, model.CreateTopic):
+            results.append(_accept(op, thread=thread))
+        elif isinstance(op, model.PostStatus):
+            results.append(_accept(op, message_id=message_id))
+        else:
+            results.append(_accept(op))
+    if not results:
+        return core.handle([], now)
+    return core.handle(results, now)
+
+
+def _open_session(core, sid: str = SID, pane: str = "%1", now: float = 1000.0) -> None:
+    effects = core.handle([_batch([_hook("SessionStart", sid, pane=pane)])], now)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([_accept(create, thread=42)], now)
+    post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
+    core.handle([_accept(post, message_id=500)], now)
+
+
+def _check_title() -> None:
+    _eq(topics.title("/home/jun/proj", "kubespray", model.SessionId(SID)), "proj · kubespray")
+    _eq(topics.title("/home/jun/proj", None, model.SessionId(SID)), "proj · 41503308")
+    _eq(topics.title("/home/jun/proj", "proj", model.SessionId(SID)), "proj · 41503308")
+    _eq(topics.title("/", None, model.SessionId(SID)), "41503308")
+    long_name = "n" * 200
+    cut = topics.title("/a/b", long_name, model.SessionId(SID))
+    _eq(len(cut), 128)
+    _eq(cut, ("b · " + long_name)[:128])
+
+
+def _check_status_text() -> None:
+    live = model.Live(model.Starting(), model.TurnOrigin.SYSTEM, False, model.Work(), "/c", "/t")
+    _eq(topics.status_text(live, None, False, 100.0), "starting")
+    meta = model.StatusMeta(model.SessionId(SID), "claude-opus-4-1", "xhigh", 40, 90, None, 50.0)
+    _eq(topics.status_text(live, meta, False, 100.0),
+        "starting\nclaude-opus-4-1 · XHigh\n5h 60% left")
+    work = model.Work((model.SubagentRun("a", None, "agent", False, False),),
+                      (("t", model.TaskState.IN_PROGRESS),), frozenset({"j"}))
+    busy = model.Live(model.Starting(), model.TurnOrigin.SYSTEM, False, work, "/c", "/t")
+    _eq(topics.status_text(busy, None, False, 100.0),
+        "starting\n1 subagent · 1 background job · 1 in progress")
+    _eq(topics.status_text(live, None, True, 100.0), "starting\nread-only from Telegram")
+
+
+def _check_diff() -> None:
+    sid = model.SessionId(SID)
+    view_open = model.TopicView(sid, "proj · kubespray", None, "starting")
+    view_end = model.TopicView(sid, "proj · kubespray", model.CloseReason.ENDED, "ended")
+    view_arch = model.TopicView(sid, "proj · kubespray", model.CloseReason.ARCHIVED, "ended")
+    create = model.CreateTopic(sid, "proj · kubespray")
+    _eq(topics.diff({sid: view_open}, {}, frozenset()), [create])
+    _eq(topics.diff({sid: view_open}, {}, frozenset({topics.op_key(create)})), [])
+    _eq(topics.diff({sid: view_end}, {}, frozenset()), [])
+    plain = model.TopicRecord(42, "proj · kubespray")
+    _eq(topics.diff({sid: view_open}, {sid: plain}, frozenset()), [model.PostStatus(sid, 42, "starting")])
+    settled = model.TopicRecord(42, "proj · kubespray", 5, "starting")
+    _eq(topics.diff({sid: view_open}, {sid: settled}, frozenset()), [])
+    stale = model.TopicRecord(42, "proj · kubespray", 5, "done")
+    _eq(topics.diff({sid: view_open}, {sid: stale}, frozenset()),
+        [model.EditStatus(sid, 42, 5, "starting")])
+    _eq(topics.diff({sid: view_end}, {sid: settled}, frozenset()),
+        [model.CloseTopic(sid, 42, model.CloseReason.ENDED)])
+    ended = model.TopicRecord(42, "proj · kubespray", 5, "starting", model.CloseReason.ENDED)
+    _eq(topics.diff({sid: view_open}, {sid: ended}, frozenset()), [model.ReopenTopic(sid, 42)])
+    renamed = model.TopicRecord(42, "old", 5, "starting")
+    _eq(topics.diff({sid: view_open}, {sid: renamed}, frozenset()),
+        [model.RenameTopic(sid, 42, "proj · kubespray")])
+    _eq(topics.diff({sid: view_arch}, {sid: settled}, frozenset()),
+        [model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)])
+    archived = model.TopicRecord(42, "proj · kubespray", 5, "starting", model.CloseReason.ARCHIVED)
+    _eq(topics.diff({sid: view_open}, {sid: archived}, frozenset()), [model.ReopenTopic(sid, 42)])
+
+
+def _check_op_keys() -> None:
+    sid = model.SessionId(SID)
+    create = model.CreateTopic(sid, "t")
+    close = model.CloseTopic(sid, 42, model.CloseReason.ENDED)
+    rename = model.RenameTopic(sid, 42, "t")
+    post = model.PostStatus(sid, 42, "s")
+    press = model.AnswerPress("cb", "expired")
+    _eq(topics.op_key(create), ("topic", "create", sid))
+    _eq(topics.op_key(close), ("topic", "close", sid))
+    _eq(topics.op_key(rename), ("topic", "rename", sid))
+    if topics.op_key(close) == topics.op_key(rename):
+        raise AssertionError("close and rename share a key")
+    _eq(topics.op_key(post), ("status", sid))
+    _eq(topics.op_key(press), ("press", "cb"))
+    _eq(topics.priority(create), model.Priority.ASK)
+    _eq(topics.priority(close), model.Priority.LIFECYCLE)
+    _eq(topics.priority(post), model.Priority.STATUS)
+    _eq(topics.priority(press), model.Priority.ASK)
+    _eq(topics.cost(create), 1)
+    _eq(topics.cost(close), 2)
+    _eq(topics.cost(model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)), 1)
+    _eq(topics.cost(post), 2)
+
+
+def _check_core_create(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.CreateTopic])
+    create = effects.ops[0]
+    _eq(create.title, "proj · 41503308")
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostStatus])
+    post = effects.ops[0]
+    _eq(post.thread, 42)
+    calls = telegram.calls_for(post, CHAT, model.Ok(None, 500))
+    _eq([call[0] for call in calls], ["sendMessage", "pinChatMessage"])
+    _eq(calls[0][1]["disable_notification"], True)
+    _eq(calls[1][1]["disable_notification"], True)
+
+
+def _check_core_idempotent(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    _eq(core.handle([], 1000.0).ops, ())
+    _eq(core.handle([], 1000.0).ops, ())
+
+
+def _check_core_stop(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.EditStatus])
+    _eq(effects.ops[0].text.split("\n")[0], "done")
+
+
+def _check_core_end(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.CloseTopic])
+    close = effects.ops[0]
+    _eq(close.reason, model.CloseReason.ENDED)
+    calls = telegram.calls_for(close, CHAT)
+    _eq([call[0] for call in calls], ["sendMessage", "closeForumTopic"])
+    _eq(calls[0][1]["text"], "Session ended")
+
+
+def _check_core_resume(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), True)
+    _eq(any(isinstance(op, model.CloseTopic) for op in effects.ops), False)
+
+
+def _check_core_notify(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
+    rename = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
+    calls = telegram.calls_for(rename, CHAT)
+    _eq([call[0] for call in calls], ["editForumTopic"])
+    _eq(calls[0][1]["name"], "proj · kubespray")
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.ARCHIVED)
+    _eq([call[0] for call in telegram.calls_for(close, CHAT)], ["closeForumTopic"])
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, unarchive=True)])], 1000.0)
+    reopen = next(op for op in effects.ops if isinstance(op, model.ReopenTopic))
+    _eq([call[0] for call in telegram.calls_for(reopen, CHAT)], ["reopenForumTopic"])
+
+
+def _check_core_closed_prompt(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
+    notes = [op for op in effects.ops if isinstance(op, model.SendNote)]
+    _eq(len(notes), 1)
+    _eq(notes[0].html, "This session has ended")
+    _eq(notes[0].silent, False)
+    _eq(notes[0].priority, model.Priority.NOTICE)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
+
+
+def _check_core_dead_pane(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([model.PanesSeen(True, ())], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.KILLED)
+    _eq([call[0] for call in telegram.calls_for(close, CHAT)],
+        ["sendMessage", "closeForumTopic"])
+
+
+def _check_core_reseen_pane(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    sid = model.SessionId(SID)
+    effects = core.handle([model.PanesSeen(True, ())], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.KILLED)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([model.PanesSeen(True, ((model.PaneId.parse("%1"), "claude-proj"),))], 1000.0)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
+    _eq(core.sessions[sid].pane_gone, True)
+    _eq(core.sessions[sid].tmux_name, "claude-proj")
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hi")])], 1000.0)
+    _eq(core.sessions[sid].pane_gone, False)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), True)
+
+
+def _check_core_refused_settles(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([model.OpResult(create, model.Refused("blocked"), None)], 1000.0)
+    _eq(sid in core.create_refused, True)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in core.handle([], 1000.0).ops), False)
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
+    effects = core.handle([model.OpResult(post, model.Refused("blocked"), None)], 1000.0)
+    record = core.topics[sid]
+    if record.status_message_id is None:
+        raise AssertionError("refused status left no message id")
+    _eq(record.status_text, post.text)
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+    _eq(any(isinstance(op, model.PostStatus) for op in core.handle([], 1000.0).ops), False)
+
+
+class _CaptureLog:
+    def __init__(self) -> None:
+        self.events = []
+
+    def event(self, name: str, **fields) -> None:
+        self.events.append((name, fields))
+
+
+def _check_core_phase_log(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    secret = "PONG-SECRET-7A"
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=secret)])], 1000.0)
+    phases = [fields for name, fields in log.events if name == "spool phase"]
+    _eq(phases, [{"sid": "41503308", "to": "thinking"}])
+    _eq(core.last_stats.phases, 1)
+    if any(secret in repr(fields) for _, fields in log.events):
+        raise AssertionError("prompt text reached the log")
+
+
+def _check_core_thread_gone(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.ThreadGone(), None)], 1000.0)
+    _eq(model.SessionId(SID) in core.topics, False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+
+
+def _check_state_topics(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    core.handle([model.PanesSeen(True, ((model.PaneId.parse("%1"), "claude-proj"),))], 1000.0)
+    effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
+    path = tmp / "topics-state.json"
+    store.save_state(path, core.snapshot())
+    again = core_module.Core.start(store.load_state(path))
+    _eq(again.topics, core.topics)
+    _eq(again.notes, core.notes)
+    session = again.sessions[model.SessionId(SID)]
+    _eq(session.name, "kubespray")
+    _eq(session.archived, True)
+    _eq(session.pane, model.PaneId.parse("%1"))
+    _eq(session.tmux_name, "claude-proj")
+    core.handle([model.PanesSeen(True, ())], 1000.0)
+    store.save_state(path, core.snapshot())
+    killed = core_module.Core.start(store.load_state(path))
+    _eq(killed.sessions[model.SessionId(SID)].pane_gone, True)
+
+
+class _Clock:
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def time(self) -> float:
+        return self.now
+
+
+class _ScriptedApi:
+    def __init__(self, script) -> None:
+        self.script = list(script)
+        self.calls = []
+
+    def call(self, method: str, params: dict, timeout: float):
+        self.calls.append((method, params))
+        return self.script.pop(0)
+
+
+def _outbox_note(index: int, priority: model.Priority = model.Priority.NOTICE) -> model.SendNote:
+    return model.SendNote(None, None, index, "n", True, priority)
+
+
+def _check_outbox_merge() -> None:
+    box = telegram.Outbox()
+    box.put(model.PostStatus(model.SessionId(SID), 7, "one"), 0.0)
+    box.put(model.PostStatus(model.SessionId(SID), 7, "two"), 0.0)
+    entry, _ = box.next_due(0.0)
+    _eq(entry.op.text, "two")
+
+
+def _check_outbox_priority() -> None:
+    box = telegram.Outbox()
+    box.put(model.EditStatus(model.SessionId(SID), 7, 5, "e"), 0.0)
+    box.put(_outbox_note(1), 0.0)
+    entry, _ = box.next_due(0.0)
+    _eq(type(entry.op), model.SendNote)
+
+
+def _check_outbox_budget() -> None:
+    box = telegram.Outbox()
+    now = 0.0
+    for index in range(19):
+        box.put(_outbox_note(index), now)
+        entry, _ = box.next_due(now)
+        _eq(type(entry.op), model.SendNote)
+        box.record_call(now, telegram.topics.status_topic(entry.op))
+        now += 1.0
+    box.put(_outbox_note(100), now)
+    entry, _ = box.next_due(now)
+    _eq(entry, None)
+    box.put(model.AnswerPress("cb", "expired"), now)
+    entry, _ = box.next_due(now)
+    _eq(type(entry.op), model.AnswerPress)
+
+
+def _check_outbox_gap() -> None:
+    box = telegram.Outbox()
+    box.put(_outbox_note(1), 0.0)
+    entry, _ = box.next_due(0.0)
+    box.record_call(0.0, None)
+    box.put(_outbox_note(2), 0.5)
+    entry, wait = box.next_due(0.5)
+    _eq(entry, None)
+    _eq(round(wait, 6), 0.5)
+    entry, _ = box.next_due(1.0)
+    _eq(type(entry.op), model.SendNote)
+
+
+def _check_outbox_status_floor() -> None:
+    box = telegram.Outbox()
+    sid = model.SessionId(SID)
+    box.put(model.PostStatus(sid, 7, "a"), 0.0)
+    entry, _ = box.next_due(0.0)
+    box.record_call(0.0, telegram.topics.status_topic(entry.op))
+    box.put(model.EditStatus(sid, 7, 5, "b"), 1.0)
+    entry, wait = box.next_due(1.0)
+    _eq(entry, None)
+    if not 19.0 <= wait <= 20.0:
+        raise AssertionError(f"wait {wait} outside the floor")
+    entry, _ = box.next_due(20.0)
+    _eq(type(entry.op), model.EditStatus)
+
+
+def _check_outbox_rate_limit() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.Ok(None, 500), {"message_id": 500}),
+                            (model.RetryAfter(5.0), None),
+                            (model.Ok(None, None), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = model.PostStatus(model.SessionId(SID), 7, "status")
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.from_index, 1)
+        _eq(pending.reply.message_id, 500)
+        _eq([method for method, _ in api.calls], ["sendMessage", "pinChatMessage"])
+        clock.now = 20.0
+        entry, _ = sender._outbox.next_due(20.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.Ok)
+        _eq(result.reply.message_id, 500)
+        _eq([method for method, _ in api.calls], ["sendMessage", "pinChatMessage", "pinChatMessage"])
+    finally:
+        telegram.time = saved
+
+
+def _check_outbox_backoff() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.NetworkDown(), None), (model.NetworkDown(), None),
+                            (model.Ok(None, None), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = _outbox_note(1)
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.not_before, 1.0)
+        _eq(pending.attempts, 1)
+        clock.now = 1.0
+        entry, _ = sender._outbox.next_due(1.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.not_before, 3.0)
+        _eq(pending.attempts, 2)
+        clock.now = 3.0
+        entry, _ = sender._outbox.next_due(3.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.Ok)
+        _eq([method for method, _ in api.calls], ["sendMessage", "sendMessage", "sendMessage"])
+    finally:
+        telegram.time = saved
+
+
+def _check_outbox_not_modified() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.NotModified(), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = model.EditStatus(model.SessionId(SID), 7, 5, "t")
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.NotModified)
+        _eq(sender._outbox.pending, {})
+    finally:
+        telegram.time = saved
+
+
+def _check_meta(tmp: Path) -> None:
+    _eq(store.DEFAULT_ICON_COLOR, 9367192)
+    directory = tmp / "meta-bridge"
+    meta_dir = directory / "meta"
+    meta_dir.mkdir(parents=True)
+    good = {"session_id": SID, "model": "claude-opus-4-1", "effort": " XHIGH ",
+            "five_hour": {"used": 40, "resets_at": 50.0}, "seven_day": {"used": 90}}
+    (meta_dir / f"{SID}.json").write_text(json.dumps(good))
+    (meta_dir / "wrong.json").write_text(json.dumps({"session_id": "other"}))
+    (meta_dir / "bad name.json").write_text(json.dumps({"session_id": "bad name"}))
+    (meta_dir / "broken.json").write_text("{")
+    metas = store.read_meta(directory)
+    _eq(list(metas), [model.SessionId(SID)])
+    meta = metas[model.SessionId(SID)]
+    _eq((meta.model, meta.effort), ("claude-opus-4-1", "xhigh"))
+    _eq((meta.usage_5h, meta.reset_5h, meta.usage_7d, meta.reset_7d), (40, 50.0, 90, None))
+
+
 def _check_core(tmp: Path) -> None:
     directory, path = _spool_dir(tmp, "core")
     good = {"hook_event_name": "UserPromptSubmit", "session_id": "sid-1", "cwd": "/c",
@@ -454,9 +950,9 @@ def _check_core(tmp: Path) -> None:
     path.write_bytes(raw)
     reader = spool.SpoolReader(directory)
     core = core_module.Core.start(store.Saved())
-    _eq(core.handle_spool(reader.read(core.cursor)), True)
+    core.handle([reader.read(core.cursor)], 1000.0)
     stats = core.last_stats
-    _eq((stats.records, stats.hooks, stats.skipped, stats.poison), (3, 1, 1, 1))
+    _eq((stats.records, stats.hooks, stats.skipped, stats.poison), (3, 1, 0, 1))
     _eq(core.cursor.offset, len(raw))
     _eq(len(core.sessions), 1)
     session = core.sessions[model.SessionId("sid-1")]
@@ -464,7 +960,6 @@ def _check_core(tmp: Path) -> None:
     snapshot = core.snapshot()
     _eq(list(snapshot.sessions), ["sid-1"])
     _eq(reducer.from_state(snapshot.sessions["sid-1"]), reducer.redact(session.live))
-    _eq(core.handle_spool(reader.read(core.cursor)), False)
 
 
 def _check_golden(root: Path) -> tuple[int, int]:
@@ -530,6 +1025,32 @@ def main(argv: list[str]) -> int:
             ("status_label reads done with background as working", _check_status_override),
             ("the state codec round-trips redacted Live", _check_state_codec),
             ("core counts poison, skipped, and advances the cursor", lambda: _check_core(tmp)),
+            ("read_meta accepts valid files and drops bad ones", lambda: _check_meta(tmp)),
+            ("a title is folder and name, with a session-id fallback and a 128 cut", _check_title),
+            ("status text carries state, model, usage, counts, and read-only", _check_status_text),
+            ("diff creates, posts, edits, closes, reopens, renames, and archives", _check_diff),
+            ("op keys separate kinds and priorities and costs match calls", _check_op_keys),
+            ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
+            ("a repeated reconcile sends nothing twice", lambda: _check_core_idempotent(tmp)),
+            ("a Stop edits the status to done", lambda: _check_core_stop(tmp)),
+            ("a SessionEnd posts Session ended and closes the topic", lambda: _check_core_end(tmp)),
+            ("a SessionStart after ended reopens the topic", lambda: _check_core_resume(tmp)),
+            ("a notify rename, archive, unarchive drive edit, close, reopen", lambda: _check_core_notify(tmp)),
+            ("a prompt in a closed topic sends the ended note, no reopen", lambda: _check_core_closed_prompt(tmp)),
+            ("a dead pane closes the topic as killed", lambda: _check_core_dead_pane(tmp)),
+            ("a re-seen dead pane does not reopen the topic", lambda: _check_core_reseen_pane(tmp)),
+            ("a refused create and status settle without retrying", lambda: _check_core_refused_settles(tmp)),
+            ("a phase change logs one sid-and-kind line with no text", lambda: _check_core_phase_log(tmp)),
+            ("threadGone drops the topic and the next diff recreates it", lambda: _check_core_thread_gone(tmp)),
+            ("state.json round-trips topics, notes, names, archived, panes", lambda: _check_state_topics(tmp)),
+            ("the outbox merges by key and the newest text wins", _check_outbox_merge),
+            ("the outbox sends lower priorities first", _check_outbox_priority),
+            ("the outbox spends 19 non-ask calls and reserves the 20th for an ask", _check_outbox_budget),
+            ("consecutive sends keep a 1 s gap", _check_outbox_gap),
+            ("one topic's status edits keep a 20 s floor", _check_outbox_status_floor),
+            ("a 429 pauses and retries only the unaccepted call", _check_outbox_rate_limit),
+            ("an unreachable call retries with backoff", _check_outbox_backoff),
+            ("notModified settles the op as success", _check_outbox_not_modified),
         ]
         for name, check in checks:
             try:

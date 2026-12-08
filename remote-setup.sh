@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=10
+VJ_VERSION=11
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -339,6 +339,10 @@ input=$(cat; echo x); input=${input%x}
 if [ -r "$d/hook.curlrc" ] && command -v curl >/dev/null 2>&1; then
   { printf '%s' "$input" | curl -sf --connect-timeout 1 -m 2 -K "$d/hook.curlrc" -H "X-VJ-Kind: statusline" --data-binary @- -o /dev/null; } >/dev/null 2>&1 &
 fi
+# The bridge reads model, effort, and usage from meta/, not the spool, so a render during an outage cannot fill it.
+if [ -d "$d/bridge" ] && [ -r "$d/statusline.py" ] && command -v python3 >/dev/null 2>&1; then
+  { printf '%s' "$input" | python3 -I "$d/statusline.py" meta; } >/dev/null 2>&1 &
+fi
 if [ -s "$d/statusline.next" ]; then
   printf '%s' "$input" | sh -c "$(cat "$d/statusline.next")"
 fi
@@ -477,6 +481,74 @@ def apply(transform, plan):
         write_atomic(render(result).encode("utf-8"), target, mode)
         return True
     raise Fail("settings.json kept changing, nothing was written")
+
+
+def _window(value):
+    if not isinstance(value, dict):
+        return None
+    used = value.get("used_percentage")
+    if isinstance(used, bool) or not isinstance(used, (int, float)):
+        used = 0
+    used = min(100, max(0, used))
+    resets = value.get("resets_at")
+    resets = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) else None
+    return {"used": round(used), "resets_at": resets}
+
+
+def _text(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+# statusline.py meta: the bridge reads model, effort, and usage from meta/<sid>.json on its tick.
+# Never prints, always exits 0, and rewrites the file only when its bytes change.
+def _meta():
+    bridge = os.path.join(D, "bridge")
+    if not os.path.isdir(bridge):
+        return
+    try:
+        obj = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return
+    if not isinstance(obj, dict):
+        return
+    sid = obj.get("session_id")
+    if not isinstance(sid, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sid) is None:
+        return
+    model = obj.get("model")
+    model_name = _text(model.get("display_name")) if isinstance(model, dict) else None
+    if model_name is not None:
+        model_name = model_name[:64]
+    effort = obj.get("effort")
+    effort_level = _text(effort.get("level")) if isinstance(effort, dict) else None
+    if effort_level is not None:
+        effort_level = effort_level.lower()[:16]
+    limits = obj.get("rate_limits")
+    limits = limits if isinstance(limits, dict) else {}
+    payload = {"session_id": sid, "model": model_name, "effort": effort_level,
+               "five_hour": _window(limits.get("five_hour")),
+               "seven_day": _window(limits.get("seven_day"))}
+    data = (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    meta_dir = os.path.join(bridge, "meta")
+    target = os.path.join(meta_dir, sid + ".json")
+    if read(target) == data:
+        return
+    os.makedirs(meta_dir, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(meta_dir, 0o700)
+    except OSError:
+        pass
+    write_atomic(data, target, 0o600)
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "meta":
+    try:
+        _meta()
+    except BaseException:
+        pass
+    sys.exit(0)
 
 
 try:

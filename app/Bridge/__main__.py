@@ -2,11 +2,8 @@
 
 The lock is the single-instance boundary across systemd and cron. state.json is
 written before any ack or Telegram call leaves the process, so a crash replays
-from the last commit and never confirms past it. The spool is read every
-SPOOL_TICK_S, and a commit happens only when the cursor or last_update_id moved.
-Until the bridge drives sessions, an accepted message gets a silent "Not yet"
-and a press gets "expired", sent straight through BotApi at most one call per
-REPLY_GAP_S.
+from the last commit and never confirms past it. The pane scan and meta read are
+I/O here, not in core: the tick hands MetaSeen and PanesSeen to core's inbox.
 """
 from __future__ import annotations
 
@@ -14,6 +11,7 @@ import fcntl
 import os
 import queue
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -25,12 +23,11 @@ import core as core_module
 import service
 import store
 import telegram
-from model import Command, Conflict, Cursor, Drop, NetworkDown, Ok, Press, RetryAfter, Text, Update
+from model import Cursor, MetaSeen, PaneId, PanesSeen, Update
 from spool import SpoolReader
 
 USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selftest [golden-dir]"
-REPLY_GAP_S = 1.0
-REPLY_ATTEMPTS = 3
+DEFAULT_TICK_S = 60.0
 
 
 def _get_me(api: telegram.BotApi) -> str | None:
@@ -46,6 +43,41 @@ def _get_me(api: telegram.BotApi) -> str | None:
     return None
 
 
+def _tick_seconds() -> float:
+    raw = os.environ.get("VJ_BRIDGE_TICK_S")
+    try:
+        value = float(raw) if raw else DEFAULT_TICK_S
+    except ValueError:
+        value = DEFAULT_TICK_S
+    return min(max(value, 0.2), 3600.0)
+
+
+def _scan_panes() -> tuple[bool, tuple]:
+    """`tmux list-panes -a`. A missing server is an ok empty scan; any other failure is not ok,
+    so a broken tmux never closes a topic."""
+    try:
+        done = subprocess.run(
+            ["tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, ()
+    output = (done.stdout or "") + (done.stderr or "")
+    if done.returncode != 0:
+        if "no server running" in output:
+            return True, ()
+        return False, ()
+    panes = []
+    for line in (done.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        pane = PaneId.parse(parts[0])
+        if pane is not None:
+            panes.append((pane, parts[1]))
+    return True, tuple(panes)
+
+
 def _save_or_exit(state_path, saved, log: store.SafeLog) -> None:
     try:
         store.save_state(state_path, saved)
@@ -53,43 +85,6 @@ def _save_or_exit(state_path, saved, log: store.SafeLog) -> None:
         log.event("state write fail")
         log.close()
         os._exit(1)
-
-
-def _reply(item: object, chat_id: int) -> tuple[str, dict] | None:
-    if isinstance(item, (Text, Command)):
-        params = {"chat_id": chat_id, "text": "Not yet", "disable_notification": True}
-        if item.thread is not None:
-            params["message_thread_id"] = item.thread
-        return "sendMessage", params
-    if isinstance(item, Press):
-        return "answerCallbackQuery", {"callback_query_id": item.callback_id, "text": "expired"}
-    return None
-
-
-class _Replies:
-    """Direct BotApi sends: REPLY_GAP_S between calls, and a 429 sleeps its retry_after and retries."""
-
-    def __init__(self, api: telegram.BotApi, log: store.SafeLog) -> None:
-        self._api = api
-        self._log = log
-        self._last = 0.0
-
-    def send(self, method: str, params: dict) -> None:
-        for _ in range(REPLY_ATTEMPTS):
-            wait = self._last + REPLY_GAP_S - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            result, _ = self._api.call(method, params, telegram.SEND_TIMEOUT_S)
-            self._last = time.monotonic()
-            if isinstance(result, RetryAfter):
-                self._log.event(f"tg {method} retry-after")
-                time.sleep(result.seconds)
-                continue
-            if isinstance(result, (NetworkDown, Conflict)):
-                self._log.event(f"tg {method} unreachable")
-            elif not isinstance(result, Ok):
-                self._log.event(f"tg {method} failed")
-            return
 
 
 def run() -> int:
@@ -132,55 +127,57 @@ def run() -> int:
         start = reader.initial()
         saved.spool_inode = start.inode
         saved.spool_offset = start.offset
-    core = core_module.Core.start(saved, log)
+    core = core_module.Core.start(saved, store.read_meta(bridge), log)
     if core.dropped:
         log.event("state sessions dropped", count=core.dropped)
 
-    inbox: "queue.Queue[Update]" = queue.Queue()
-    acks: "queue.Queue[int]" = queue.Queue()
+    inbox: "queue.Queue" = queue.Queue()
+    ops: "queue.Queue" = queue.Queue()
+    acks: "queue.Queue" = queue.Queue()
     threading.excepthook = lambda args: os._exit(1)
     poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log)
     threading.Thread(target=poller.run, name="poller", daemon=True).start()
-    replies = _Replies(api, log)
+    sender = telegram.Sender(api, cfg, ops, inbox, log)
+    threading.Thread(target=sender.run, name="sender", daemon=True).start()
 
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda signum, frame: stopping.set())
     signal.signal(signal.SIGINT, lambda signum, frame: stopping.set())
 
+    tick = _tick_seconds()
+    next_tick = 0.0
     started = time.monotonic()
     last_beat = started
     updates_seen = 0
-    drops: dict = {}
 
     while not stopping.is_set():
-        try:
-            pending = [inbox.get(timeout=core_module.SPOOL_TICK_S)]
-        except queue.Empty:
-            pending = []
-        while pending:
-            try:
-                pending.append(inbox.get_nowait())
-            except queue.Empty:
-                break
-        updates_seen += len(pending)
+        now = time.time()
+        if now >= next_tick:
+            metas = store.read_meta(bridge)
+            ok, panes = _scan_panes()
+            inbox.put(MetaSeen(metas))
+            inbox.put(PanesSeen(ok, panes))
+            next_tick = now + tick
 
-        changed = False
-        sends = []
-        for update in pending:
-            if update.update_id <= core.last_update_id:
-                continue
-            core.last_update_id = update.update_id
-            changed = True
-            if isinstance(update.item, Drop):
-                drops[update.item.reason] = drops.get(update.item.reason, 0) + 1
-                continue
-            call = _reply(update.item, cfg.chat_id)
-            if call is not None:
-                sends.append(call)
+        timeout = min(core_module.SPOOL_TICK_S, max(0.0, next_tick - now))
+        try:
+            first = inbox.get(timeout=timeout)
+        except queue.Empty:
+            first = None
+        pending = []
+        if first is not None:
+            pending.append(first)
+            while True:
+                try:
+                    pending.append(inbox.get_nowait())
+                except queue.Empty:
+                    break
+        updates_seen += sum(1 for msg in pending if isinstance(msg, Update))
         batch = reader.read(core.cursor)
-        if core.handle_spool(batch):
-            changed = True
-        if changed:
+        pending.append(batch)
+
+        effects = core.handle(pending, time.time())
+        if effects.commit:
             saved = core.snapshot()
             _save_or_exit(state_path, saved, log)
             if batch.at_eof:
@@ -190,10 +187,10 @@ def run() -> int:
                     saved.spool_inode = rotated.inode
                     saved.spool_offset = rotated.offset
                     _save_or_exit(state_path, saved, log)
-        if pending:
-            acks.put(core.last_update_id)
-        for method, params in sends:
-            replies.send(method, params)
+        if effects.acked is not None:
+            acks.put(effects.acked)
+        for op in effects.ops:
+            ops.put(op)
 
         stats = core.last_stats
         if stats.records or stats.torn:
@@ -204,9 +201,9 @@ def run() -> int:
         if beat - last_beat >= 60:
             log.event("bridge up", bot=f"@{username}", pid=os.getpid(),
                       uptime=int(beat - started), updates=updates_seen)
+            drops = core.take_drops()
             if drops:
                 log.event("tg drop", **{reason.value: count for reason, count in drops.items()})
-                drops = {}
             last_beat = beat
 
     log.event("bridge down", uptime=int(time.monotonic() - started))

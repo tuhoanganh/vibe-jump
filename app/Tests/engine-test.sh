@@ -129,6 +129,7 @@ check "bridge-setup exits 0" [ $BRC -eq 0 ]
 check "bridge-setup prints VJ_SETUP_OK with bridge=systemd" eval '[[ "$BOUT" == *VJ_SETUP_OK* && "$BOUT" == *bridge=systemd* ]]'
 check "bridge.env is 0600" [ "$(stat -f %Lp "$BE" 2>/dev/null || stat -c %a "$BE")" = 600 ]
 check "bridge.env holds the token, chat, and allow" eval 'grep -qF "VJ_BRIDGE_TOKEN=$BT" "$BE" && grep -qF "VJ_BRIDGE_CHAT_ID=-1001234567890" "$BE" && grep -qF "VJ_BRIDGE_ALLOW=263847120" "$BE"'
+check "bridge-setup defaults the icon to the VM bot colour" grep -qF 'VJ_BRIDGE_ICON_COLOR=9367192' "$BE"
 BT_B64="$(print -rn -- "$BT" | base64 | tr -d '\r\n')"
 check "token and its base64 stay out of vj.log and ssh.log" [ -z "$(grep -F -e "$BT" -e "$BT_B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
 : > $T/ssh.log
@@ -136,6 +137,57 @@ NOUT="$(print -r -- "TG_CHAT_ID=-1001234567890
 TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; NRC=$?
 check "bridge-setup without a token fails" [ $NRC -eq 1 -a "$NOUT" = "VJ_BRIDGE_FAIL bad-token" ]
 check "and makes no ssh call" [ ! -s $T/ssh.log ]
+
+# --bridge-notify: {sessionId, rename|archive|unarchive} on stdin, a result word on stdout
+NT_SID=41503308-0000-4000-8000-000000000001
+SP=$VM/.config/vibe-jump/bridge/spool.jsonl
+notify() { OUT="$(print -rn -- "$2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-notify "$1" 2>&1)"; RC=$?; }
+ncount() { "$PYREAL" -I -c 'import json,sys
+print(sum(1 for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "notify"))' "$1" 2>/dev/null || print 0; }
+nbody() { "$PYREAL" -I -c 'import json,sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "notify"]
+print(json.dumps(rows[int(sys.argv[2])]["body"], separators=(",", ":"), sort_keys=True))' "$1" "$2"; }
+nraw() { "$PYREAL" -I -c 'import sys
+print("yes" if open(sys.argv[1]).read().startswith("\n{\"kind\":\"notify\",\"pane\":null,\"body\":") else "no")' "$1"; }
+
+: > $T/ssh.log
+notify user@192.0.2.10 "{\"sessionId\":\"$NT_SID\",\"rename\":\"kubespray\"}"
+check "bridge-notify rename prints VJ_NOTIFY_OK" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify rename appended one record" [ "$(ncount $SP)" = 1 ]
+check "bridge-notify rename record is a null-pane notify line" [ "$(nraw $SP)" = yes ]
+check "bridge-notify rename body carries the session and the name" [ "$(nbody $SP 0)" = "{\"rename\":\"kubespray\",\"sessionId\":\"$NT_SID\"}" ]
+notify user@192.0.2.10 "{\"sessionId\":\"$NT_SID\",\"archive\":true}"
+check "bridge-notify archive prints VJ_NOTIFY_OK" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify archive appended a second record" [ "$(ncount $SP)" = 2 ]
+check "bridge-notify archive body carries the session and archive" [ "$(nbody $SP 1)" = "{\"archive\":true,\"sessionId\":\"$NT_SID\"}" ]
+
+: > $T/ssh.log
+notify user@192.0.2.10 'not json'
+check "bridge-notify rejects bad JSON" [ "$OUT" = "VJ_NOTIFY_FAIL bad-json" -a $RC -eq 2 ]
+check "bridge-notify bad JSON makes no ssh call" [ ! -s $T/ssh.log ]
+notify other@192.0.2.99 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify rejects an unknown host" [ "$OUT" = "VJ_NOTIFY_FAIL bad-host" -a $RC -eq 2 ]
+check "bridge-notify unknown host makes no ssh call" [ ! -s $T/ssh.log ]
+
+print -l flaky@192.0.2.12 nobridge@192.0.2.13 >> $T/home/.config/vibe-jump/hosts
+mkdir -p "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge" "$T/vm/nobridge@192.0.2.13"
+cp $VM/.config/vibe-jump/bridge/vj-bridge-ctl "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/"
+chmod 700 "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/vj-bridge-ctl"
+FLSP="$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/spool.jsonl"
+: > $T/ssh.log; rm -f $T/flaky.count
+notify flaky@192.0.2.12 "{\"sessionId\":\"$NT_SID\",\"rename\":\"retry\"}"
+check "bridge-notify retries once and succeeds" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify retry made exactly two ssh attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
+check "bridge-notify retry appended exactly one record" [ "$(ncount $FLSP)" = 1 ]
+
+: > $T/ssh.log
+notify nobridge@192.0.2.13 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify reports no-bridge when the ctl is missing" [ "$OUT" = "VJ_NOTIFY_FAIL no-bridge" -a $RC -eq 1 ]
+
+: > $T/ssh.log
+notify down@192.0.2.11 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify reports an unreachable host" [ "$OUT" = "VJ_NOTIFY_FAIL unreachable" -a $RC -eq 1 ]
+check "bridge-notify unreachable made two attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
 
 cat > $T/bin/tmux <<'FAKE_TMUX'
 #!/bin/sh

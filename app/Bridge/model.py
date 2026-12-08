@@ -9,6 +9,7 @@ from __future__ import annotations
 import enum
 import re
 from dataclasses import dataclass
+from enum import IntEnum
 from typing import NewType, Union
 
 
@@ -341,3 +342,142 @@ class SpoolBatch:
     cursor: Cursor             # past the last complete line read
     torn: int                  # lines skipped as invalid or oversized
     at_eof: bool
+
+
+class CloseReason(enum.Enum):
+    ENDED = "ended"
+    ARCHIVED = "archived"
+    KILLED = "killed"
+
+
+@dataclass(frozen=True)
+class StatusMeta:
+    """One session's statusLine values, from meta/<sid>.json. Used percentages are 0..100;
+    resets are epoch seconds. Every field but the id may be absent."""
+    session_id: SessionId
+    model: str | None = None
+    effort: str | None = None
+    usage_5h: int | None = None
+    usage_7d: int | None = None
+    reset_5h: float | None = None
+    reset_7d: float | None = None
+
+
+@dataclass(frozen=True)
+class TopicRecord:
+    """Telegram-confirmed state of one topic, persisted in state.json."""
+    thread_id: int
+    title: str
+    status_message_id: int | None = None
+    status_text: str | None = None
+    closed: CloseReason | None = None
+
+
+@dataclass(frozen=True)
+class TopicView:
+    """Desired state of one session's topic, derived from live state each reconcile."""
+    session_id: SessionId
+    title: str
+    closed: CloseReason | None
+    status_text: str
+
+
+class Priority(IntEnum):
+    """Lower sends first. Asks and topic creates lead so a reserved budget slot reaches them."""
+    ASK = 0
+    LIFECYCLE = 1
+    REPLY = 2
+    NOTICE = 3
+    STATUS = 4
+
+
+@dataclass(frozen=True)
+class CreateTopic:
+    session_id: SessionId
+    title: str
+
+
+@dataclass(frozen=True)
+class PostStatus:
+    session_id: SessionId
+    thread: int
+    text: str
+
+
+@dataclass(frozen=True)
+class EditStatus:
+    session_id: SessionId
+    thread: int
+    message_id: int
+    text: str
+
+
+@dataclass(frozen=True)
+class RenameTopic:
+    session_id: SessionId
+    thread: int
+    title: str
+
+
+@dataclass(frozen=True)
+class CloseTopic:
+    session_id: SessionId
+    thread: int
+    reason: CloseReason
+
+
+@dataclass(frozen=True)
+class ReopenTopic:
+    session_id: SessionId
+    thread: int
+
+
+@dataclass(frozen=True)
+class SendNote:
+    """A message that is an event, not derivable from state. Its note id indexes the durable outbox."""
+    session_id: str | None
+    thread: int | None
+    note: int
+    html: str
+    silent: bool
+    priority: Priority
+
+
+@dataclass(frozen=True)
+class AnswerPress:
+    callback_id: str
+    text: str
+
+
+TopicOp = Union[CreateTopic, PostStatus, EditStatus, RenameTopic, CloseTopic, ReopenTopic, SendNote,
+                AnswerPress]
+
+
+@dataclass(frozen=True)
+class OpResult:
+    """The Sender's report for one op. reply carries ids from calls Telegram accepted before a final
+    failure, so a partial requeue never repeats an accepted call and still reports its message id."""
+    op: TopicOp
+    result: ApiResult
+    reply: Ok | None = None
+
+
+@dataclass
+class AskLedger:
+    """The reducer says an ask is pending; the ledger records how it ended when hooks have
+    not said so (a Telegram answer, a Mac answer notice, a dialog probe). effective_ask is the reducer's
+    pending ask and resolution is None."""
+    resolution: tuple[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class MetaSeen:
+    """A statusLine read: metas replace Session.meta. Panes travel only in PanesSeen."""
+    metas: dict
+
+
+@dataclass(frozen=True)
+class PanesSeen:
+    """A `tmux list-panes` scan. ok gates closing topics for absent panes."""
+    ok: bool
+    panes: tuple[tuple[PaneId, str], ...] = ()

@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from model import Config
+from model import Config, SessionId, StatusMeta
 
 BRIDGE_DIR = Path("~/.config/vibe-jump/bridge").expanduser()
 DEFAULT_API_BASE = "https://api.telegram.org"
@@ -32,6 +32,7 @@ DEFAULT_ICON_COLOR = 9367192
 TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$")
 SAFE_FIELD_RE = re.compile(r"^[A-Za-z0-9_@.%:+-]{1,64}$")
 API_BASE_RE = re.compile(r"^https?://[A-Za-z0-9_.:/-]+$")
+META_STEM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUPS = 2
 
@@ -154,6 +155,14 @@ class Saved:
     spool_inode: int = 0
     spool_offset: int = 0
     sessions: dict[str, dict] = field(default_factory=dict)
+    topics: dict[str, dict] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)
+    archived: list[str] = field(default_factory=list)
+    panes: dict[str, str] = field(default_factory=dict)
+    panes_gone: list[str] = field(default_factory=list)
+    tmux: dict[str, str] = field(default_factory=dict)
+    notes: list[list] = field(default_factory=list)
+    next_note: int = 1
 
 
 def _stored_int(value: object) -> int:
@@ -169,6 +178,28 @@ def _stored_dict(value: object, inner: type) -> dict:
         if not isinstance(key, str) or not isinstance(item, inner):
             raise StateError("corrupt")
     return value
+
+
+def _stored_names(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise StateError("corrupt")
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            raise StateError("corrupt")
+    return value
+
+
+def _stored_list(value: object) -> list[str]:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise StateError("corrupt")
+    return value
+
+
+def _stored_notes(value: object) -> list[list]:
+    if not isinstance(value, list) or any(not isinstance(item, list) for item in value):
+        raise StateError("corrupt")
+    return value
+
 
 def load_state(path: Path) -> Saved:
     path = Path(path)
@@ -190,6 +221,14 @@ def load_state(path: Path) -> Saved:
         spool_inode=_stored_int(spool.get("inode", 0)),
         spool_offset=_stored_int(spool.get("offset", 0)),
         sessions=_stored_dict(parsed.get("sessions", {}), dict),
+        topics=_stored_dict(parsed.get("topics", {}), dict),
+        names=_stored_names(parsed.get("names", {})),
+        archived=_stored_list(parsed.get("archived", [])),
+        panes=_stored_names(parsed.get("panes", {})),
+        panes_gone=_stored_list(parsed.get("panes_gone", [])),
+        tmux=_stored_names(parsed.get("tmux", {})),
+        notes=_stored_notes(parsed.get("notes", [])),
+        next_note=_stored_int(parsed.get("next_note", 1)),
     )
 
 
@@ -203,8 +242,76 @@ def save_state(path: Path, saved: Saved) -> None:
         "last_update_id": saved.last_update_id,
         "spool": {"inode": saved.spool_inode, "offset": saved.spool_offset},
         "sessions": _ordered(saved.sessions),
+        "topics": _ordered(saved.topics),
+        "names": _ordered(saved.names),
+        "archived": sorted(saved.archived),
+        "panes": _ordered(saved.panes),
+        "panes_gone": sorted(saved.panes_gone),
+        "tmux": _ordered(saved.tmux),
+        "notes": saved.notes,
+        "next_note": saved.next_note,
     }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
+
+
+def read_meta(bridge_dir: Path) -> dict[SessionId, StatusMeta]:
+    """Scan <bridge_dir>/meta/*.json, written by the statusLine wrapper. Never raises: a bad file is
+    dropped, and an entry whose session_id does not match its file stem is dropped."""
+    out: dict[SessionId, StatusMeta] = {}
+    meta_dir = Path(bridge_dir) / "meta"
+    try:
+        paths = sorted(meta_dir.glob("*.json"))
+    except OSError:
+        return out
+    for path in paths:
+        if META_STEM_RE.fullmatch(path.stem) is None:
+            continue
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        meta = _parse_meta(parsed, path.stem)
+        if meta is not None:
+            out[meta.session_id] = meta
+    return out
+
+
+def _parse_meta(obj: object, stem: str) -> StatusMeta | None:
+    if not isinstance(obj, dict):
+        return None
+    session_id = obj.get("session_id")
+    if not isinstance(session_id, str) or session_id != stem:
+        return None
+    model = _clip(obj.get("model"), 64)
+    effort = _clip(obj.get("effort"), 16)
+    if effort is not None:
+        effort = effort.lower()
+    five_used, five_reset = _window(obj.get("five_hour"))
+    seven_used, seven_reset = _window(obj.get("seven_day"))
+    return StatusMeta(SessionId(session_id), model, effort, five_used, seven_used, five_reset, seven_reset)
+
+
+def _clip(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:limit] if text else None
+
+
+def _window(obj: object) -> tuple[int | None, float | None]:
+    if not isinstance(obj, dict):
+        return None, None
+    used = obj.get("used")
+    if isinstance(used, bool) or not isinstance(used, int):
+        used = None
+    else:
+        used = max(0, min(100, used))
+    reset = obj.get("resets_at")
+    if isinstance(reset, bool) or not isinstance(reset, (int, float)):
+        reset = None
+    else:
+        reset = float(reset)
+    return used, reset
 
 
 class _Handler(logging.handlers.RotatingFileHandler):

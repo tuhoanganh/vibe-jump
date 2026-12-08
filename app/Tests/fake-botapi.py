@@ -6,7 +6,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
-         "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "answerCallbackQuery"}
+         "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
+         "answerCallbackQuery"}
 MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
 
@@ -15,6 +16,7 @@ class Handler(BaseHTTPRequestHandler):
     mode_file = ""
     updates_file = ""
     token = ""
+    poll_sleep = 0.0
 
     def mode(self):
         try:
@@ -95,7 +97,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True, "result": {"status": "administrator", "can_manage_topics": True,
                                            "can_pin_messages": True, "can_delete_messages": False}}
         if method == "getUpdates":
-            return {"ok": True, "result": self.updates()}
+            updates = self.updates()
+            if not updates and self.poll_sleep:
+                time.sleep(self.poll_sleep)
+            return {"ok": True, "result": updates}
         if method in ("sendMessage", "editMessageText"):
             message = {"message_id": params.get("message_id") or next(MESSAGE_IDS),
                        "date": int(time.time()),
@@ -143,8 +148,10 @@ parser.add_argument("--port", type=int, required=True)
 parser.add_argument("--mode-file", required=True)
 parser.add_argument("--token", default="")
 parser.add_argument("--updates-file", default="")
+parser.add_argument("--poll-sleep", type=float, default=0.0)
 args = parser.parse_args()
 Handler.mode_file = args.mode_file
 Handler.token = args.token
 Handler.updates_file = args.updates_file
+Handler.poll_sleep = args.poll_sleep
 ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

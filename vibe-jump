@@ -9,6 +9,7 @@
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
 #   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
 #   vibe-jump --bridge-setup <host>           write the VM bridge secrets on ssh stdin and install its service
+#   vibe-jump --bridge-notify <host>          rename / archive / unarchive a VM session (JSON on ssh stdin)
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
 #   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
 #   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
@@ -490,7 +491,7 @@ do_bridge_setup() {
   done
   (( seen )) || { vj_bridge_fail bad-allow; return 1; }
   [[ -n "$label" ]] || label="$host"
-  [[ -n "$icon" ]] || icon="7322096"
+  [[ -n "$icon" ]] || icon="9367192"
   [[ "$icon" =~ '^[0-9]+$' ]] || { vj_bridge_fail bad-icon; return 1; }
   [[ -n "$api" ]] || api="https://api.telegram.org"
   [[ "$api" =~ '^https?://[A-Za-z0-9_.:/-]+$' ]] || { vj_bridge_fail bad-api; return 1; }
@@ -516,6 +517,65 @@ VJ_BRIDGE_API_BASE=$api" | base64 | tr -d '\r\n')"
   return 1
 }
 
+# --bridge-notify <host>: {sessionId, rename|archive|unarchive} on stdin. The raw payload rides ssh
+# stdin, never an argv. Every action sets an absolute value, so a duplicate from the one retry is harmless.
+do_bridge_notify() {
+  local host="${1-}" raw sid clause action sid8 attempt out rc line
+  local -a sa lines results
+  local ws='[[:space:]]*' jstr='"([^"\\]|\\.)*"'
+  resolve_hosts
+  if ! vj_host_ok "$host"; then
+    log "bridge-notify: REJECT host ${(q)host}"
+    print -r -- "VJ_NOTIFY_FAIL bad-host"
+    return 2
+  fi
+  if [[ -t 0 ]]; then
+    log "bridge-notify: REJECT: payload expected on stdin"
+    print -r -- "VJ_NOTIFY_FAIL bad-json"
+    return 2
+  fi
+  raw="$(cat; print -n x)"; raw="${raw%x}"
+  local re="^${ws}\\{${ws}\"sessionId\"${ws}:${ws}\"([A-Za-z0-9_-]{1,64})\"${ws},${ws}((\"rename\"${ws}:${ws}${jstr})|(\"archive\"${ws}:${ws}true)|(\"unarchive\"${ws}:${ws}true))${ws}\\}${ws}\$"
+  if [[ ! "$raw" =~ $re ]]; then
+    log "bridge-notify: REJECT bad-json"
+    print -r -- "VJ_NOTIFY_FAIL bad-json"
+    return 2
+  fi
+  sid="${match[1]}"; clause="${match[2]}"
+  case "$clause" in
+    \"rename\"*) action=rename ;;
+    \"archive\"*) action=archive ;;
+    *) action=unarchive ;;
+  esac
+  sid8="${sid[1,8]}"
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN bridge-notify $host $action sid8=$sid8"
+    print -r -- "VJ_NOTIFY_OK"
+    return 0
+  fi
+  sshopts[4]="ConnectTimeout=8"
+  sshopts+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+  vj_ssh_args "$host"; sa=("${reply[@]}")
+  rc=1
+  for attempt in 1 2; do
+    out="$(print -rn -- "$raw" | ssh "${sa[@]}" "$host" '"$HOME/.config/vibe-jump/bridge/vj-bridge-ctl" notify' 2>/dev/null)"; rc=$?
+    lines=( ${(f)out} ); results=( ${(M)lines:#VJ_NOTIFY_*} ); line="${results[-1]-}"
+    [[ "$line" == VJ_NOTIFY_OK ]] && break
+    (( attempt == 1 )) && sleep 1
+  done
+  log "bridge-notify $host $action sid8=$sid8 rc=$rc"
+  if [[ "$line" == VJ_NOTIFY_OK ]]; then
+    print -r -- "VJ_NOTIFY_OK"
+    return 0
+  fi
+  if [[ "$line" == "VJ_NOTIFY_FAIL "* ]]; then
+    print -r -- "$line"
+    return 1
+  fi
+  if (( rc == 127 )); then print -r -- "VJ_NOTIFY_FAIL no-bridge"
+  else print -r -- "VJ_NOTIFY_FAIL unreachable"; fi
+  return 1
+}
 
 # focus iTerm2 tab whose session tty == $1; prints found/notfound
 focus_tty() {
@@ -1643,6 +1703,7 @@ case "${1:-}" in
   --kill) shift; do_kill "$@"; exit $? ;;
   --answer) shift; do_answer "$@"; exit $? ;;
   --bridge-setup) shift; do_bridge_setup "$@"; exit $? ;;
+  --bridge-notify) shift; do_bridge_notify "$@"; exit $? ;;
   --focus-iterm) shift; do_focus_iterm "$@"; exit $? ;;
   --local-agents) do_local_agents; exit $? ;;
   --attach-bg) shift; do_attach_bg "$@"; exit $? ;;
