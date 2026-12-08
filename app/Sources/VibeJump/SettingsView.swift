@@ -15,8 +15,7 @@ struct SettingsView: View {
     let settingsFile: URL
     /// Shows the rename pencil on this account, as the pointer would. For renders.
     var accountHover: String?
-    /// The VM hosts to offer a bot token for. Renders pass a fixture; the app reads the polled hosts.
-    var vmHosts: [String]?
+    var connectedHostsFixture: [String]?
     var previewSound: (SystemSound) -> Void = { _ in }
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
@@ -28,10 +27,6 @@ struct SettingsView: View {
     @State private var routerURL = ""
     @State private var routerKey = ""
     @State private var routerError: String?
-    @State private var macToken = ""
-    @State private var macTokenSaved = false
-    @State private var testStatus: TelegramConnection?
-    @State private var testing = false
     @FocusState private var routerURLFocused: Bool
 
     private var version: String {
@@ -268,46 +263,51 @@ struct SettingsView: View {
         Form {
             Section {
                 Toggle("Turn on the Telegram bridge", isOn: $telegram.enabled)
+                TextField("Group chat id", text: $telegram.chatId)
+                TextField("Allowed user ids", text: $telegram.allowedUserIds)
+            } footer: {
+                Text("Every bot obeys only these user ids, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 if telegram.pollConflict {
                     Label("Another copy is polling this bot", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.red)
                 }
+                ThisMachineBotRows(settings: telegram)
+            } header: {
+                Text("This Machine")
             } footer: {
-                Text("Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
+                Text("This machine's sessions fall back to terminal prompts while the app is not running.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("This Mac bot") {
-                TelegramTokenRow(prompt: "Bot token from BotFather", account: TelegramSettings.macAccount,
-                                 settings: telegram, draft: $macToken,
-                                 onSaved: { macTokenSaved = $0; testStatus = nil })
-                TextField("Group chat id", text: $telegram.chatId)
-                TextField("Allowed user ids", text: $telegram.allowedUserIds)
-                HStack(spacing: Space.two) {
-                    Button("Test connection", action: testConnection)
-                        .disabled(testing || !canTest)
-                    if testing { ProgressView().controlSize(.small) }
-                    if let testStatus {
-                        Text(testStatus.message)
-                            .font(.caption)
-                            .foregroundStyle(testStatus.isConnected ? Color.secondary : Color.red)
-                            .textSelection(.enabled)
-                    }
+            Section {
+                ForEach(telegram.remoteHosts, id: \.self) { host in
+                    RemoteMachineRow(host: host, engine: Engine(path: enginePath), settings: telegram)
                 }
-                Text("The bot obeys only these user ids, separated by commas. Mac sessions fall back to terminal prompts while the app is not running.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("VM bots") {
-                if telegramHosts.isEmpty {
-                    Text("Add a VM host in the panel to give its sessions their own bot token.")
+                if addableRemoteHosts.isEmpty {
+                    Text(telegram.remoteHosts.isEmpty ? "Connect a remote machine in the panel to add it here."
+                                                      : "Every connected remote machine is added.")
                         .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(telegramHosts, id: \.self) { host in
-                        TelegramTokenRow(prompt: "Bot token for \(host)", account: TelegramSettings.vmAccount(host),
-                                         settings: telegram)
-                    }
                 }
-                Text("Each VM's bridge takes its token from this Mac over a pipe during setup.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                HStack {
+                    Text("Remote Machine")
+                    Spacer()
+                    Menu {
+                        ForEach(addableRemoteHosts, id: \.self) { host in
+                            Button(host) { telegram.addRemoteHost(host) }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(addableRemoteHosts.isEmpty)
+                    .help("Add a remote machine")
+                    .accessibilityLabel("Add a remote machine")
+                }
             }
         }
     }
@@ -430,25 +430,8 @@ struct SettingsView: View {
         }
     }
 
-    private var telegramHosts: [String] {
-        vmHosts ?? (store.snapshot?.hosts ?? []).map(\.key).filter { $0 != SessionKey.local }
-    }
-
-    private var canTest: Bool {
-        telegram.chatID != nil && (macTokenSaved || !macToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-
-    private func testConnection() {
-        guard let chatId = telegram.chatID else { return }
-        let draft = macToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let token = draft.isEmpty ? telegram.token(TelegramSettings.macAccount) : draft,
-              let base = TelegramAPI.baseURL(setting: nil) else { return }
-        testing = true
-        testStatus = nil
-        Task { @MainActor in
-            testStatus = await TelegramCheck.run(token: token, chatId: chatId, base: base)
-            testing = false
-        }
+    private var addableRemoteHosts: [String] {
+        TelegramSettings.addable(known: connectedHostsFixture ?? (store.snapshot?.hosts ?? []).map(\.key), added: telegram.remoteHosts)
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -507,53 +490,153 @@ struct SettingsView: View {
     }
 }
 
-/// One Keychain-backed bot token: the Mac's, or one VM's. The field holds a draft only;
-/// the saved token lives in the Keychain and is never read back into the view.
-private struct TelegramTokenRow: View {
-    let prompt: String
-    let account: String
+private struct ThisMachineBotRows: View {
     @ObservedObject var settings: TelegramSettings
-    var draft: Binding<String>?
-    var onSaved: (Bool) -> Void = { _ in }
-    @State private var ownDraft = ""
+    @State private var draft = ""
     @State private var saved = false
     @State private var error: String?
+    @State private var testing = false
+    @State private var testStatus: TelegramConnection?
 
-    private var text: Binding<String> { draft ?? $ownDraft }
+    private let account = TelegramSettings.macAccount
+    private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         HStack(spacing: Space.two) {
-            SecureField(prompt, text: text)
+            SecureField("Bot token from BotFather", text: $draft)
             Button("Save", action: save)
-                .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(typed.isEmpty)
             Button("Remove", action: remove)
                 .disabled(!saved)
         }
-        .onAppear { report(settings.hasToken(account), error: nil) }
-        if let error {
-            Text(error).font(.caption).foregroundStyle(.red)
-        } else {
-            Text(saved ? "Saved in your login Keychain." : "No token saved.")
-                .font(.caption).foregroundStyle(.secondary)
+        .onAppear { saved = settings.hasToken(account) }
+        HStack(spacing: Space.two) {
+            Text(error ?? testStatus?.message ?? (saved ? "Saved in your login Keychain." : "No token saved."))
+                .font(.caption)
+                .foregroundStyle(error != nil || testStatus?.isConnected == false ? Color.red : Color.secondary)
+                .textSelection(.enabled)
+            Spacer()
+            if testing { ProgressView().controlSize(.small) }
+            Button("Test connection", action: test)
+                .disabled(testing || settings.chatID == nil || (typed.isEmpty && !saved))
         }
     }
 
     private func save() {
-        guard settings.saveToken(text.wrappedValue, account: account) else {
-            return report(saved, error: "Could not save the token to the Keychain.")
+        guard settings.saveToken(draft, account: account) else {
+            error = "Could not save the token to the Keychain."
+            return
         }
-        text.wrappedValue = ""
-        report(true, error: nil)
+        draft = ""
+        saved = true
+        error = nil
+        testStatus = nil
     }
 
     private func remove() {
         settings.removeToken(account)
-        report(settings.hasToken(account), error: nil)
+        saved = settings.hasToken(account)
+        error = nil
+        testStatus = nil
     }
 
-    private func report(_ present: Bool, error message: String?) {
-        saved = present
-        error = message
-        onSaved(present)
+    private func test() {
+        guard let chatId = settings.chatID,
+              let token = typed.isEmpty ? settings.token(account) : typed,
+              let base = TelegramAPI.baseURL(setting: nil) else { return }
+        testing = true
+        error = nil
+        testStatus = nil
+        Task { @MainActor in
+            testStatus = await TelegramCheck.run(token: token, chatId: chatId, base: base)
+            testing = false
+        }
+    }
+}
+
+private struct RemoteMachineRow: View {
+    let host: String
+    let engine: Engine
+    @ObservedObject var settings: TelegramSettings
+
+    @State private var draft = ""
+    @State private var saved = false
+    @State private var phase = RemotePhase.idle
+    @State private var confirmingRemove = false
+
+    private var account: String { TelegramSettings.vmAccount(host) }
+    private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.one) {
+            HStack(spacing: Space.two) {
+                SecureField(host, text: $draft, prompt: Text("Bot token"))
+                Button("Deploy", action: deploy)
+                    .disabled(phase.busy || (typed.isEmpty && !saved))
+                Button("Remove…") { confirmingRemove = true }
+                    .disabled(phase.busy)
+            }
+            HStack(spacing: Space.two) {
+                if phase.busy { ProgressView().controlSize(.mini) }
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(phase.failed ? Color.red : Color.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .onAppear { saved = settings.hasToken(account) }
+        .confirmationDialog("Remove \(host)?", isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes its bot token from your Keychain, then stops and uninstalls its bot on that machine. Its sessions stay in the panel and its topics stay in the group.")
+        }
+    }
+
+    private var caption: String {
+        switch phase {
+        case .idle: saved ? "Saved in your login Keychain." : "No token saved."
+        case .deploying: "Deploying…"
+        case .removing: "Removing…"
+        case .deployed(let mode): "Deployed: \(mode)"
+        case .failed(let message): message
+        }
+    }
+
+    private func deploy() {
+        if !typed.isEmpty {
+            guard settings.saveToken(draft, account: account) else {
+                phase = .failed("Could not save the token to the Keychain.")
+                return
+            }
+            draft = ""
+            saved = true
+        }
+        phase = .deploying
+        Task { @MainActor in
+            let result = await settings.deployBridge(to: host, engine: engine)
+            phase = result.ok ? .deployed(result.word) : .failed("Deploy failed: \(result.word)")
+        }
+    }
+
+    private func remove() {
+        phase = .removing
+        Task { @MainActor in
+            let result = await settings.removeRemoteHost(host, engine: engine)
+            saved = settings.hasToken(account)
+            if !result.ok { phase = .failed("Remove failed: \(result.word)") }
+        }
+    }
+}
+
+private enum RemotePhase: Equatable {
+    case idle, deploying, removing
+    case deployed(String)
+    case failed(String)
+
+    var busy: Bool { self == .deploying || self == .removing }
+    var failed: Bool {
+        if case .failed = self { return true }
+        return false
     }
 }

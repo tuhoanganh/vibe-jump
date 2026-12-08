@@ -3,6 +3,7 @@ import Foundation
 
 protocol SecretStore {
     func read(_ account: String) -> String?
+    func accounts() -> [String]?
     @discardableResult func save(_ value: String, account: String) -> Bool
     @discardableResult func delete(_ account: String) -> Bool
 }
@@ -15,9 +16,11 @@ final class TelegramSettings: ObservableObject {
     static let enabledKey = "telegram.enabled"
     static let chatIdKey = "telegram.chatId"
     static let allowedKey = "telegram.allowedUserIds"
+    static let remoteHostsKey = "telegram.remoteHosts"
     static let macAccount = "mac"
+    static let vmPrefix = "vm:"
 
-    static func vmAccount(_ host: String) -> String { "vm:\(host)" }
+    static func vmAccount(_ host: String) -> String { vmPrefix + host }
 
     let defaults: UserDefaults
     let secrets: SecretStore
@@ -25,6 +28,7 @@ final class TelegramSettings: ObservableObject {
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Self.enabledKey) } }
     @Published var chatId: String { didSet { defaults.set(chatId, forKey: Self.chatIdKey) } }
     @Published var allowedUserIds: String { didSet { defaults.set(allowedUserIds, forKey: Self.allowedKey) } }
+    @Published private(set) var remoteHosts: [String] { didSet { defaults.set(remoteHosts, forKey: Self.remoteHostsKey) } }
     /// Set when Telegram answers 409; the poller stays stopped until relaunch.
     @Published var pollConflict = false
 
@@ -34,6 +38,37 @@ final class TelegramSettings: ObservableObject {
         enabled = defaults.bool(forKey: Self.enabledKey)
         chatId = defaults.string(forKey: Self.chatIdKey) ?? ""
         allowedUserIds = defaults.string(forKey: Self.allowedKey) ?? ""
+        remoteHosts = defaults.stringArray(forKey: Self.remoteHostsKey) ?? Self.migrateRemoteHosts(from: secrets, into: defaults)
+    }
+
+    private static func migrateRemoteHosts(from secrets: SecretStore, into defaults: UserDefaults) -> [String] {
+        guard let accounts = secrets.accounts() else { return [] }
+        let hosts = accounts.filter { $0.hasPrefix(vmPrefix) }.map { String($0.dropFirst(vmPrefix.count)) }.sorted()
+        defaults.set(hosts, forKey: remoteHostsKey)
+        return hosts
+    }
+
+    static func addable(known: [String], added: [String]) -> [String] {
+        known.filter { $0 != SessionKey.local && !added.contains($0) }
+    }
+
+    func addRemoteHost(_ host: String) {
+        guard !remoteHosts.contains(host) else { return }
+        remoteHosts = (remoteHosts + [host]).sorted()
+    }
+
+    func deployBridge(to host: String, engine: Engine) async -> BridgeResult {
+        guard let token = token(Self.vmAccount(host)) else { return BridgeResult(ok: false, word: "no-token") }
+        guard let chatId = chatID else { return BridgeResult(ok: false, word: "no-chat-id") }
+        guard !allowed.isEmpty else { return BridgeResult(ok: false, word: "no-allowed-ids") }
+        return await engine.bridgeSetup(host: host, payload: Data(BridgeConfig.lines(token: token, chatId: chatId, allowed: allowed).utf8))
+    }
+
+    func removeRemoteHost(_ host: String, engine: Engine) async -> BridgeResult {
+        removeToken(Self.vmAccount(host))
+        let result = await engine.bridgeUninstall(host: host)
+        if result.ok { remoteHosts.removeAll { $0 == host } }
+        return result
     }
 
     var chatID: Int64? {
@@ -154,7 +189,7 @@ enum TelegramCheckCommand {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
         guard let token = piped.isEmpty ? settings.token(account) : piped else {
-            print("No bot token saved for \(host ?? "This Mac").")
+            print("No bot token saved for \(host ?? "This Machine").")
             return 2
         }
         guard let chatId = settings.chatID else {

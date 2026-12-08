@@ -282,6 +282,17 @@ struct KeychainService {
         return String(data: data, encoding: .utf8)
     }
 
+    func accounts() -> [String]? {
+        let find: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name,
+                                     kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll]
+        var found: CFTypeRef?
+        switch SecItemCopyMatching(find as CFDictionary, &found) {
+        case errSecSuccess: return (found as? [[String: Any]] ?? []).compactMap { $0[kSecAttrAccount as String] as? String }
+        case errSecItemNotFound: return []
+        default: return nil
+        }
+    }
+
     @discardableResult
     func save(_ key: String, account: String) -> Bool {
         let data = Data(key.utf8)
