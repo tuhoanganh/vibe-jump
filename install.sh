@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # --skip-remote is accepted and ignored (install is local only; VMs are set up by vibe-jump --sync)
 
@@ -50,6 +50,23 @@ build_native_app() {
   echo "built and registered $APP (native menu bar app)"
 }
 
+install_local_files() {
+  mkdir -p "$HOME/.vibe-island/integrations"
+  cp iterm2.json "$HOME/.vibe-island/integrations/iterm2.json"
+  mkdir -p "$HOME/.config/vibe-jump" "$HOME/.local/share/vibe-jump/app"
+  # optional manual host list (hosts are normally discovered from Vibe Island itself)
+  [ -e "$HOME/.config/vibe-jump/hosts" ] || cp hosts.example "$HOME/.config/vibe-jump/hosts"
+  install -m 644 remote-setup.sh "$HOME/.local/share/vibe-jump/remote-setup.sh"
+  rm -rf "$HOME/.local/share/vibe-jump/app/Bridge"
+  cp -R app/Bridge "$HOME/.local/share/vibe-jump/app/Bridge"
+  rm -rf "$HOME/.local/share/vibe-jump/app/Bridge/__pycache__"
+  chmod 755 "$HOME/.local/share/vibe-jump/app/Bridge/vj-bridge-ctl"
+  echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSION=' remote-setup.sh | cut -d= -f2))"
+}
+
+# app/Tests/install-test.sh sources this file for install_local_files.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
 if build_native_app; then
   open "$APP"
 else
@@ -57,17 +74,7 @@ else
   build_applet_fallback
 fi
 
-mkdir -p "$HOME/.vibe-island/integrations"
-cp iterm2.json "$HOME/.vibe-island/integrations/iterm2.json"
-mkdir -p "$HOME/.config/vibe-jump" "$HOME/.local/share/vibe-jump"
-# optional manual host list (hosts are normally discovered from Vibe Island itself)
-[ -e "$HOME/.config/vibe-jump/hosts" ] || cp hosts.example "$HOME/.config/vibe-jump/hosts"
-install -m 644 remote-setup.sh "$HOME/.local/share/vibe-jump/remote-setup.sh"
-rm -rf "$HOME/.local/share/vibe-jump/app/Bridge"
-cp -R app/Bridge "$HOME/.local/share/vibe-jump/app/Bridge"
-rm -rf "$HOME/.local/share/vibe-jump/app/Bridge/__pycache__"
-chmod 755 "$HOME/.local/share/vibe-jump/app/Bridge/vj-bridge-ctl"
-echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSION=' remote-setup.sh | cut -d= -f2))"
+install_local_files
 
 # push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
 LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
