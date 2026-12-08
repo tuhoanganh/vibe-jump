@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=9
+VJ_VERSION=10
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -43,6 +43,11 @@ EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", No
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
           ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
           ("SubagentStop", None), ("TaskCreated", None), ("TaskCompleted", None)]
+BRIDGE_MARKER = "vibe-jump/bridge/"
+BRIDGE_CMD = r"""f="$HOME/.config/vibe-jump/bridge/vj-bridge-ctl"; if [ -x "$f" ]; then exec "$f" hook; fi; cat >/dev/null; exit 0"""
+BRIDGE_TIMEOUT = 5
+
+
 class Fail(Exception):
     pass
 
@@ -73,6 +78,35 @@ def is_current(s):
         v = ev.get(name)
         gs = [g for g in v if count(g) > 0] if isinstance(v, list) else []
         if len(gs) != 1 or gs[0] != desired(name, matcher):
+            return False
+    return True
+
+
+def bridge_ours(h):
+    return isinstance(h, dict) and isinstance(h.get("command"), str) and BRIDGE_MARKER in h["command"]
+
+
+def bridge_count(g):
+    hs = g.get("hooks") if isinstance(g, dict) else None
+    return sum(1 for h in hs if bridge_ours(h)) if isinstance(hs, list) else 0
+
+
+def bridge_desired(name, matcher):
+    g = {"matcher": matcher} if matcher else {}
+    g["hooks"] = [{"type": "command", "command": BRIDGE_CMD, "timeout": BRIDGE_TIMEOUT}]
+    return g
+
+
+def bridge_current(s):
+    ev = s.get("hooks")
+    if not isinstance(ev, dict):
+        return False
+    if sum(bridge_count(g) for v in ev.values() if isinstance(v, list) for g in v) != len(EVENTS):
+        return False
+    for name, matcher in EVENTS:
+        v = ev.get(name)
+        gs = [g for g in v if bridge_count(g) > 0] if isinstance(v, list) else []
+        if len(gs) != 1 or gs[0] != bridge_desired(name, matcher):
             return False
     return True
 
@@ -111,12 +145,63 @@ def uninstalling(s):
     return out
 
 
+def bridge_removing(s):
+    if "hooks" not in s:
+        return s
+    ev = s["hooks"]
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    removed = False
+    kept = {}
+    for name, groups in ev.items():
+        if not isinstance(groups, list):
+            kept[name] = groups
+            continue
+        keep, touched = [], False
+        for g in groups:
+            hs = g.get("hooks") if isinstance(g, dict) else None
+            if not (isinstance(hs, list) and any(bridge_ours(h) for h in hs)):
+                keep.append(g)
+                continue
+            touched = True
+            rest = [h for h in hs if not bridge_ours(h)]
+            if rest:
+                keep.append({**g, "hooks": rest})
+        if not touched:
+            kept[name] = groups
+            continue
+        removed = True
+        if keep:
+            kept[name] = keep
+    if not removed:
+        return s
+    out = {k: v for k, v in s.items() if k != "hooks"} if not kept else {**s, "hooks": kept}
+    return out
+
+
+def bridge_installing(s):
+    top = dict(bridge_removing(s))
+    ev = top.setdefault("hooks", {})
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    ev = dict(ev)
+    top["hooks"] = ev
+    for name, matcher in EVENTS:
+        if name in ev:
+            if not isinstance(ev[name], list):
+                raise Fail("hooks.%s is not an array" % name)
+            ev[name] = ev[name] + [bridge_desired(name, matcher)]
+        else:
+            ev[name] = [bridge_desired(name, matcher)]
+    return top
+
+
 def uninstalling_all(s):
-    return uninstalling(s)
+    return bridge_removing(uninstalling(s))
 
 
 def installing(s):
-    if is_current(s):
+    if is_current(s) and bridge_current(s):
         return s
     top = uninstalling(s)
     top = dict(top)
@@ -132,7 +217,7 @@ def installing(s):
             ev[name] = ev[name] + [desired(name, matcher)]
         else:
             ev[name] = [desired(name, matcher)]
-    return top
+    return bridge_installing(top)
 
 
 def stringify(o):
@@ -217,7 +302,8 @@ def apply(transform):
 
 
 try:
-    handler = {"install": installing, "uninstall": uninstalling_all}.get(sys.argv[1], uninstalling)
+    handler = {"install": installing, "uninstall": uninstalling_all,
+               "bridge-install": bridge_installing, "bridge-uninstall": bridge_removing}.get(sys.argv[1], uninstalling)
     changed = apply(handler)
     print("changed" if changed else "unchanged")
 except Fail as e:

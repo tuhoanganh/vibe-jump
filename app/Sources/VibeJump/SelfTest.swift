@@ -96,6 +96,7 @@ enum SelfTest {
         let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
         await checkSessions(engine, samplesDir: samplesDir)
         await checkHooks(samplesDir: samplesDir)
+        await checkBridgeGolden(samplesDir: samplesDir)
         await checkHookInstaller()
         await checkTunnels()
         await checkCards(engine)

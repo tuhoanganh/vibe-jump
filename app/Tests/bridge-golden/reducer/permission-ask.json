@@ -1,0 +1,154 @@
+{
+  "case" : "permission-ask",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "hook_event_name" : "UserPromptSubmit",
+        "permission_mode" : "default",
+        "prompt" : "Run the command pwd with the Bash tool, then reply with exactly PONG-A.",
+        "prompt_id" : "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+        "session_id" : "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "local-001-UserPromptSubmit.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PreToolUse",
+        "permission_mode" : "default",
+        "prompt_id" : "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+        "session_id" : "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+        "tool_input" : {
+          "command" : "rtk pwd",
+          "description" : "Print current working directory"
+        },
+        "tool_name" : "Bash",
+        "tool_use_id" : "toolu_01FG1uRV1cRuWCLtDG83XaqK",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "working",
+        "running" : 0,
+        "status" : "working",
+        "tasks" : null
+      },
+      "sample" : "local-002-PreToolUse.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PermissionRequest",
+        "permission_mode" : "default",
+        "permission_suggestions" : [
+          {
+            "behavior" : "allow",
+            "destination" : "localSettings",
+            "rules" : [
+              {
+                "ruleContent" : "rtk pwd *",
+                "toolName" : "Bash"
+              }
+            ],
+            "type" : "addRules"
+          }
+        ],
+        "prompt_id" : "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+        "session_id" : "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+        "tool_input" : {
+          "command" : "rtk pwd",
+          "description" : "Print current working directory"
+        },
+        "tool_name" : "Bash",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "needsPermission(Bash)",
+        "running" : 0,
+        "status" : "needs approval · Bash",
+        "tasks" : null
+      },
+      "sample" : "local-003-PermissionRequest.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "duration_ms" : 531,
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PostToolUse",
+        "permission_mode" : "default",
+        "prompt_id" : "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+        "session_id" : "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+        "tool_input" : {
+          "command" : "rtk pwd",
+          "description" : "Print current working directory"
+        },
+        "tool_name" : "Bash",
+        "tool_response" : {
+          "interrupted" : false,
+          "isImage" : false,
+          "noOutputExpected" : false,
+          "stderr" : "",
+          "stdout" : "/private/tmp/vj-s01-scratch"
+        },
+        "tool_use_id" : "toolu_01FG1uRV1cRuWCLtDG83XaqK",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "local-004-PostToolUse.json"
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "PONG-A",
+        "permission_mode" : "default",
+        "prompt_id" : "9ce28bf0-a1cb-4040-ac8c-7a36bdafcf7d",
+        "session_crons" : [
+
+        ],
+        "session_id" : "33f2544e-fb61-4cc9-811d-6f6f217ab16b",
+        "stop_hook_active" : false,
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/33f2544e-fb61-4cc9-811d-6f6f217ab16b.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      },
+      "sample" : "local-005-Stop.json"
+    }
+  ]
+}

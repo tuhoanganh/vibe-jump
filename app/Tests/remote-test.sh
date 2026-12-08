@@ -204,17 +204,23 @@ backups() { local -a b; b=( $1/.claude/settings.json.vibejump-*.bak(N) ); REPLY=
 # 1. fresh HOME
 newhome; h=$REPLY
 run_setup $h
-assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=9 tmux=" "hooks=changed" "statusline=changed"
+assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=10 tmux=" "hooks=changed" "statusline=changed"
 S="$h/.claude/settings.json"
 assert "1 settings.json is 0600" [ "$(fmode $S)" = 600 ]
 assert "1 15 of our groups, all exact" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
-assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 9 ]
+assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 10 ]
+assert "1 15 bridge groups, all exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
+bp=$(fx bcmd $S PermissionRequest)
+assert "1 PermissionRequest bridge group times out at 5" [ "$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["timeout"])' "$bp")" = 5 ]
+assert "1 PermissionRequest bridge command runs vj-bridge-ctl hook" has "$bp" "vj-bridge-ctl" "hook"
+assert "1 panel PermissionRequest group still times out at 86400" [ "$("$PY" -I -c 'import json,sys; gs=json.load(open(sys.argv[1]))["hooks"]["PermissionRequest"]; print([g["hooks"][0]["timeout"] for g in gs if "hook.curlrc" in g["hooks"][0]["command"]][0])' $S)" = 86400 ]
 sum1=$(sha $S); backups $h; nb1=$REPLY
 run_setup $h
 assert "1 second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 assert "1 settings.json bytes identical" [ "$(sha $S)" = "$sum1" ]
 assert "1 second run reports statusline=unchanged" has "$OUT" "statusline=unchanged"
 backups $h; assert "1 second run wrote no new backup" [ $REPLY -eq $nb1 ]
+assert "1 second run leaves bridge groups exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 
 # 2. apple-style fixture
 newhome; h=$REPLY; mkdir -p $h/.claude; S="$h/.claude/settings.json"
@@ -256,6 +262,7 @@ fx mk-v5 $S
 run_setup $h
 assert "4b v5 install is rewritten" has "$OUT" "hooks=changed"
 assert "4b all 15 now exact, PermissionRequest passes the reply through" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "4b all 15 bridge groups exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 run_setup $h
 assert "4b second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 
@@ -299,8 +306,9 @@ assert "8 statusline files removed" [ ! -e $h/.config/vibe-jump/statusline.sh -a
 assert "8 hook.curlrc removed" [ ! -e $h/.config/vibe-jump/hook.curlrc ]
 assert "8 .bashrc untouched" [ "$(sha $h/.bashrc)" = "$rc_sum" ]
 assert "8 .tmux.conf untouched" [ "$(sha $h/.tmux.conf)" = "$tm_sum" ]
-assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 9 ]
+assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 10 ]
 assert "8 no hooks left" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1])))' $S)" = "{}" ]
+assert "8 no bridge groups left" [ "$(fx bstats $S)" = "bridge=0 current=0 exact=0" ]
 run_setup $h --uninstall-hooks
 assert "8 second uninstall unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=skipped-no-helper" ]
 
@@ -309,7 +317,7 @@ newhome; h=$REPLY
 mkdir -p $T/nopy
 for tool in awk grep cat cp tail mkdir rm tr cut; do ln -sf "$(command -v $tool)" $T/nopy/$tool; done
 OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP" 2>&1)"; RC=$?
-assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=9 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
+assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=10 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
 # 10. tunnel VM-side command
@@ -527,7 +535,7 @@ assert "19 and exits 0" [ $TRC -eq 0 ]
 # 20. a failing statusline step does not fail setup
 newhome; h=$REPLY; mkdir -p $h/.config/vibe-jump/statusline.next
 run_setup $h
-assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=9" "hooks=changed" "statusline=failed-"
+assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=10" "hooks=changed" "statusline=failed-"
 assert "20 and exits 0" [ $RC -eq 0 ]
 assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
 
@@ -602,7 +610,7 @@ VJ_BRIDGE_CHAT_ID=-1001234567890
 VJ_BRIDGE_ALLOW=263847120"
 run_setup $h
 unset BRIDGE_ENV_TEXT
-assert "26 setup reports bridge=systemd" has "$OUT" "VJ_SETUP_OK version=9" "bridge=systemd"
+assert "26 setup reports bridge=systemd" has "$OUT" "VJ_SETUP_OK version=10" "bridge=systemd"
 assert "26 bridge dir is 0700" [ "$(fmode $d/bridge)" = 700 ]
 assert "26 bridge.env is 0600" [ "$(fmode $d/bridge/bridge.env)" = 600 ]
 assert "26 pyz is 0600" [ "$(fmode $d/bridge/vj-bridge.pyz)" = 600 ]
@@ -646,6 +654,21 @@ newhome; h=$REPLY; d=$h/.config/vibe-jump
 run_setup $h
 assert "29 pyz selftest prints ALL PASSED" [ "$("$PY" -I "$d/bridge/vj-bridge.pyz" selftest 2>&1 | tail -1)" = "ALL PASSED" ]
 
+# 30. the installed bridge command drains stdin without the ctl, then appends one record through it
+newhome; h=$REPLY; S=$h/.claude/settings.json
+run_setup $h
+BCMD="$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["command"])' "$(fx bcmd $S PermissionRequest)")"
+rm -f $h/.config/vibe-jump/bridge/vj-bridge-ctl
+out="$(print -r -- '{"hook_event_name":"Stop"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD")"; rc=$?
+assert "30 no ctl exits 0 and prints nothing" [ $rc -eq 0 -a -z "$out" ]
+mkdir -p $h/.config/vibe-jump/bridge
+printf '%s' "$BRIDGE_CTL_B64" | base64 -d > $h/.config/vibe-jump/bridge/vj-bridge-ctl
+chmod 700 $h/.config/vibe-jump/bridge/vj-bridge-ctl
+SP=$h/.config/vibe-jump/bridge/spool.jsonl
+print -r -- '{"hook_event_name":"Stop","session_id":"s1"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD"; rc=$?
+assert "30 ctl exits 0" [ $rc -eq 0 ]
+assert "30 spool holds exactly one record" [ "$("$PY" -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' $SP)" = 1 ]
+assert "30 record is the hook body for pane %3" [ "$("$PY" -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][0]; print(r["kind"], r["pane"], json.dumps(r["body"], sort_keys=True))' $SP)" = 'hook %3 {"hook_event_name": "Stop", "session_id": "s1"}' ]
 
 if (( fails )); then print "$fails FAILED"; exit 1; fi
 print "ALL PASSED"

@@ -2,9 +2,11 @@
 
 The lock is the single-instance boundary across systemd and cron. state.json is
 written before any ack or Telegram call leaves the process, so a crash replays
-from the last commit and never confirms past it. Until the bridge drives
-sessions, an accepted message gets a silent "Not yet" and a press gets
-"expired", sent straight through BotApi at most one call per REPLY_GAP_S.
+from the last commit and never confirms past it. The spool is read every
+SPOOL_TICK_S, and a commit happens only when the cursor or last_update_id moved.
+Until the bridge drives sessions, an accepted message gets a silent "Not yet"
+and a press gets "expired", sent straight through BotApi at most one call per
+REPLY_GAP_S.
 """
 from __future__ import annotations
 
@@ -19,13 +21,14 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import core as core_module
 import service
 import store
 import telegram
-from model import Command, Conflict, Drop, NetworkDown, Ok, Press, RetryAfter, Text, Update
+from model import Command, Conflict, Cursor, Drop, NetworkDown, Ok, Press, RetryAfter, Text, Update
+from spool import SpoolReader
 
-USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selftest"
-WAIT_S = 1.0
+USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selftest [golden-dir]"
 REPLY_GAP_S = 1.0
 REPLY_ATTEMPTS = 3
 
@@ -124,6 +127,15 @@ def run() -> int:
         log.event("state unreadable")
         saved = store.Saved()
 
+    reader = SpoolReader(bridge, log)
+    if not saved.spool_inode:
+        start = reader.initial()
+        saved.spool_inode = start.inode
+        saved.spool_offset = start.offset
+    core = core_module.Core.start(saved, log)
+    if core.dropped:
+        log.event("state sessions dropped", count=core.dropped)
+
     inbox: "queue.Queue[Update]" = queue.Queue()
     acks: "queue.Queue[int]" = queue.Queue()
     threading.excepthook = lambda args: os._exit(1)
@@ -142,7 +154,7 @@ def run() -> int:
 
     while not stopping.is_set():
         try:
-            pending = [inbox.get(timeout=WAIT_S)]
+            pending = [inbox.get(timeout=core_module.SPOOL_TICK_S)]
         except queue.Empty:
             pending = []
         while pending:
@@ -155,9 +167,9 @@ def run() -> int:
         changed = False
         sends = []
         for update in pending:
-            if update.update_id <= saved.last_update_id:
+            if update.update_id <= core.last_update_id:
                 continue
-            saved.last_update_id = update.update_id
+            core.last_update_id = update.update_id
             changed = True
             if isinstance(update.item, Drop):
                 drops[update.item.reason] = drops.get(update.item.reason, 0) + 1
@@ -165,12 +177,28 @@ def run() -> int:
             call = _reply(update.item, cfg.chat_id)
             if call is not None:
                 sends.append(call)
+        batch = reader.read(core.cursor)
+        if core.handle_spool(batch):
+            changed = True
         if changed:
+            saved = core.snapshot()
             _save_or_exit(state_path, saved, log)
+            if batch.at_eof:
+                rotated = reader.rotate_if_due(Cursor(saved.spool_inode, saved.spool_offset))
+                if rotated is not None:
+                    core.cursor = rotated
+                    saved.spool_inode = rotated.inode
+                    saved.spool_offset = rotated.offset
+                    _save_or_exit(state_path, saved, log)
         if pending:
-            acks.put(saved.last_update_id)
+            acks.put(core.last_update_id)
         for method, params in sends:
             replies.send(method, params)
+
+        stats = core.last_stats
+        if stats.records or stats.torn:
+            log.event("spool", records=stats.records, hooks=stats.hooks, skipped=stats.skipped,
+                      poison=stats.poison, phases=stats.phases, torn=stats.torn)
 
         beat = time.monotonic()
         if beat - last_beat >= 60:
@@ -206,7 +234,7 @@ def main(argv: list[str]) -> int:
         return 1 if word.startswith("failed-") else 0
     if command == "selftest":
         import selftest
-        return selftest.main()
+        return selftest.main(argv[1:])
     print(USAGE, file=sys.stderr)
     return 2
 

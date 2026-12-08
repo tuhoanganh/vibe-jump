@@ -3,7 +3,7 @@
     bridge.env      0600  remote-setup, from ssh stdin   token, chat id, allowlist, host label, icon color
     vj-bridge.pyz   0600  remote-setup                   the program (zipapp)
     vj-bridge-ctl   0700  remote-setup                   the spool's only writer (sh)
-    state.json      0600  the daemon                     last_update_id
+    state.json      0600  the daemon                     last_update_id, spool cursor, redacted sessions
     bridge.log      0600  SafeLog                        ids and counts, never prompt text or the token
     bridge.lock     0600  the daemon (flock)             single instance across systemd and cron
     linger-by-vj    0600  service.py                     present only if install turned linger on
@@ -21,7 +21,7 @@ import os
 import re
 import stat
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from model import Config
@@ -151,6 +151,9 @@ def load_env(path: Path) -> tuple[Config, str]:
 @dataclass
 class Saved:
     last_update_id: int = 0
+    spool_inode: int = 0
+    spool_offset: int = 0
+    sessions: dict[str, dict] = field(default_factory=dict)
 
 
 def _stored_int(value: object) -> int:
@@ -158,6 +161,14 @@ def _stored_int(value: object) -> int:
         raise StateError("corrupt")
     return value
 
+
+def _stored_dict(value: object, inner: type) -> dict:
+    if not isinstance(value, dict):
+        raise StateError("corrupt")
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, inner):
+            raise StateError("corrupt")
+    return value
 
 def load_state(path: Path) -> Saved:
     path = Path(path)
@@ -171,11 +182,28 @@ def load_state(path: Path) -> Saved:
         raise StateError("corrupt") from None
     if not isinstance(parsed, dict) or parsed.get("version") != 1:
         raise StateError("corrupt")
-    return Saved(last_update_id=_stored_int(parsed.get("last_update_id", 0)))
+    spool = parsed.get("spool", {})
+    if not isinstance(spool, dict):
+        raise StateError("corrupt")
+    return Saved(
+        last_update_id=_stored_int(parsed.get("last_update_id", 0)),
+        spool_inode=_stored_int(spool.get("inode", 0)),
+        spool_offset=_stored_int(spool.get("offset", 0)),
+        sessions=_stored_dict(parsed.get("sessions", {}), dict),
+    )
+
+
+def _ordered(mapping: dict) -> dict:
+    return {key: mapping[key] for key in sorted(mapping)}
 
 
 def save_state(path: Path, saved: Saved) -> None:
-    payload = {"version": 1, "last_update_id": saved.last_update_id}
+    payload = {
+        "version": 1,
+        "last_update_id": saved.last_update_id,
+        "spool": {"inode": saved.spool_inode, "offset": saved.spool_offset},
+        "sessions": _ordered(saved.sessions),
+    }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
 
 
