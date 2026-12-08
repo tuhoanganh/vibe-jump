@@ -3,7 +3,7 @@
     bridge.env      0600  remote-setup, from ssh stdin   token, chat id, allowlist, host label, icon color
     vj-bridge.pyz   0600  remote-setup                   the program (zipapp)
     vj-bridge-ctl   0700  remote-setup                   the spool's only writer (sh)
-    state.json      0600  the daemon                     last_update_id, spool cursor, redacted sessions
+    state.json      0600  the daemon                     last_update_id, spool cursor, redacted sessions, pins
     bridge.log      0600  SafeLog                        ids and counts, never prompt text or the token
     bridge.lock     0600  the daemon (flock)             single instance across systemd and cron
     linger-by-vj    0600  service.py                     present only if install turned linger on
@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from model import Config, SessionId, StatusMeta
+from model import Allowlist, Config, SessionId, StatusMeta
 
 BRIDGE_DIR = Path("~/.config/vibe-jump/bridge").expanduser()
 DEFAULT_API_BASE = "https://api.telegram.org"
@@ -32,6 +32,7 @@ DEFAULT_ICON_COLOR = 9367192
 TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$")
 SAFE_FIELD_RE = re.compile(r"^[A-Za-z0-9_@.%:+-]{1,64}$")
 API_BASE_RE = re.compile(r"^https?://[A-Za-z0-9_.:/-]+$")
+USERNAME_RE = re.compile(r"^@?([A-Za-z0-9_]{5,32})$")
 META_STEM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUPS = 2
@@ -118,20 +119,7 @@ def load_env(path: Path) -> tuple[Config, str]:
         raise ConfigError("bad-chat") from None
     if chat_id >= 0:
         raise ConfigError("bad-chat")
-    raw_allow = re.split(r"[,\s]+", values.get("VJ_BRIDGE_ALLOW", "").strip())
-    allow: set[int] = set()
-    for part in raw_allow:
-        if not part:
-            continue
-        try:
-            uid = int(part, 10)
-        except ValueError:
-            raise ConfigError("bad-allow") from None
-        if uid <= 0:
-            raise ConfigError("bad-allow")
-        allow.add(uid)
-    if not allow:
-        raise ConfigError("bad-allow")
+    allow = _parse_allow(values.get("VJ_BRIDGE_ALLOW", ""))
     try:
         icon_color = int(values.get("VJ_BRIDGE_ICON_COLOR") or str(DEFAULT_ICON_COLOR), 10)
     except ValueError:
@@ -142,11 +130,32 @@ def load_env(path: Path) -> tuple[Config, str]:
     config = Config(
         api_base=api_base,
         chat_id=chat_id,
-        allow=frozenset(allow),
+        allow=allow,
         host_label=values.get("VJ_BRIDGE_HOST_LABEL", ""),
         icon_color=icon_color,
     )
     return config, token
+
+
+def _parse_allow(raw: str) -> Allowlist:
+    ids: set[int] = set()
+    usernames: set[str] = set()
+    for part in re.split(r"[,\s]+", raw.strip()):
+        if not part:
+            continue
+        if re.fullmatch(r"[0-9]+", part):
+            uid = int(part, 10)
+            if uid <= 0:
+                raise ConfigError("bad-allow")
+            ids.add(uid)
+            continue
+        match = USERNAME_RE.fullmatch(part)
+        if match is None:
+            raise ConfigError("bad-allow")
+        usernames.add(match.group(1))
+    if not ids and not usernames:
+        raise ConfigError("bad-allow")
+    return Allowlist(frozenset(ids), frozenset(usernames))
 
 
 @dataclass
@@ -163,6 +172,7 @@ class Saved:
     tmux: dict[str, str] = field(default_factory=dict)
     notes: list[list] = field(default_factory=list)
     next_note: int = 1
+    pins: dict[str, int] = field(default_factory=dict)
 
 
 def _stored_int(value: object) -> int:
@@ -192,6 +202,16 @@ def _stored_names(value: object) -> dict[str, str]:
 def _stored_list(value: object) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
         raise StateError("corrupt")
+    return value
+
+
+def _stored_pins(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        raise StateError("corrupt")
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise StateError("corrupt")
+        _stored_int(item)
     return value
 
 
@@ -229,6 +249,7 @@ def load_state(path: Path) -> Saved:
         tmux=_stored_names(parsed.get("tmux", {})),
         notes=_stored_notes(parsed.get("notes", [])),
         next_note=_stored_int(parsed.get("next_note", 1)),
+        pins=_stored_pins(parsed.get("pins", {})),
     )
 
 
@@ -250,6 +271,7 @@ def save_state(path: Path, saved: Saved) -> None:
         "tmux": _ordered(saved.tmux),
         "notes": saved.notes,
         "next_note": saved.next_note,
+        "pins": _ordered(saved.pins),
     }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
 

@@ -25,11 +25,11 @@ import spool
 import store
 import telegram
 import topics
-from model import Command, CommandName, Config, Drop, DropReason, Press, Text
+from model import Allowlist, Command, CommandName, Config, Drop, DropReason, Pin, Pinned, Press, Text, Update
 
 TOKEN = "123456789:" + "a" * 32
 CHAT = -1001234567890
-ALLOW = frozenset({263847120, 263847121})
+ALLOW = Allowlist(frozenset({263847120, 263847121}), frozenset())
 ICON = 7322096
 
 
@@ -186,26 +186,126 @@ def _check_unit() -> None:
         raise AssertionError("no */5 line")
 
 
+def _item(raw: dict, cfg: Config) -> object:
+    item, pin = telegram.parse_update(raw, cfg, {})
+    _eq(pin, None)
+    return item
+
+
 def _check_parse() -> None:
     cfg = _cfg()
-    _eq(telegram.parse_update(_message(chat={"id": -100999}), cfg), Drop(DropReason.CHAT))
-    _eq(telegram.parse_update(_message(**{"from": {"id": 999}}), cfg), Drop(DropReason.SENDER))
-    _eq(telegram.parse_update(_message(text=""), cfg), Drop(DropReason.SERVICE))
-    _eq(telegram.parse_update(_message(text=None), cfg), Drop(DropReason.SERVICE))
-    _eq(telegram.parse_update({"update_id": 1, "edited_message": {}}, cfg), Drop(DropReason.KIND))
-    _eq(telegram.parse_update(_message(text="/status@otherbot"), cfg), Drop(DropReason.OTHER_BOT))
-    _eq(telegram.parse_update(_message(), cfg), Text(None, 10, None, "hello"))
-    _eq(telegram.parse_update(_message(text="/status", message_thread_id=7), cfg),
+    _eq(_item(_message(chat={"id": -100999}), cfg), Drop(DropReason.CHAT))
+    _eq(_item(_message(**{"from": {"id": 999}}), cfg), Drop(DropReason.SENDER))
+    _eq(_item(_message(text=""), cfg), Drop(DropReason.SERVICE))
+    _eq(_item(_message(text=None), cfg), Drop(DropReason.SERVICE))
+    _eq(_item({"update_id": 1, "edited_message": {}}, cfg), Drop(DropReason.KIND))
+    _eq(_item(_message(text="/status@otherbot"), cfg), Drop(DropReason.OTHER_BOT))
+    _eq(_item(_message(), cfg), Text(None, 10, None, "hello"))
+    _eq(_item(_message(text="/status", message_thread_id=7), cfg),
         Command(7, 10, CommandName.STATUS, ""))
-    _eq(telegram.parse_update(_message(text="/word now"), cfg), Text(None, 10, None, "/word now"))
+    _eq(_item(_message(text="/word now"), cfg), Text(None, 10, None, "/word now"))
     ok_cb = {"update_id": 1, "callback_query": {
         "id": "cb1", "from": {"id": 263847120},
         "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "perm:tok:2"}}
-    _eq(telegram.parse_update(ok_cb, cfg), Press("cb1", 5, "perm", "tok", 2))
+    _eq(_item(ok_cb, cfg), Press("cb1", 5, "perm", "tok", 2))
     bad_cb = {"update_id": 1, "callback_query": {
         "id": "cb1", "from": {"id": 263847120},
         "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "nope"}}
-    _eq(telegram.parse_update(bad_cb, cfg), Drop(DropReason.KIND))
+    _eq(_item(bad_cb, cfg), Drop(DropReason.KIND))
+
+
+OWNER = {"id": 263847120, "username": "TuHoang0"}
+OWNER_PIN = Pin("tuhoang0", 263847120)
+
+
+def _username_cfg(ids: frozenset = frozenset()) -> Config:
+    cfg = _cfg()
+    cfg.allow = Allowlist(ids, frozenset({"tuhoang0"}))
+    return cfg
+
+
+def _check_env_allow(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text(allow="263847120, @TuHoang0 tuhoang0,teammate_x"), 0o600)
+    cfg, _ = store.load_env(path)
+    _eq(cfg.allow, Allowlist(frozenset({263847120}), frozenset({"tuhoang0", "teammate_x"})))
+    store.write_file(path, _env_text(allow="@tuhoang0"), 0o600)
+    _eq(store.load_env(path)[0].allow, Allowlist(frozenset(), frozenset({"tuhoang0"})))
+    for bad in ("", " , ", "@abcd", "@tu-hoang", "-5", "0", "@" + "a" * 33, "263847120,@tuhoang0;x"):
+        store.write_file(path, _env_text(allow=bad), 0o600)
+        _raises(store.ConfigError, lambda: store.load_env(path), "bad-allow")
+
+
+def _check_pin_parse() -> None:
+    cfg = _username_cfg()
+    pinned = {"tuhoang0": 263847120}
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, message_thread_id=7), cfg, {}),
+        (Pinned(7, 10), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, text="/status"), cfg, {}), (Pinned(None, 10), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, text=""), cfg, {}), (Drop(DropReason.SERVICE), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), cfg, pinned), (Text(None, 10, None, "hello"), None))
+    impostor = {"id": 777, "username": "TUHOANG0"}
+    _eq(telegram.parse_update(_message(**{"from": impostor}), cfg, pinned), (Drop(DropReason.PIN_MISMATCH), None))
+    renamed = {"id": 263847120, "username": "someone_new"}
+    _eq(telegram.parse_update(_message(**{"from": renamed}), cfg, pinned), (Text(None, 10, None, "hello"), None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 263847120}}), cfg, pinned)[0], Text(None, 10, None, "hello"))
+    stranger = {"id": 42, "username": "stranger1"}
+    _eq(telegram.parse_update(_message(**{"from": stranger}), cfg, pinned), (Drop(DropReason.SENDER), None))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), _username_cfg(frozenset({263847120})), {}),
+        (Text(None, 10, None, "hello"), OWNER_PIN))
+    mixed_case = _cfg()
+    mixed_case.allow = Allowlist(frozenset(), frozenset({"TuHoang0"}))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), mixed_case, {}), (Pinned(None, 10), OWNER_PIN))
+    press = {"update_id": 1, "callback_query": {
+        "id": "cb1", "from": OWNER, "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "perm:tok:2"}}
+    _eq(telegram.parse_update(press, cfg, {}), (Drop(DropReason.SENDER), None))
+    _eq(telegram.parse_update(press, cfg, pinned), (Press("cb1", 5, "perm", "tok", 2), None))
+
+
+def _check_pin_batch() -> None:
+    def entry(update_id: int, sender: dict, text: str) -> dict:
+        return {"update_id": update_id, "message": {"message_id": update_id, "chat": {"id": CHAT},
+                                                    "from": sender, "text": text}}
+    before: dict[str, int] = {}
+    batch, after = telegram.parse_batch([entry(71, OWNER, "PIN-SENTINEL"),
+                                         entry(72, {"id": 777, "username": "tuhoang0"}, "IMPOSTOR-SENTINEL"),
+                                         entry(73, OWNER, "/status")], _username_cfg(), before)
+    _eq(batch, [Update(71, Pinned(None, 71), OWNER_PIN),
+                Update(72, Drop(DropReason.PIN_MISMATCH)),
+                Update(73, Command(None, 73, CommandName.STATUS, ""))])
+    _eq((before, after), ({}, {"tuhoang0": 263847120}))
+
+
+def _check_core_pin(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    effects = core.handle([Update(71, Pinned(None, 71), OWNER_PIN), Update(72, Drop(DropReason.PIN_MISMATCH))], 1000.0)
+    _eq((effects.commit, effects.acked), (True, 72))
+    notes = [op for op in effects.ops if isinstance(op, model.SendNote)]
+    _eq([(note.thread, note.html, note.silent) for note in notes], [(None, "Pinned, send it again", False)])
+    _eq(core.drops[DropReason.PIN_MISMATCH], 1)
+    _eq([fields for name, fields in log.events if name == "tg pin"], [{"user": "@tuhoang0", "id": 263847120}])
+    path = tmp / "pins-state.json"
+    store.save_state(path, core.snapshot())
+    saved = store.load_state(path)
+    _eq((saved.pins, saved.last_update_id), ({"tuhoang0": 263847120}, 72))
+    _eq(core_module.Core.start(saved).pins, {"tuhoang0": 263847120})
+    if "SENTINEL" in path.read_text():
+        raise AssertionError("message text reached state.json")
+    path.write_text('{"version":1,"pins":{"tuhoang0":"263847120"}}')
+    _raises(store.StateError, lambda: store.load_state(path))
+
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([Update(80, Pinned(42, 80), OWNER_PIN)], 1000.0)
+    note = next(op for op in effects.ops if isinstance(op, model.SendNote))
+    _eq((note.thread, note.html), (42, "Pinned, send it again"))
+
+
+def _check_pin_kept() -> None:
+    pins = {"tuhoang0": 263847120, "gone_name": 5}
+    _eq(Allowlist(frozenset(), frozenset({"tuhoang0"})).kept(pins), {"tuhoang0": 263847120})
+    _eq(Allowlist(frozenset({263847120}), frozenset()).kept(pins), {})
 
 
 def _record(kind: str, pane: str | None, body: dict) -> bytes:
@@ -1022,6 +1122,11 @@ def main(argv: list[str]) -> int:
             ("SafeLog writes safe fields and rejects free text", lambda: _check_log(tmp)),
             ("service unit and cron lines keep their invariants", _check_unit),
             ("parse_update enforces chat, sender, kind, and command rules", _check_parse),
+            ("load_env parses ids and @usernames and refuses a bad entry", lambda: _check_env_allow(tmp)),
+            ("a username pins on its first message and then admits only that id", _check_pin_parse),
+            ("a pin in a batch refuses an impostor later in the same batch", _check_pin_batch),
+            ("core commits a pin with its update and replies Pinned, send it again", lambda: _check_core_pin(tmp)),
+            ("a username removed from the allowlist loses its pin at start", _check_pin_kept),
             ("spool framing round-trips with seq at the brace", lambda: _check_spool_framing(tmp)),
             ("a torn line costs one line and the cursor advances", lambda: _check_spool_torn(tmp)),
             ("a partial trailing line waits", lambda: _check_spool_partial(tmp)),

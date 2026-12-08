@@ -21,7 +21,7 @@ import store
 import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
                    Drop, DropReason, EditStatus, Ended, EventKind, Live, MetaSeen, NotModified, Ok,
-                   OpResult, PaneId, PanesSeen, PostStatus, Press, Priority, RecordKind, Refused,
+                   OpResult, PaneId, PanesSeen, Pinned, PostStatus, Press, Priority, RecordKind, Refused,
                    ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text,
                    ThreadGone, TopicOp, TopicRecord, TopicView, Update)
 
@@ -86,6 +86,7 @@ class Core:
         self.drops = {reason: 0 for reason in DropReason}
         self.cursor = Cursor(saved.spool_inode, saved.spool_offset)
         self.last_update_id = saved.last_update_id
+        self.pins = dict(saved.pins)
         self.next_note = saved.next_note
         self.last_stats = Stats()
         self.dropped = 0
@@ -203,6 +204,7 @@ class Core:
             tmux=tmux,
             notes=notes,
             next_note=self.next_note,
+            pins=dict(self.pins),
         )
 
     def take_drops(self) -> dict:
@@ -283,9 +285,15 @@ class Core:
         if update.update_id <= self.last_update_id:
             return False
         self.last_update_id = update.update_id
+        if update.pin is not None:
+            self.pins[update.pin.username] = update.pin.user_id
+            self._log("tg pin", user=f"@{update.pin.username}", id=update.pin.user_id)
         item = update.item
         if isinstance(item, Drop):
             self.drops[item.reason] += 1
+            return True
+        if isinstance(item, Pinned):
+            self._on_pinned(item)
             return True
         if isinstance(item, (Text, Command)):
             self._on_inbound(item)
@@ -308,6 +316,16 @@ class Core:
             self._add_note(str(session_id), "This session has ended", False, Priority.NOTICE)
             return
         self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+
+    def _on_pinned(self, item: Pinned) -> None:
+        session_id = None
+        if item.thread is not None:
+            session_id, record = self._topic_by_thread(item.thread)
+            if record is None:
+                self.drops[DropReason.TOPIC] += 1
+                return
+        self._add_note(None if session_id is None else str(session_id), "Pinned, send it again", False,
+                       Priority.NOTICE)
 
     def _add_note(self, session_id: str | None, html: str, silent: bool, priority: Priority) -> None:
         note_id = self.next_note

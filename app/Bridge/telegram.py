@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import topics
 from model import (
+    Allowlist,
     AnswerPress,
     CloseReason,
     CloseTopic,
@@ -28,6 +29,8 @@ from model import (
     NotModified,
     Ok,
     OpResult,
+    Pin,
+    Pinned,
     PostStatus,
     Press,
     Priority,
@@ -138,22 +141,68 @@ def _user_id(container: object) -> int | None:
     return _int(container.get("id"))
 
 
-def parse_update(raw: dict, cfg: Config) -> object:
-    if "message" in raw:
-        return _parse_message(raw.get("message"), cfg)
-    if "callback_query" in raw:
-        return _parse_callback(raw.get("callback_query"), cfg)
-    return Drop(DropReason.KIND)
+@dataclass(frozen=True)
+class Allowed:
+    also_pin: Pin | None = None
 
 
-def _parse_message(message: object, cfg: Config) -> object:
-    if not isinstance(message, dict):
-        return Drop(DropReason.KIND)
-    if _user_id(message.get("chat")) != cfg.chat_id:
-        return Drop(DropReason.CHAT)
-    sender = _user_id(message.get("from"))
-    if sender is None or sender not in cfg.allow:
+@dataclass(frozen=True)
+class Pinning:
+    pin: Pin
+
+
+def admit(allow: Allowlist, sender: object, pins: dict[str, int]) -> Allowed | Pinning | Drop:
+    user_id = _user_id(sender)
+    if user_id is None:
         return Drop(DropReason.SENDER)
+    raw_name = sender.get("username")
+    held = raw_name.lower() if isinstance(raw_name, str) and raw_name.lower() in allow.usernames else None
+    claim = Pin(held, user_id) if held is not None and held not in pins else None
+    if user_id in allow.ids or any(pins.get(name) == user_id for name in allow.usernames):
+        return Allowed(claim)
+    if claim is not None:
+        return Pinning(claim)
+    return Drop(DropReason.SENDER if held is None else DropReason.PIN_MISMATCH)
+
+
+def parse_update(raw: dict, cfg: Config, pins: dict[str, int]) -> tuple[object, Pin | None]:
+    if "message" in raw:
+        return _parse_message(raw.get("message"), cfg, pins)
+    if "callback_query" in raw:
+        return _parse_callback(raw.get("callback_query"), cfg, pins), None
+    return Drop(DropReason.KIND), None
+
+
+def parse_batch(entries: list, cfg: Config, pins: dict[str, int]) -> tuple[list[Update], dict[str, int]]:
+    out = []
+    pins = dict(pins)
+    for entry in entries:
+        if not isinstance(entry, dict) or _int(entry.get("update_id")) is None:
+            continue
+        item, pin = parse_update(entry, cfg, pins)
+        if pin is not None:
+            pins[pin.username] = pin.user_id
+        out.append(Update(entry["update_id"], item, pin))
+    return out, pins
+
+
+def _parse_message(message: object, cfg: Config, pins: dict[str, int]) -> tuple[object, Pin | None]:
+    if not isinstance(message, dict):
+        return Drop(DropReason.KIND), None
+    if _user_id(message.get("chat")) != cfg.chat_id:
+        return Drop(DropReason.CHAT), None
+    admission = admit(cfg.allow, message.get("from"), pins)
+    if isinstance(admission, Drop):
+        return admission, None
+    item = _parse_admitted(message, cfg)
+    if isinstance(admission, Allowed):
+        return item, admission.also_pin
+    if isinstance(item, Drop):
+        return item, admission.pin
+    return Pinned(item.thread, item.message_id), admission.pin
+
+
+def _parse_admitted(message: dict, cfg: Config) -> object:
     message_id = _int(message.get("message_id"))
     if message_id is None:
         return Drop(DropReason.KIND)
@@ -179,7 +228,7 @@ def _parse_message(message: object, cfg: Config) -> object:
     return Text(thread, message_id, reply_to, text)
 
 
-def _parse_callback(query: object, cfg: Config) -> object:
+def _parse_callback(query: object, cfg: Config, pins: dict[str, int]) -> object:
     if not isinstance(query, dict):
         return Drop(DropReason.KIND)
     message = query.get("message")
@@ -187,8 +236,10 @@ def _parse_callback(query: object, cfg: Config) -> object:
         return Drop(DropReason.KIND)
     if _user_id(message.get("chat")) != cfg.chat_id:
         return Drop(DropReason.CHAT)
-    sender = _user_id(query.get("from"))
-    if sender is None or sender not in cfg.allow:
+    admission = admit(cfg.allow, query.get("from"), pins)
+    if isinstance(admission, Drop):
+        return admission
+    if isinstance(admission, Pinning):
         return Drop(DropReason.SENDER)
     message_id = _int(message.get("message_id"))
     callback_id = query.get("id")
@@ -445,13 +496,14 @@ class Sender:
 
 class Poller:
     def __init__(self, api: BotApi, cfg: Config, committed: int, acks: "queue.Queue[int]",
-                 inbox: "queue.Queue[Update]", log=None) -> None:
+                 inbox: "queue.Queue[Update]", log=None, pins: dict[str, int] | None = None) -> None:
         self._api = api
         self._cfg = cfg
         self._committed = committed
         self._acks = acks
         self._inbox = inbox
         self._log = log
+        self._pins_ahead_of_core = dict(pins or {})
 
     def run(self) -> None:
         backoff = 0
@@ -487,16 +539,12 @@ class Poller:
             if not updates:
                 time.sleep(IDLE_POLL_S)
                 continue
-            ids = []
-            for entry in updates:
-                if not isinstance(entry, dict) or _int(entry.get("update_id")) is None:
-                    continue
-                update_id = entry["update_id"]
-                ids.append(update_id)
-                self._inbox.put(Update(update_id, parse_update(entry, self._cfg)))
-            if not ids:
+            batch, self._pins_ahead_of_core = parse_batch(updates, self._cfg, self._pins_ahead_of_core)
+            if not batch:
                 continue
-            max_id = max(ids)
+            for update in batch:
+                self._inbox.put(update)
+            max_id = max(update.update_id for update in batch)
             while True:
                 acked = self._acks.get()
                 if acked >= max_id:

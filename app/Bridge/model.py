@@ -13,11 +13,31 @@ from enum import IntEnum
 from typing import NewType, Union
 
 
+@dataclass(frozen=True)
+class Allowlist:
+    """The Bot API cannot look up an id from a username."""
+    ids: frozenset[int]
+    usernames: frozenset[str]
+
+    def __post_init__(self) -> None:
+        # Telegram usernames are case-insensitive.
+        object.__setattr__(self, "usernames", frozenset(name.lower() for name in self.usernames))
+
+    def kept(self, pins: dict[str, int]) -> dict[str, int]:
+        return {name: uid for name, uid in pins.items() if name in self.usernames}
+
+
+@dataclass(frozen=True)
+class Pin:
+    username: str
+    user_id: int
+
+
 @dataclass
 class Config:
     api_base: str
     chat_id: int
-    allow: frozenset[int]
+    allow: Allowlist
     host_label: str
     icon_color: int
     bot_username: str = ""
@@ -69,6 +89,7 @@ class DropReason(enum.Enum):
     KIND = "kind"
     SERVICE = "service"
     OTHER_BOT = "other-bot"
+    PIN_MISMATCH = "pin-mismatch"
 
 
 class CommandName(enum.Enum):
@@ -109,17 +130,24 @@ class Press:
 
 
 @dataclass(frozen=True)
+class Pinned:
+    thread: int | None
+    message_id: int
+
+
+@dataclass(frozen=True)
 class Drop:
     reason: DropReason
 
 
-Inbound = Union[Text, Command, Press, Drop]
+Inbound = Union[Text, Command, Press, Pinned, Drop]
 
 
 @dataclass(frozen=True)
 class Update:
     update_id: int
     item: Inbound
+    pin: Pin | None = None
 
 
 SessionId = NewType("SessionId", str)      # Claude session_id, stable across --resume
