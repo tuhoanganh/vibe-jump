@@ -90,6 +90,7 @@ extension SelfTest {
         checkTelegramTopics()
         await checkBridgeNotify()
         await checkRuntimeReadiness()
+        await checkTelegramPins()
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],
@@ -156,9 +157,9 @@ extension SelfTest {
     private static func inbound(_ update: String, forceReply: Int? = nil,
                                ownsTopic: ((Int?) -> Bool)? = nil) -> TelegramInbound? {
         guard let first = updates("[\(update)]").first else { return nil }
-        return TelegramInboundParser.parse(first, chatId: -1005617049053, allowed: [263847120],
-                                           botUsername: "jarvis_circle_bot",
-                                           forceReplyMessageId: forceReply, ownsTopic: ownsTopic)
+        return TelegramInboundParser.parse(first, chatId: -1005617049053, allowlist: TelegramAllowlist([.id(263847120)]),
+                                           pins: [:], botUsername: "jarvis_circle_bot",
+                                           forceReplyMessageId: forceReply, ownsTopic: ownsTopic).inbound
     }
 
     private static func checkTelegramInbound() {
@@ -243,8 +244,9 @@ extension SelfTest {
 
         let reloaded = TelegramSettings(defaults: defaults, secrets: secrets)
         check("Telegram settings round-trip through UserDefaults",
-              reloaded.enabled && reloaded.chatId == "-1005617049053" && reloaded.allowed == [263847120, 42],
-              "\(reloaded.enabled) \(reloaded.chatId) \(reloaded.allowed)")
+              reloaded.enabled && reloaded.chatId == "-1005617049053"
+                && reloaded.allowlist == TelegramAllowlist([.id(263847120), .id(42)]),
+              "\(reloaded.enabled) \(reloaded.chatId) \(reloaded.allowlist)")
         check("the group chat id parses as a negative id", reloaded.chatID == -1005617049053)
 
         check("a bot token saves to the secret store", settings.saveToken(" \(token)\n", account: TelegramSettings.macAccount))
@@ -275,9 +277,10 @@ extension SelfTest {
         check("removing a Keychain token leaves nothing behind",
               onKeychain.removeToken(TelegramSettings.macAccount) && !onKeychain.hasToken(TelegramSettings.macAccount))
 
-        let bridgeLines = BridgeConfig.lines(token: token, chatId: -1005617049053, allowed: [263847120, 42])
+        let bridgeLines = BridgeConfig.lines(token: token, chatId: -1005617049053,
+                                             allowlist: TelegramAllowlist(parsing: "263847120, 42, @TuHoang0"))
         check("bridge-config emits the lines vibe-jump --bridge-setup reads",
-              bridgeLines == "TG_TOKEN=\(token)\nTG_CHAT_ID=-1005617049053\nTG_ALLOW=263847120,42\n", bridgeLines)
+              bridgeLines == "TG_TOKEN=\(token)\nTG_CHAT_ID=-1005617049053\nTG_ALLOW=263847120,42,@tuhoang0\n", bridgeLines)
         check("bridge-config leaves the token out of UserDefaults", !defaultsDescribes(defaults, token))
     }
 
@@ -293,12 +296,13 @@ extension SelfTest {
         check("a missing chat id is named next", settings.readiness(token: token) == .idle(.noChat))
         settings.chatId = "-1005617049053"
         check("an empty allowlist keeps the bridge idle", settings.readiness(token: token) == .idle(.noAllowedUsers))
-        settings.allowedUserIds = "owner, ;"
-        check("an allowlist with no number is still empty", settings.readiness(token: token) == .idle(.noAllowedUsers))
+        settings.allowedUserIds = "own, ;"
+        check("an allowlist with no valid entry is still empty", settings.readiness(token: token) == .idle(.noAllowedUsers))
         for typed in ["263847120", " 263847120 ", "263847120,", "263847120, 42", "263847120 42", "263847120,42"] {
             settings.allowedUserIds = typed
             check("the allowed ids '\(typed)' make the bridge ready",
-                  settings.allowed.first == 263847120 && settings.readiness(token: token) == .ready, "\(settings.allowed)")
+                  settings.allowlist.entries.first == .id(263847120) && settings.readiness(token: token) == .ready,
+                  "\(settings.allowlist)")
         }
         settings.enabled = false
         check("Test connection's gap ignores the switch",

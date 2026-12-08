@@ -24,6 +24,7 @@ final class TelegramSettings: ObservableObject {
 
     let defaults: UserDefaults
     let secrets: SecretStore
+    private var pinsFile: URL?
 
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Self.enabledKey) } }
     @Published var chatId: String { didSet { defaults.set(chatId, forKey: Self.chatIdKey) } }
@@ -31,6 +32,7 @@ final class TelegramSettings: ObservableObject {
     @Published private(set) var remoteHosts: [String] { didSet { defaults.set(remoteHosts, forKey: Self.remoteHostsKey) } }
     /// Set when Telegram answers 409; the poller stays stopped until relaunch.
     @Published var pollConflict = false
+    @Published private(set) var pins: [String: Int64] = [:] { didSet { if pins != oldValue { savePins() } } }
 
     init(defaults: UserDefaults, secrets: SecretStore) {
         self.defaults = defaults
@@ -60,8 +62,8 @@ final class TelegramSettings: ObservableObject {
     func deployBridge(to host: String, engine: Engine) async -> BridgeResult {
         guard let token = token(Self.vmAccount(host)) else { return BridgeResult(ok: false, word: "no-token") }
         guard let chatId = chatID else { return BridgeResult(ok: false, word: "no-chat-id") }
-        guard !allowed.isEmpty else { return BridgeResult(ok: false, word: "no-allowed-ids") }
-        return await engine.bridgeSetup(host: host, payload: Data(BridgeConfig.lines(token: token, chatId: chatId, allowed: allowed).utf8))
+        guard !allowlist.isEmpty else { return BridgeResult(ok: false, word: "no-allowed-ids") }
+        return await engine.bridgeSetup(host: host, payload: Data(BridgeConfig.lines(token: token, chatId: chatId, allowlist: allowlist).utf8))
     }
 
     func removeRemoteHost(_ host: String, engine: Engine) async -> BridgeResult {
@@ -75,14 +77,27 @@ final class TelegramSettings: ObservableObject {
         Int64(chatId.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    var allowed: [Int64] {
-        allowedUserIds.split(whereSeparator: { $0 == "," || $0.isWhitespace }).compactMap { Int64($0) }
+    var allowlist: TelegramAllowlist { TelegramAllowlist(parsing: allowedUserIds) }
+
+    func storePins(in supportDir: URL) {
+        let file = supportDir.appendingPathComponent(TelegramPinFile.fileName)
+        pinsFile = file
+        pins = TelegramPinFile.load(file)
+    }
+
+    func pin(_ pin: TelegramPin) { pins[pin.username] = pin.userId }
+
+    func repin(_ username: String) { pins[username] = nil }
+
+    private func savePins() {
+        guard let pinsFile else { return }
+        do { try TelegramPinFile.save(pins, to: pinsFile) } catch { AppLog.write("tg pins write failed") }
     }
 
     func gap(token: String?) -> TelegramGap? {
         if token == nil { return .noToken }
         if chatID == nil { return .noChat }
-        if allowed.isEmpty { return .noAllowedUsers }
+        if allowlist.isEmpty { return .noAllowedUsers }
         return nil
     }
 
@@ -244,8 +259,8 @@ enum TelegramCheckCommand {
 /// The token goes through a pipe, never an argv, a temp file, or the log.
 @MainActor
 enum BridgeConfig {
-    static func lines(token: String, chatId: Int64, allowed: [Int64]) -> String {
-        "TG_TOKEN=\(token)\nTG_CHAT_ID=\(chatId)\nTG_ALLOW=\(allowed.map(String.init).joined(separator: ","))\n"
+    static func lines(token: String, chatId: Int64, allowlist: TelegramAllowlist) -> String {
+        "TG_TOKEN=\(token)\nTG_CHAT_ID=\(chatId)\nTG_ALLOW=\(allowlist.wire)\n"
     }
 
     static func run(host: String, defaults: UserDefaults) -> Int32 {
@@ -258,16 +273,16 @@ enum BridgeConfig {
             FileHandle.standardError.write(Data("error: no group chat id saved\n".utf8))
             return 2
         }
-        let allowed = settings.allowed
-        guard !allowed.isEmpty else {
-            FileHandle.standardError.write(Data("error: no allowed user ids saved\n".utf8))
+        let allowlist = settings.allowlist
+        guard !allowlist.isEmpty else {
+            FileHandle.standardError.write(Data("error: no allowed users saved\n".utf8))
             return 2
         }
         guard isatty(STDOUT_FILENO) == 0 else {
             FileHandle.standardError.write(Data("error: pipe this into vibe-jump --bridge-setup <host>, never a terminal\n".utf8))
             return 2
         }
-        FileHandle.standardOutput.write(Data(lines(token: token, chatId: chatId, allowed: allowed).utf8))
+        FileHandle.standardOutput.write(Data(lines(token: token, chatId: chatId, allowlist: allowlist).utf8))
         return 0
     }
 }

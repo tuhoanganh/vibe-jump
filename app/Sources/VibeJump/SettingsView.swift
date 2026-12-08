@@ -264,13 +264,21 @@ struct SettingsView: View {
             Section {
                 Toggle("Turn on the Telegram bridge", isOn: $telegram.enabled)
                 TextField("Group chat id", text: $telegram.chatId)
-                TextField("Allowed user ids", text: $telegram.allowedUserIds)
+                TextField("Allowed users", text: $telegram.allowedUserIds, prompt: Text("123456789, @username"))
+                let usernames = telegram.allowlist.usernames
+                ForEach(usernames, id: \.self) { name in
+                    PinRow(name: name, userId: telegram.pins[name]) { telegram.repin(name) }
+                }
+                if !usernames.isEmpty {
+                    Text("Telegram cannot look up a username's id, so each bot pins an @username to its first sender.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.macAccount)) {
                     Label(gap.warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.red)
                 }
             } footer: {
-                Text("Every bot obeys only these user ids, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
+                Text("Every bot obeys only these users: user ids or @usernames, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -491,6 +499,28 @@ struct SettingsView: View {
             hookError = "Hook change failed: \(error)"
         }
         refreshHookStatus()
+    }
+}
+
+private struct PinRow: View {
+    let name: String
+    let userId: Int64?
+    let repin: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.two) {
+            if let userId {
+                Text("@\(name) → \(String(userId))").textSelection(.enabled)
+                Spacer()
+                Button("Re-pin", action: repin)
+                    .help("Forget this id. The next message from @\(name) pins it again.")
+            } else {
+                Text("@\(name)")
+                Text("waiting for a message").foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .font(.caption)
     }
 }
 

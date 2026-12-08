@@ -137,6 +137,52 @@ grep '"method":"getUpdates"' "$STUBLOG" | grep -q '"status":409' && pass "the 40
 same "a 409 sends nothing" "$(grep -c '"method":"sendMessage"' "$STUBLOG")" "0"
 
 : > "$MODE"
+SUPPORT_PIN="$T/support-pin"
+LOG_PIN="$T/pin.log"
+mkdir -p "$SUPPORT_PIN"
+defaults write $DOMAIN telegram.allowedUserIds -string "@TuHoang0"
+cat > "$T/pin-updates.json" <<'JSON'
+[
+ {"update_id":920001,"message":{"message_id":41,"chat":{"id":-1005617049053,"type":"supergroup"},"from":{"id":263847120,"username":"tuhoang0"},"text":"PIN-FIRST-SENTINEL"}},
+ {"update_id":920002,"message":{"message_id":42,"chat":{"id":-1005617049053},"from":{"id":263847120,"username":"tuhoang0"},"text":"/list"}},
+ {"update_id":920003,"message":{"message_id":43,"chat":{"id":-1005617049053},"from":{"id":777000777,"username":"TuHoang0"},"text":"PIN-IMPOSTOR-SENTINEL"}}
+]
+JSON
+cat > "$T/pin-updates2.json" <<'JSON'
+[
+ {"update_id":920010,"message":{"message_id":51,"chat":{"id":-1005617049053},"from":{"id":263847120,"username":"renamed_owner"},"text":"PIN-RENAMED-SENTINEL"}},
+ {"update_id":920011,"message":{"message_id":52,"chat":{"id":-1005617049053},"from":{"id":777000777,"username":"tuhoang0"},"text":"PIN-IMPOSTOR-SENTINEL"}}
+]
+JSON
+pin_poll() {
+  print -r -- "$TOKEN" | VIBE_JUMP_SUPPORT_DIR="$SUPPORT_PIN" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" \
+    VIBE_JUMP_LOG="$LOG_PIN" "$BIN" --telegram-poll-once >"$1" 2>&1
+}
+send_lens() {
+  python3 -I -c 'import json,sys
+print(" ".join(str(e["text_len"]) for e in map(json.loads, open(sys.argv[1])) if e.get("method")=="sendMessage"))' "$STUBLOG"
+}
+
+start_stub "$T/pin-updates.json" || { print "FAIL stub did not start"; exit 1; }
+pin_poll "$T/pin1.out"; RCP1=$?
+same "a username-only allowlist polls" "$RCP1" "0"
+same "the first message pins, the owner's next is accepted, the impostor is dropped" \
+  "$(grep -o 'accepted=[0-9]* dropped=[0-9]*' "$T/pin1.out")" "accepted=2 dropped=1"
+same "Pinned, send it again goes first, then Not yet" "$(send_lens)" "21 7"
+has "the pin is logged with its id" "$LOG_PIN" "tg pin user=@tuhoang0 id=263847120"
+has "the impostor is dropped as a pin mismatch" "$LOG_PIN" "tg drop reason=pin-mismatch"
+has "the pin is saved in the support folder" "$SUPPORT_PIN/telegram-pins.json" '"tuhoang0":263847120'
+same "the pin file is 0600" "$(stat -f '%Lp' "$SUPPORT_PIN/telegram-pins.json")" "600"
+
+start_stub "$T/pin-updates2.json" || { print "FAIL stub did not start"; exit 1; }
+pin_poll "$T/pin2.out"; RCP2=$?
+same "after a restart the renamed owner is accepted and the impostor dropped" \
+  "$RCP2 $(grep -o 'accepted=[0-9]* dropped=[0-9]*' "$T/pin2.out")" "0 accepted=1 dropped=1"
+same "the renamed owner gets Not yet, not a second pin" "$(send_lens)" "7"
+same "both impostor messages are logged as pin mismatches" "$(grep -c 'tg drop reason=pin-mismatch' "$LOG_PIN")" "2"
+same "the pin is logged once" "$(grep -c 'tg pin ' "$LOG_PIN")" "1"
+hasnt "no message text is logged" "$LOG_PIN" "SENTINEL"
+defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
 print -r -- '[]' > "$T/empty.json"
 mkdir -p "$SUPPORT2"
 start_stub "$T/empty.json" || { print "FAIL stub did not start"; exit 1; }
@@ -295,7 +341,8 @@ hasnt "the finished id is not dropped as a stranger" "$LOG3" "tg drop reason=sen
 print -r -- '[]' > "$T/idle-updates.json"
 same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
 
-if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" 2>/dev/null; then
+if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" \
+     "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

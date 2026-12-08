@@ -14,7 +14,7 @@ enum SettingsRender {
     /// `omniRoute` answers the usage fetch, so the Usage pane shows accounts; without it the pane is not set up.
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
                      accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
-                     connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil,
+                     connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil, telegramPins: [TelegramPin] = [],
                      step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
@@ -22,6 +22,7 @@ enum SettingsRender {
         let router = RouterUsagePoller(defaults: defaults, readKey: { _ in omniRoute == nil ? nil : "render-key" },
                                        fetch: { _ in (200, omniRoute ?? Data()) }, onReport: { store.applyRouterReport($0) })
         let telegram = TelegramSettings(defaults: defaults, secrets: telegramSecrets ?? EphemeralSecrets())
+        telegramPins.forEach(telegram.pin)
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
                          defaults: defaults, router: router, telegram: telegram,
@@ -166,7 +167,7 @@ extension SelfTest {
         check("the allowed-ids field saves each keystroke while it has focus",
               saved.first == "2" && saved.last == "263847120, 42" && field.currentEditor() != nil, "\(saved)")
         check("a typed id with a comma and a space parses",
-              TelegramSettings(defaults: defaults, secrets: secrets).allowed == [263847120, 42])
+              TelegramSettings(defaults: defaults, secrets: secrets).allowlist == TelegramAllowlist([.id(263847120), .id(42)]))
     }
 
     static func renderSettings(into directory: String) async -> Int32 {
@@ -214,6 +215,14 @@ extension SelfTest {
            let data = shot.frame.representation(using: .png, properties: [:]) {
             try? data.write(to: dir.appendingPathComponent("render-settings-telegram-no-allowed.png"))
             print("wrote render-settings-telegram-no-allowed.png")
+        }
+
+        defaults.set("263847120, @tuhoang0, @teammate_x", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [], telegramSecrets: telegramSecrets,
+                                                telegramPins: [TelegramPin(username: "tuhoang0", userId: 263847120)]),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-pins.png"))
+            print("wrote render-settings-telegram-pins.png")
         }
 
         SettingsPane.shortcuts.store(in: defaults)

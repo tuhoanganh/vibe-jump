@@ -591,6 +591,7 @@ final class TelegramRuntime {
         self.tokenOverride = tokenOverride
         self.notifier = notifier
         self.log = log
+        settings.storePins(in: supportDir)
     }
 
     var readiness: TelegramReadiness { settings.readiness(token: token()) }
@@ -629,6 +630,7 @@ final class TelegramRuntime {
                 guard let self else { return }
                 await MainActor.run { self.settings.pollConflict = true }
             },
+            onPin: { [settings] pin in await MainActor.run { settings.pin(pin) } },
             ownsTopic: { [threads] thread in threads.contains(thread) })
         self.poller = poller
         poller.start()
@@ -685,7 +687,8 @@ final class TelegramRuntime {
         }
         guard let connection else { return nil }
         return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,
-                           settings: TelegramPollSettings(token: token, chatId: chatId, allowed: settings.allowed, base: base))
+                           settings: TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
+                                                          pins: settings.pins, base: base))
     }
 
     private func token() -> String? {
