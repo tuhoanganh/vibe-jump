@@ -25,6 +25,9 @@ final class TelegramSettings: ObservableObject {
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: Self.enabledKey) } }
     @Published var chatId: String { didSet { defaults.set(chatId, forKey: Self.chatIdKey) } }
     @Published var allowedUserIds: String { didSet { defaults.set(allowedUserIds, forKey: Self.allowedKey) } }
+    /// Set when Telegram answers 409; the poller stays stopped until relaunch.
+    @Published var pollConflict = false
+
     init(defaults: UserDefaults, secrets: SecretStore) {
         self.defaults = defaults
         self.secrets = secrets

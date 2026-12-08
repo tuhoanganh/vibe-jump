@@ -78,6 +78,17 @@ struct TelegramClient: Sendable {
         }
     }
 
+    func raw(_ method: String, body: Data = Data("{}".utf8),
+             timeout: TimeInterval? = nil) async -> (status: Int, data: Data)? {
+        let request = Self.request(base: base, token: token, method: method, body: body,
+                                   timeout: timeout ?? self.timeout)
+        do {
+            return try await transport(request)
+        } catch {
+            return nil
+        }
+    }
+
     /// A call whose result object the caller reads, for getMe, getChat, and getChatMember.
     func reply(_ method: String, body: Data = Data("{}".utf8), timeout: TimeInterval? = nil) async -> TelegramProbe {
         let request = Self.request(base: base, token: token, method: method, body: body, timeout: timeout ?? self.timeout)

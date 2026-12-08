@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self?.store.applyRouterReport(report)
     }
     private lazy var telegramSettings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
+    private var telegramPoller: TelegramPoller?
     private let sounds = SoundPlayer()
     private var stateObserver: AnyCancellable?
     private var lastClose = Date.distantPast
@@ -103,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         sounds.preload(AttentionTrigger.allCases.compactMap { policy[$0].sound })
         startHookServer()
         HookInstaller.upgradeIfStale(supportDir: supportDir, isTestInstance: Self.supportDirOverride != nil)
+        startTelegram()
 
         let args = CommandLine.arguments
         let snapshotPath = args.firstIndex(of: "--event-log-snapshot").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
@@ -431,6 +433,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return true
     }
 
+    private func startTelegram() {
+        let poller = TelegramPoller(
+            provider: { [weak self] in
+                guard let self, let bot = await self.telegramBot() else { return nil }
+                return bot
+            },
+            offsetURL: supportDir.appendingPathComponent("telegram-offset"),
+            log: { AppLog.write($0) },
+            onConflict: { [weak self] in
+                guard let self else { return }
+                await MainActor.run { self.telegramSettings.pollConflict = true }
+            })
+        telegramPoller = poller
+        poller.start()
+    }
+
+    private func telegramBot() async -> (settings: TelegramPollSettings, client: TelegramClient,
+                                         queue: TelegramBotQueue, username: String)? {
+        guard telegramSettings.enabled, let token = telegramSettings.token(TelegramSettings.macAccount),
+              let chatId = telegramSettings.chatID, !telegramSettings.allowed.isEmpty,
+              let base = TelegramAPI.baseURL(setting: nil) else { return nil }
+        let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
+        let username = await TelegramPoller.username(client)
+        let settings = TelegramPollSettings(token: token, chatId: chatId,
+                                            allowed: telegramSettings.allowed, base: base)
+        return (settings, client, TelegramBotQueue(client: client), username)
+    }
+
     private func startHookServer() {
         do { launchHookServer(try HookServerConfig.loadOrCreate(in: supportDir)) } catch {
             AppLog.write("hook server config failed: \(error)")
@@ -492,6 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        telegramPoller?.stop()
         tunnelManager.stopAll()
         hookServer?.stop()
         if wroteCurlConfig { HookInstaller.removeCurlConfig(in: supportDir) }

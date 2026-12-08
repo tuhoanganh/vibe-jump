@@ -70,6 +70,7 @@ extension SelfTest {
     static func checkTelegram() async {
         checkTelegramParsing()
         checkTelegramBaseURL()
+        checkTelegramInbound()
         checkTelegramSettings()
         await checkTelegramConnection()
         await checkTelegramClient()
@@ -136,6 +137,89 @@ extension SelfTest {
         check("VIBE_JUMP_TG_API is ignored outside a test instance", TelegramAPI.baseURL(
             setting: nil, environment: ["VIBE_JUMP_TG_API": "http://127.0.0.1:8765"])?.absoluteString == TelegramAPI.defaultBase)
         check("a base URL without http is refused", TelegramAPI.baseURL(setting: "ftp://example.com", environment: [:]) == nil)
+    }
+
+    private static func updates(_ json: String) -> [TelegramUpdate] {
+        let body = Data(#"{"ok":true,"result":\#(json)}"#.utf8)
+        guard case .updates(let updates) = TelegramInboundWire.decodePoll(status: 200, body: body) else { return [] }
+        return updates
+    }
+
+    private static func inbound(_ update: String, forceReply: Int? = nil,
+                               ownsTopic: ((Int?) -> Bool)? = nil) -> TelegramInbound? {
+        guard let first = updates("[\(update)]").first else { return nil }
+        return TelegramInboundParser.parse(first, chatId: -1005617049053, allowed: [263847120],
+                                           botUsername: "jarvis_circle_bot",
+                                           forceReplyMessageId: forceReply, ownsTopic: ownsTopic)
+    }
+
+    private static func checkTelegramInbound() {
+        let promptUpdate = #"{"update_id":1001,"message":{"message_id":11,"is_topic_message":true,"message_thread_id":60,"chat":{"id":-1005617049053,"type":"supergroup"},"from":{"id":263847120},"text":"line one\nline two","reply_to_message":{"message_id":60}}}"#
+        check("a recorded topic message parses as a prompt",
+              inbound(promptUpdate) == .prompt(threadId: 60, text: "line one\nline two"))
+
+        let commandUpdate = #"{"update_id":1002,"message":{"message_id":12,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list"}}"#
+        check("a recorded General /list parses as a command",
+              inbound(commandUpdate) == .command(threadId: nil, name: "list", args: ""))
+        let keyUpdate = #"{"update_id":1003,"message":{"message_id":13,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/key Enter"}}"#
+        check("a command keeps its arguments",
+              inbound(keyUpdate) == .command(threadId: nil, name: "key", args: "Enter"))
+
+        let forceUpdate = #"{"update_id":1004,"message":{"message_id":14,"is_topic_message":true,"message_thread_id":60,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"force answer","reply_to_message":{"message_id":62}}}"#
+        check("a ForceReply answer matches the stored message id",
+              inbound(forceUpdate, forceReply: 62) == .forceReply(threadId: 60, replyTo: 62, text: "force answer"))
+        check("a reply_to_message alone is not a ForceReply answer",
+              inbound(forceUpdate) == .prompt(threadId: 60, text: "force answer"))
+
+        let pressUpdate = #"{"update_id":1005,"callback_query":{"id":"cbq-1","from":{"id":263847120},"data":"ask:tok123:1","message":{"message_id":16,"chat":{"id":-1005617049053}}}}"#
+        check("a recorded callback press parses",
+              inbound(pressUpdate) == .press(token: "tok123", index: 1, callbackId: "cbq-1"))
+
+        let foreignChat = #"{"update_id":1006,"message":{"message_id":17,"chat":{"id":-1002003004005},"from":{"id":263847120},"text":"foreign chat"}}"#
+        check("a foreign chat drops as chat", inbound(foreignChat) == .drop(.chat))
+        let foreignSender = #"{"update_id":1007,"message":{"message_id":18,"chat":{"id":-1005617049053},"from":{"id":42},"text":"foreign sender"}}"#
+        check("a foreign sender drops as sender", inbound(foreignSender) == .drop(.sender))
+        let service = #"{"update_id":1008,"message":{"message_id":19,"is_topic_message":true,"message_thread_id":60,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":""}}"#
+        check("a textless service message drops as service", inbound(service) == .drop(.service))
+        let edited = #"{"update_id":1009,"edited_message":{"message_id":20}}"#
+        check("an update that is neither a message nor a callback drops as kind",
+              inbound(edited) == .drop(.kind))
+        let otherBot = #"{"update_id":1010,"message":{"message_id":21,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list@other_bot"}}"#
+        check("a command addressed to another bot drops as other-bot", inbound(otherBot) == .drop(.otherBot))
+        let addressed = #"{"update_id":1011,"message":{"message_id":22,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list@jarvis_circle_bot"}}"#
+        check("a command addressed to this bot parses",
+              inbound(addressed) == .command(threadId: nil, name: "list", args: ""))
+        let unknown = #"{"update_id":1012,"message":{"message_id":23,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/zzzznope"}}"#
+        check("an unknown slash command parses as a prompt, not a bridge command",
+              inbound(unknown) == .prompt(threadId: nil, text: "/zzzznope"))
+        check("a topic the bot does not own drops as topic",
+              inbound(promptUpdate, ownsTopic: { $0 == nil }) == .drop(.topic))
+        check("the owned topic parses while the topic map is present",
+              inbound(promptUpdate, ownsTopic: { $0 == 60 }) == .prompt(threadId: 60, text: "line one\nline two"))
+
+        let conflict = #"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}"#
+        check("a 409 is a conflict",
+              TelegramInboundWire.decodePoll(status: 409, body: Data(conflict.utf8)) == .conflict)
+        check("a conflict description without a 409 is still a conflict",
+              TelegramInboundWire.decodePoll(status: 400,
+                                             body: Data(#"{"ok":false,"description":"Conflict: terminated by other getUpdates request"}"#.utf8)) == .conflict)
+        check("an empty batch is no conflict",
+              TelegramInboundWire.decodePoll(status: 200, body: Data(#"{"ok":true,"result":[]}"#.utf8)) == .updates([]))
+        check("a 429 keeps retry_after",
+              TelegramInboundWire.decodePoll(status: 429,
+                                             body: Data(#"{"ok":false,"error_code":429,"parameters":{"retry_after":7}}"#.utf8)) == .retryAfter(7))
+
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-tg-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let offsetURL = dir.appendingPathComponent("telegram-offset")
+        check("a missing offset file reads as zero", TelegramOffset.read(offsetURL) == 0)
+        try? TelegramOffset.write(900_006, to: offsetURL)
+        check("the offset survives a restart", TelegramOffset.read(offsetURL) == 900_006)
+        check("the next poll asks for one more than the committed id",
+              TelegramOffset.read(offsetURL) + 1 == 900_007)
+        try? Data("not a number\n".utf8).write(to: offsetURL)
+        check("an unreadable offset reads as zero", TelegramOffset.read(offsetURL) == 0)
     }
 
     private static func checkTelegramSettings() {

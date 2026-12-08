@@ -31,6 +31,15 @@ if let flag = CommandLine.arguments.firstIndex(of: "--telegram-check") {
     }
 }
 
+if CommandLine.arguments.contains("--telegram-poll-once") {
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in exit(await TelegramPollOnceCommand.run(defaults: AppDelegate.userDefaults)) }
+        app.run()
+    }
+}
+
 func foreignHome(env: [String: String], realHome: String) -> String? {
     guard let home = env["HOME"], !home.isEmpty else { return nil }
     let resolve = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }

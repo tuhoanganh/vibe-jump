@@ -268,6 +268,10 @@ struct SettingsView: View {
         Form {
             Section {
                 Toggle("Turn on the Telegram bridge", isOn: $telegram.enabled)
+                if telegram.pollConflict {
+                    Label("Another copy is polling this bot", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.red)
+                }
             } footer: {
                 Text("Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
                     .font(.caption).foregroundStyle(.secondary)

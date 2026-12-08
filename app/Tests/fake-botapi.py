@@ -66,6 +66,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"ok": False, "error_code": 400, "description":
                                    "Bad Request: message is not modified: specified new message content and reply "
                                    "markup are exactly the same as a current content and reply markup of the message"})
+        if mode == "conflict":
+            self.log(method, params, 409, False)
+            return self.send(409, {"ok": False, "error_code": 409, "description":
+                                   "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"})
         if mode == "429" or mode.startswith("429:"):
             seconds = int(mode.split(":", 1)[1]) if ":" in mode else 18
             self.log(method, params, 429, False)
@@ -108,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
                  "text_len": len(text.encode()) if isinstance(text, str) else 0}
         if "message_thread_id" in params:
             entry["thread"] = params["message_thread_id"]
+        if method == "getUpdates":
+            entry["offset"] = params.get("offset")
         print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
 
     def log_message(self, *args):
