@@ -1,0 +1,246 @@
+"""Files under ~/.config/vibe-jump/bridge/ (dir 0700). One writer per file.
+
+    bridge.env      0600  remote-setup, from ssh stdin   token, chat id, allowlist, host label, icon color
+    vj-bridge.pyz   0600  remote-setup                   the program (zipapp)
+    vj-bridge-ctl   0700  remote-setup                   the spool's only writer (sh)
+    state.json      0600  the daemon                     last_update_id
+    bridge.log      0600  SafeLog                        ids and counts, never prompt text or the token
+    bridge.lock     0600  the daemon (flock)             single instance across systemd and cron
+    linger-by-vj    0600  service.py                     present only if install turned linger on
+
+A crash leaves the old file or the new one, never a torn one. The token is parsed
+here and appears in no exception message.
+"""
+from __future__ import annotations
+
+import enum
+import json
+import logging
+import logging.handlers
+import os
+import re
+import stat
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from model import Config
+
+BRIDGE_DIR = Path("~/.config/vibe-jump/bridge").expanduser()
+DEFAULT_API_BASE = "https://api.telegram.org"
+DEFAULT_ICON_COLOR = 9367192
+TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$")
+SAFE_FIELD_RE = re.compile(r"^[A-Za-z0-9_@.%:+-]{1,64}$")
+API_BASE_RE = re.compile(r"^https?://[A-Za-z0-9_.:/-]+$")
+LOG_MAX_BYTES = 512 * 1024
+LOG_BACKUPS = 2
+
+
+class ConfigError(Exception):
+    """bridge.env is unusable. str() is a reason word safe to print."""
+
+
+class StateError(Exception):
+    """state.json is present but unreadable."""
+
+
+def write_file(path: Path, data: bytes | str, mode: int) -> None:
+    path = Path(path)
+    parent = path.parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    blob = data.encode("utf-8") if isinstance(data, str) else data
+    tmp = parent / f".{path.name}.{os.urandom(4).hex()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        os.fchmod(fd, mode)
+        os.write(fd, blob)
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    os.replace(tmp, path)
+    dfd = os.open(parent, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def write_private(path: Path, data: bytes | str) -> None:
+    write_file(path, data, 0o600)
+
+
+def _env_values(path: Path) -> dict[str, str]:
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        raise ConfigError("missing") from None
+    except OSError:
+        raise ConfigError("unreadable") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise ConfigError("not-regular")
+    if st.st_mode & 0o777 != 0o600:
+        raise ConfigError("unsafe-permissions")
+    if st.st_uid != os.getuid():
+        raise ConfigError("not-owner")
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise ConfigError("unreadable") from None
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ConfigError("bad-line")
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def load_env(path: Path) -> tuple[Config, str]:
+    values = _env_values(Path(path))
+    token = values.get("VJ_BRIDGE_TOKEN", "")
+    if not token:
+        raise ConfigError("no-token")
+    if not TOKEN_RE.match(token):
+        raise ConfigError("bad-token")
+    try:
+        chat_id = int(values.get("VJ_BRIDGE_CHAT_ID", ""), 10)
+    except ValueError:
+        raise ConfigError("bad-chat") from None
+    if chat_id >= 0:
+        raise ConfigError("bad-chat")
+    raw_allow = re.split(r"[,\s]+", values.get("VJ_BRIDGE_ALLOW", "").strip())
+    allow: set[int] = set()
+    for part in raw_allow:
+        if not part:
+            continue
+        try:
+            uid = int(part, 10)
+        except ValueError:
+            raise ConfigError("bad-allow") from None
+        if uid <= 0:
+            raise ConfigError("bad-allow")
+        allow.add(uid)
+    if not allow:
+        raise ConfigError("bad-allow")
+    try:
+        icon_color = int(values.get("VJ_BRIDGE_ICON_COLOR") or DEFAULT_ICON_COLOR, 10)
+    except ValueError:
+        raise ConfigError("bad-icon") from None
+    api_base = (values.get("VJ_BRIDGE_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    if not API_BASE_RE.match(api_base):
+        raise ConfigError("bad-api")
+    config = Config(
+        api_base=api_base,
+        chat_id=chat_id,
+        allow=frozenset(allow),
+        host_label=values.get("VJ_BRIDGE_HOST_LABEL", ""),
+        icon_color=icon_color,
+    )
+    return config, token
+
+
+@dataclass
+class Saved:
+    last_update_id: int = 0
+
+
+def _stored_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise StateError("corrupt")
+    return value
+
+
+def load_state(path: Path) -> Saved:
+    path = Path(path)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return Saved()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise StateError("corrupt") from None
+    if not isinstance(parsed, dict) or parsed.get("version") != 1:
+        raise StateError("corrupt")
+    return Saved(last_update_id=_stored_int(parsed.get("last_update_id", 0)))
+
+
+def save_state(path: Path, saved: Saved) -> None:
+    payload = {"version": 1, "last_update_id": saved.last_update_id}
+    write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
+
+
+class _Handler(logging.handlers.RotatingFileHandler):
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        return os.fdopen(fd, self.mode, encoding=self.encoding, errors=self.errors)
+
+
+class _RedactingFormatter(logging.Formatter):
+    def __init__(self, token: str) -> None:
+        super().__init__("%(asctime)s %(message)s")
+        self._token = token
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record.created))
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        return line.replace(self._token, "<token>") if self._token else line
+
+
+class SafeLog:
+    """The only logger. Fields are limited to int, bool, float, Enum, None, and short ids, so a prompt or the token cannot be logged by accident."""
+
+    def __init__(self, path: Path, token: str) -> None:
+        self._token = token
+        path = Path(path)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._log = logging.getLogger(f"vj-bridge-{id(self)}")
+        self._log.setLevel(logging.INFO)
+        self._log.propagate = False
+        self._handler = _Handler(str(path), maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8")
+        self._handler.setFormatter(_RedactingFormatter(token))
+        self._log.addHandler(self._handler)
+
+    def _field(self, value: object) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, enum.Enum):
+            return str(value.value)
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, float):
+            return str(value)
+        if value is None:
+            return "-"
+        if isinstance(value, str):
+            if (self._token and self._token in value) or not SAFE_FIELD_RE.match(value):
+                raise TypeError("unsafe log field")
+            return value
+        raise TypeError("unsafe log field")
+
+    def event(self, name: str, **fields: object) -> None:
+        if not isinstance(name, str) or not name or "\n" in name:
+            raise TypeError("unsafe log name")
+        if self._token and self._token in name:
+            raise TypeError("unsafe log name")
+        parts = [f"{key}={self._field(value)}" for key, value in fields.items()]
+        self._log.info(name + (" " + " ".join(parts) if parts else ""))
+
+    def close(self) -> None:
+        self._log.removeHandler(self._handler)
+        self._handler.close()

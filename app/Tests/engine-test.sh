@@ -65,10 +65,33 @@ eval "host=\${$(($# - 1))}"; eval "cmd=\${$#}"
 printf '%s\n' "$*" >> "$VJ_T/ssh.log"
 case "$host" in
   down@*) echo "ssh: connect to host ${host#*@} port 22: Operation timed out" >&2; exit 255 ;;
+  flaky@*) n=$(cat "$VJ_T/flaky.count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$VJ_T/flaky.count"
+           [ "$n" -le 1 ] && { echo "ssh: connection reset by peer" >&2; exit 255; } ;;
 esac
 HOME="$VJ_T/vm/$host" exec sh -c "$cmd"
 FAKE_SSH
 chmod +x $T/bin/defaults $T/bin/ssh
+cat > $T/bin/systemctl <<'FAKE_SYSTEMCTL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/systemctl.log"
+exit 0
+FAKE_SYSTEMCTL
+cat > $T/bin/loginctl <<'FAKE_LOGINCTL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/loginctl.log"
+case "$1" in show-user) echo "Linger=no" ;; esac
+exit 0
+FAKE_LOGINCTL
+cat > $T/bin/crontab <<'FAKE_CRONTAB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/crontab.log"
+case "$1" in
+  -l) [ -f "$VJ_T/crontab.txt" ] && { cat "$VJ_T/crontab.txt"; exit 0; }; exit 1 ;;
+  -) cat > "$VJ_T/crontab.txt" ;;
+esac
+exit 0
+FAKE_CRONTAB
+chmod +x $T/bin/systemctl $T/bin/loginctl $T/bin/crontab
 print -l user@192.0.2.10 down@192.0.2.11 > $T/home/.config/vibe-jump/hosts
 print 'ok 8 1' > $T/home/Library/Caches/vibe-jump/sync-user@192.0.2.10
 VM=$T/vm/user@192.0.2.10
@@ -95,6 +118,24 @@ check "uninstall-remote refuses an unknown host" [ $RC -eq 2 ]
 print -r -- 'echo VJ_SETUP_OK' > $T/old-setup.sh
 OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/old-setup.sh "$ENGINE" --uninstall-remote 2>&1)"; RC=$?
 check "uninstall-remote refuses a remote-setup.sh without --uninstall, before any ssh" [ $RC -eq 2 -a ! -s $T/ssh.log ]
+
+: > $T/ssh.log; : > $T/vj.log; : > $T/systemctl.log; : > $T/loginctl.log
+BT="123456789:$(printf 'b%.0s' {1..32})"
+BOUT="$(print -r -- "TG_TOKEN=$BT
+TG_CHAT_ID=-1001234567890
+TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; BRC=$?
+BE=$VM/.config/vibe-jump/bridge/bridge.env
+check "bridge-setup exits 0" [ $BRC -eq 0 ]
+check "bridge-setup prints VJ_SETUP_OK with bridge=systemd" eval '[[ "$BOUT" == *VJ_SETUP_OK* && "$BOUT" == *bridge=systemd* ]]'
+check "bridge.env is 0600" [ "$(stat -f %Lp "$BE" 2>/dev/null || stat -c %a "$BE")" = 600 ]
+check "bridge.env holds the token, chat, and allow" eval 'grep -qF "VJ_BRIDGE_TOKEN=$BT" "$BE" && grep -qF "VJ_BRIDGE_CHAT_ID=-1001234567890" "$BE" && grep -qF "VJ_BRIDGE_ALLOW=263847120" "$BE"'
+BT_B64="$(print -rn -- "$BT" | base64 | tr -d '\r\n')"
+check "token and its base64 stay out of vj.log and ssh.log" [ -z "$(grep -F -e "$BT" -e "$BT_B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
+: > $T/ssh.log
+NOUT="$(print -r -- "TG_CHAT_ID=-1001234567890
+TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; NRC=$?
+check "bridge-setup without a token fails" [ $NRC -eq 1 -a "$NOUT" = "VJ_BRIDGE_FAIL bad-token" ]
+check "and makes no ssh call" [ ! -s $T/ssh.log ]
 
 cat > $T/bin/tmux <<'FAKE_TMUX'
 #!/bin/sh

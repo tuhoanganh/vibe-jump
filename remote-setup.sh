@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=8
+VJ_VERSION=9
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -43,8 +43,6 @@ EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", No
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
           ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
           ("SubagentStop", None), ("TaskCreated", None), ("TaskCompleted", None)]
-
-
 class Fail(Exception):
     pass
 
@@ -111,6 +109,10 @@ def uninstalling(s):
         return s
     out = {k: v for k, v in s.items() if k != "hooks"} if not kept else {**s, "hooks": kept}
     return out
+
+
+def uninstalling_all(s):
+    return uninstalling(s)
 
 
 def installing(s):
@@ -215,7 +217,8 @@ def apply(transform):
 
 
 try:
-    changed = apply(installing if sys.argv[1] == "install" else uninstalling)
+    handler = {"install": installing, "uninstall": uninstalling_all}.get(sys.argv[1], uninstalling)
+    changed = apply(handler)
     print("changed" if changed else "unchanged")
 except Fail as e:
     print(e)
@@ -231,9 +234,13 @@ VJ_DIR="$HOME/.config/vibe-jump"
 # vj_reason <text>: one short space-free token for a key=value field
 vj_reason() { printf '%s' "$1" | tr '\n' ' ' | tr -c 'A-Za-z0-9._' _ | cut -c1-40; }
 
-# vj_put <mode> <dest>: stdin to dest, atomically
+# vj_put <mode> <dest>: stdin to dest, atomically. The temp is 0600 from creation,
+# so a secret is never world-readable before the final chmod.
 vj_put() {
-  cat > "$2.vj.$$" && chmod "$1" "$2.vj.$$" && mv -f "$2.vj.$$" "$2" || { rm -f "$2.vj.$$"; return 1; }
+  (
+    umask 077
+    cat > "$2.vj.$$" && chmod "$1" "$2.vj.$$" && mv -f "$2.vj.$$" "$2" || { rm -f "$2.vj.$$"; exit 1; }
+  )
 }
 
 vj_sl_sh() {
@@ -257,7 +264,7 @@ VJ_SL_SH
 # separate so the hooks path stays untouched. Prints "changed", "unchanged" or "skipped-<reason>".
 vj_sl_py() {
 cat <<'VJ_SL_PY'
-import json, os, sys, time
+import json, os, re, sys, time
 
 MARKER = "vibe-jump/statusline.sh"
 D = os.path.join(os.environ["HOME"], ".config", "vibe-jump")
@@ -445,6 +452,23 @@ vj_unrc() {
 # --uninstall: everything setup added, except the backups. ~/.config/vibe-jump stays while the hooks or the
 # statusLine could not be removed, because settings.json may still run the wrapper inside it.
 if [ "${1:-}" = "--uninstall" ]; then
+  # bridge teardown first: the service must stop before rm -rf removes its program.
+  VJ_BRIDGE_TORN=1
+  if command -v python3 >/dev/null 2>&1 && [ -f "$VJ_DIR/bridge/vj-bridge.pyz" ]; then
+    python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service uninstall >/dev/null 2>&1 && VJ_BRIDGE_TORN=0
+  fi
+  if [ "$VJ_BRIDGE_TORN" -ne 0 ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now vj-bridge.service >/dev/null 2>&1
+    fi
+    rm -f "$HOME/.config/systemd/user/vj-bridge.service"
+    if command -v crontab >/dev/null 2>&1; then
+      crontab -l 2>/dev/null | grep -vF '# vibe-jump-bridge' | crontab - 2>/dev/null
+    fi
+    if [ -e "$VJ_DIR/bridge/linger-by-vj" ]; then
+      loginctl disable-linger "$USER" >/dev/null 2>&1
+    fi
+  fi
   rm -f "$VJ_DIR/hook.curlrc"
   VJ_FAIL=""
   if command -v python3 >/dev/null 2>&1; then
@@ -607,6 +631,35 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
+# A bridge failure never fails setup.
+VJ_BRIDGE=skipped-no-python3
+if command -v python3 >/dev/null 2>&1; then
+  if [ -n "${VJ_BRIDGE_PYZ_B64:-}" ]; then
+    mkdir -p "$VJ_DIR/bridge" && chmod 700 "$VJ_DIR/bridge"
+    if printf '%s' "$VJ_BRIDGE_PYZ_B64" | base64 -d | vj_put 600 "$VJ_DIR/bridge/vj-bridge.pyz"; then
+      if [ -n "${VJ_BRIDGE_CTL_B64:-}" ]; then
+        printf '%s' "$VJ_BRIDGE_CTL_B64" | base64 -d | vj_put 700 "$VJ_DIR/bridge/vj-bridge-ctl"
+      fi
+      if [ -n "${VJ_BRIDGE_ENV_B64:-}" ]; then
+        printf '%s' "$VJ_BRIDGE_ENV_B64" | base64 -d | vj_put 600 "$VJ_DIR/bridge/bridge.env"
+      fi
+      if VJ_BRIDGE_OUT=$(python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service install 2>&1); then
+        VJ_BRIDGE=${VJ_BRIDGE_OUT#service=}
+        case "$VJ_BRIDGE" in
+          systemd|cron|failed-*) ;;
+          *) VJ_BRIDGE="failed-$(vj_reason "$VJ_BRIDGE_OUT")" ;;
+        esac
+      else
+        VJ_BRIDGE="failed-$(vj_reason "$VJ_BRIDGE_OUT")"
+      fi
+    else
+      VJ_BRIDGE=failed-write-files
+    fi
+  else
+    VJ_BRIDGE=skipped-no-program
+  fi
+fi
+
 if command -v tmux >/dev/null 2>&1; then VJ_TMUX=yes; else VJ_TMUX=no; fi
 if command -v curl >/dev/null 2>&1; then VJ_CURL=yes; else VJ_CURL=no; fi
-echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE"
+echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE bridge=$VJ_BRIDGE"

@@ -8,6 +8,7 @@
 #   vibe-jump --tunnel <host> <localPort>  exec a reverse-tunnel ssh to a resolved host (used by the VibeJump app; the app then writes "<vmPort> <token>" on stdin)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
 #   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
+#   vibe-jump --bridge-setup <host>           write the VM bridge secrets on ssh stdin and install its service
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
 #   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
 #   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
@@ -26,6 +27,11 @@ T0=$EPOCHREALTIME
 SELF="${0:A}"
 tmpd=""
 synclock=""
+BRIDGE_ENV_B64=""
+VJ_BRIDGE_PYZ_B64=""
+VJ_BRIDGE_CTL_B64=""
+VJ_BRIDGE_ASSIGNED=0
+VJ_SETUP_OUT=""
 
 LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
 DRYRUN="${VIBE_JUMP_DRYRUN:-0}"
@@ -222,9 +228,66 @@ if [[ "${1:-}" == --tunnel ]]; then
   exec "${tunnel_argv[@]}"
 fi
 
-sync_one() {   # <key> <force 0|1>
-  local k="$1" force="$2" san stamp a b c ver out now=$EPOCHSECONDS
+vj_bridge_src() {
+  local d
+  d="$SELF:h/app/Bridge"
+  [[ -f "$d/__main__.py" ]] && { REPLY="$d"; return 0; }
+  d="$SETUP:h/app/Bridge"
+  [[ -f "$d/__main__.py" ]] && { REPLY="$d"; return 0; }
+  return 1
+}
+
+vj_bridge_assignments() {
+  local src pyz ctl
+  if (( VJ_BRIDGE_ASSIGNED )); then
+    [[ -n "$VJ_BRIDGE_PYZ_B64" ]] && print -r -- "VJ_BRIDGE_PYZ_B64='$VJ_BRIDGE_PYZ_B64'"
+    [[ -n "$VJ_BRIDGE_CTL_B64" ]] && print -r -- "VJ_BRIDGE_CTL_B64='$VJ_BRIDGE_CTL_B64'"
+    [[ -n "$BRIDGE_ENV_B64" ]] && print -r -- "VJ_BRIDGE_ENV_B64='$BRIDGE_ENV_B64'"
+    return 0
+  fi
+  VJ_BRIDGE_ASSIGNED=1
+  if ! vj_bridge_src; then
+    log "bridge: no app/Bridge source; sending setup without the bridge"
+    return 0
+  fi
+  src="$REPLY"
+  if ! command -v zip >/dev/null 2>&1; then
+    log "bridge: zip not found; sending setup without the bridge"
+    return 0
+  fi
+  ensure_tmpd || return 0
+  pyz="$tmpd/vj-bridge.pyz"
+  if [[ ! -s "$pyz" ]]; then
+    if mkdir "$tmpd/bridge-build.lock" 2>/dev/null; then
+      ( cd "$src" && zip -q -X "$pyz" *.py ) || log "bridge: zip failed"
+      rmdir "$tmpd/bridge-build.lock" 2>/dev/null
+    else
+      local i
+      for i in {1..100}; do [[ -s "$pyz" ]] && break; sleep 0.05; done
+    fi
+  fi
+  [[ -s "$pyz" ]] || return 0
+  VJ_BRIDGE_PYZ_B64="$(base64 < "$pyz" | tr -d '\r\n')"
+  ctl="$src/vj-bridge-ctl"
+  [[ -f "$ctl" ]] && VJ_BRIDGE_CTL_B64="$(base64 < "$ctl" | tr -d '\r\n')"
+  print -r -- "VJ_BRIDGE_PYZ_B64='$VJ_BRIDGE_PYZ_B64'"
+  print -r -- "VJ_BRIDGE_CTL_B64='$VJ_BRIDGE_CTL_B64'"
+  [[ -n "$BRIDGE_ENV_B64" ]] && print -r -- "VJ_BRIDGE_ENV_B64='$BRIDGE_ENV_B64'"
+  return 0
+}
+
+# The token never reaches an argv and never lands in a temp file.
+vj_setup_stream() {
+  local k="$1"
+  local -a sa
+  vj_ssh_args "$k"; sa=("${reply[@]}")
+  { vj_bridge_assignments; cat "$SETUP"; } | ssh "${sa[@]}" "$k" 'sh -s' 2>&1
+}
+
+sync_one() {   # <key> <force 0|1> [force_setup 0|1]
+  local k="$1" force="$2" force_setup="${3:-0}" san stamp a b c ver out now=$EPOCHSECONDS
   local -a sa vl
+  VJ_SETUP_OUT=""
   san="${k//[^A-Za-z0-9_.@-]/_}"; stamp="$CACHE/sync-$san"
   if (( ! force )) && [[ -r "$stamp" ]]; then
     read -r a b c < "$stamp"
@@ -244,7 +307,7 @@ sync_one() {   # <key> <force 0|1>
     return 1
   fi
   vl=( ${(f)ver} ); ver="${vl[1]-}"; [[ "$ver" == VJ_END ]] && ver=""
-  if [[ "$ver" == "$VJ_VERSION" ]]; then
+  if [[ "$ver" == "$VJ_VERSION" && "$force_setup" != 1 ]]; then
     log "sync $k: up to date (v$ver)"
     [[ "$DRYRUN" == 1 ]] || print -r -- "ok $VJ_VERSION $now" > "$stamp"
     return 0
@@ -254,7 +317,8 @@ sync_one() {   # <key> <force 0|1>
     log "DRYRUN ssh ${(j: :)${(q)sa[@]}} $k 'sh -s' < ${(q)SETUP}"
     return 0
   fi
-  out="$(ssh "${sa[@]}" "$k" 'sh -s' < "$SETUP" 2>&1)"
+  out="$(vj_setup_stream "$k")"
+  VJ_SETUP_OUT="$out"
   if [[ "$out" == *VJ_SETUP_OK* ]]; then
     vl=( ${(f)out} ); log "sync $k: OK ${(q)vl[-1]}"
     print -r -- "ok $VJ_VERSION $EPOCHSECONDS" > "$stamp"
@@ -384,6 +448,74 @@ if [[ "${1:-}" == --uninstall-remote ]]; then
   do_uninstall_remote "${2-}"
   exit $?
 fi
+
+# --bridge-setup <host>: KEY=VALUE env on stdin; the token rides ssh stdin only.
+vj_bridge_fail() {
+  log "bridge-setup: REJECT $1"
+  print -r -- "VJ_BRIDGE_FAIL $1"
+  return 1
+}
+
+do_bridge_setup() {
+  local host="${1-}" raw line key val token chat allow label icon api a2
+  local uid norm="" seen=0 lastline reason
+  local -a allowitems
+  resolve_hosts
+  if ! vj_host_ok "$host"; then log "REJECT bridge-setup host ${(q)host}"; print -u2 "VibeJump: unknown or invalid host"; return 1; fi
+  if [[ -t 0 ]]; then log "REJECT bridge-setup: env expected on stdin"; print -u2 "VibeJump: bridge env expected on stdin"; return 1; fi
+  raw="$(cat)"
+  token=""; chat=""; allow=""; label=""; icon=""; api=""
+  for line in "${(@f)raw}"; do
+    line="${line%$'\r'}"
+    [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"; val="${line#*=}"
+    case "$key" in
+      TG_TOKEN|TG_TOKEN_REMOTE) token="$val" ;;
+      TG_CHAT_ID|TG_CHAT) chat="$val" ;;
+      TG_ALLOW|TG_ALLOWLIST) allow="$val" ;;
+      TG_HOST_LABEL) label="$val" ;;
+      TG_ICON_COLOR) icon="$val" ;;
+      TG_API_BASE) api="$val" ;;
+      *) log "bridge-setup: ignoring key ${(q)key}" ;;
+    esac
+  done
+  [[ "$token" =~ '^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$' ]] || { vj_bridge_fail bad-token; return 1; }
+  [[ "$chat" =~ '^-100[0-9]+$' ]] || { vj_bridge_fail bad-chat; return 1; }
+  a2="${allow//,/ }"
+  allowitems=( ${=a2} )
+  for uid in "${allowitems[@]}"; do
+    { [[ "$uid" =~ '^[0-9]+$' ]] && (( 10#$uid > 0 )) } || { vj_bridge_fail bad-allow; return 1; }
+    norm="${norm:+$norm,}$(( 10#$uid ))"; seen=1
+  done
+  (( seen )) || { vj_bridge_fail bad-allow; return 1; }
+  [[ -n "$label" ]] || label="$host"
+  [[ -n "$icon" ]] || icon="7322096"
+  [[ "$icon" =~ '^[0-9]+$' ]] || { vj_bridge_fail bad-icon; return 1; }
+  [[ -n "$api" ]] || api="https://api.telegram.org"
+  [[ "$api" =~ '^https?://[A-Za-z0-9_.:/-]+$' ]] || { vj_bridge_fail bad-api; return 1; }
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN bridge-setup $host (env and bridge on stdin)"
+    return 0
+  fi
+  BRIDGE_ENV_B64="$(print -rn -- "VJ_BRIDGE_TOKEN=$token
+VJ_BRIDGE_CHAT_ID=$chat
+VJ_BRIDGE_ALLOW=$norm
+VJ_BRIDGE_HOST_LABEL=$label
+VJ_BRIDGE_ICON_COLOR=$icon
+VJ_BRIDGE_API_BASE=$api" | base64 | tr -d '\r\n')"
+  sync_one "$host" 1 1
+  lastline="$(print -r -- "$VJ_SETUP_OUT" | grep -E 'VJ_SETUP_(OK|FAIL)' | tail -1)"
+  [[ -n "$lastline" ]] && print -r -- "$lastline"
+  if [[ "$lastline" == *VJ_SETUP_OK* ]] && { [[ "$lastline" == *bridge=systemd* ]] || [[ "$lastline" == *bridge=cron* ]]; }; then
+    log "bridge-setup $host ok"
+    return 0
+  fi
+  if [[ "$lastline" == *VJ_SETUP_FAIL* ]]; then reason="setup-failed"; else reason="bridge-not-running"; fi
+  print -r -- "VJ_BRIDGE_FAIL $reason"
+  return 1
+}
+
 
 # focus iTerm2 tab whose session tty == $1; prints found/notfound
 focus_tty() {
@@ -1510,6 +1642,7 @@ case "${1:-}" in
   --shell) shift; do_shell "$@"; exit $? ;;
   --kill) shift; do_kill "$@"; exit $? ;;
   --answer) shift; do_answer "$@"; exit $? ;;
+  --bridge-setup) shift; do_bridge_setup "$@"; exit $? ;;
   --focus-iterm) shift; do_focus_iterm "$@"; exit $? ;;
   --local-agents) do_local_agents; exit $? ;;
   --attach-bg) shift; do_attach_bg "$@"; exit $? ;;

@@ -63,6 +63,10 @@ mkdir -p "$HOME/.config/vibe-jump" "$HOME/.local/share/vibe-jump"
 # optional manual host list (hosts are normally discovered from Vibe Island itself)
 [ -e "$HOME/.config/vibe-jump/hosts" ] || cp hosts.example "$HOME/.config/vibe-jump/hosts"
 install -m 644 remote-setup.sh "$HOME/.local/share/vibe-jump/remote-setup.sh"
+rm -rf "$HOME/.local/share/vibe-jump/app/Bridge"
+cp -R app/Bridge "$HOME/.local/share/vibe-jump/app/Bridge"
+rm -rf "$HOME/.local/share/vibe-jump/app/Bridge/__pycache__"
+chmod 755 "$HOME/.local/share/vibe-jump/app/Bridge/vj-bridge-ctl"
 echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSION=' remote-setup.sh | cut -d= -f2))"
 
 # push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
