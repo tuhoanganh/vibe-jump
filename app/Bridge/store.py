@@ -133,7 +133,7 @@ def load_env(path: Path) -> tuple[Config, str]:
     if not allow:
         raise ConfigError("bad-allow")
     try:
-        icon_color = int(values.get("VJ_BRIDGE_ICON_COLOR") or DEFAULT_ICON_COLOR, 10)
+        icon_color = int(values.get("VJ_BRIDGE_ICON_COLOR") or str(DEFAULT_ICON_COLOR), 10)
     except ValueError:
         raise ConfigError("bad-icon") from None
     api_base = (values.get("VJ_BRIDGE_API_BASE") or DEFAULT_API_BASE).rstrip("/")

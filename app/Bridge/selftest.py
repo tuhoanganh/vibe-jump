@@ -118,6 +118,15 @@ def _check_api_base(tmp: Path) -> None:
     _eq(cfg.api_base, "http://127.0.0.1:8080")
 
 
+def _check_env_icon(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text().replace(f"VJ_BRIDGE_ICON_COLOR={ICON}\n", ""), 0o600)
+    cfg, _ = store.load_env(path)
+    _eq(cfg.icon_color, store.DEFAULT_ICON_COLOR)
+    store.write_file(path, _env_text().replace(f"VJ_BRIDGE_ICON_COLOR={ICON}", "VJ_BRIDGE_ICON_COLOR=nope"), 0o600)
+    _raises(store.ConfigError, lambda: store.load_env(path), "bad-icon")
+
+
 def _check_state(tmp: Path) -> None:
     path = tmp / "state.json"
     _eq(store.load_state(path), store.Saved())
@@ -1008,6 +1017,7 @@ def main(argv: list[str]) -> int:
             ("write_private is atomic 0600", lambda: _check_write(tmp)),
             ("load_env accepts a 0600 file and rejects unsafe ones", lambda: _check_env(tmp)),
             ("load_env validates the API base scheme and loopback", lambda: _check_api_base(tmp)),
+            ("load_env defaults a missing icon color and rejects a bad one", lambda: _check_env_icon(tmp)),
             ("state round-trips sessions and rejects corruption", lambda: _check_state(tmp)),
             ("SafeLog writes safe fields and rejects free text", lambda: _check_log(tmp)),
             ("service unit and cron lines keep their invariants", _check_unit),
