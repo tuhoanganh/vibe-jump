@@ -16,10 +16,19 @@ LOG="$T/app.log"
 STUBLOG="$T/stub.log"
 MODE="$T/mode"
 TOKEN="424242:VJ-S13-E2E-FAKE"
+SID="33f2544e-fb61-4cc9-811d-6f6f217ab16b"
+SUPPORT2="$T/support2"
+LOG2="$T/serve.log"
+SERVE_LOG="$T/serve.out"
+CTL="$T/ctl"
 typeset -i STUB_PID=0
+typeset -i SERVE_PID=0
 typeset -i PORT=0
+typeset -i CTL_OPEN=0
 
 cleanup() {
+  (( SERVE_PID > 0 )) && kill $SERVE_PID 2>/dev/null
+  (( CTL_OPEN > 0 )) && exec 8>&- 2>/dev/null
   (( STUB_PID > 0 )) && kill $STUB_PID 2>/dev/null
   defaults delete $DOMAIN >/dev/null 2>&1
   [[ -s $T/domain.plist ]] && defaults import $DOMAIN $T/domain.plist >/dev/null 2>&1
@@ -33,6 +42,25 @@ fail() { print "FAIL $1${2:+ ($2)}"; fails+=1; }
 same() { [[ "$2" == "$3" ]] && pass "$1" || fail "$1" "got '$2', want '$3'"; }
 has() { local label=$1 file=$2 pat=$3; grep -q -- "$pat" "$file" 2>/dev/null && pass "$label" || fail "$label" "missing '$pat'"; }
 hasnt() { local label=$1 file=$2 pat=$3; grep -q -- "$pat" "$file" 2>/dev/null && fail "$label" "found '$pat'" || pass "$label"; }
+wait_for() {
+  local pat=$1 file=$2
+  local i
+  for (( i=0; i<240; i++ )); do
+    grep -q -- "$pat" "$file" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  return 1
+}
+wait_count() {
+  local pat=$1 file=$2 want=$3
+  local i n
+  for (( i=0; i<240; i++ )); do
+    n=$(grep -c -- "$pat" "$file" 2>/dev/null)
+    (( ${n:-0} >= want )) && return 0
+    sleep 0.05
+  done
+  return 1
+}
 
 defaults export $DOMAIN "$T/domain.plist" >/dev/null 2>&1 || true
 mkdir -p "$SUPPORT"
@@ -108,7 +136,75 @@ has "a 409 names the other copy" "$T/run3.out" "Another copy is polling this bot
 grep '"method":"getUpdates"' "$STUBLOG" | grep -q '"status":409' && pass "the 409 reaches the poller" || fail "the 409 reaches the poller"
 same "a 409 sends nothing" "$(grep -c '"method":"sendMessage"' "$STUBLOG")" "0"
 
-if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out 2>/dev/null; then
+: > "$MODE"
+print -r -- '[]' > "$T/empty.json"
+mkdir -p "$SUPPORT2"
+start_stub "$T/empty.json" || { print "FAIL stub did not start"; exit 1; }
+mkfifo "$CTL"
+VIBE_JUMP_SUPPORT_DIR="$SUPPORT2" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG2" \
+  "$BIN" --telegram-serve --no-poll < "$CTL" > "$SERVE_LOG" 2>&1 &
+SERVE_PID=$!
+exec 8> "$CTL"
+CTL_OPEN=1
+print -r -- "$TOKEN" >&8
+for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT2/hook.curlrc" ]] && break; sleep 0.05; done
+[[ -f "$SUPPORT2/hook.curlrc" ]] && pass "the serve instance starts its hook server" || fail "the serve instance starts its hook server"
+
+SAMPLE="$ROOT/app/Tests/hook-samples/local-011-SessionEnd.json"
+post_body() { curl -sS -K "$SUPPORT2/hook.curlrc" --data-binary @- >/dev/null 2>&1; }
+post_sample() {
+  python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["body"],sys.stdout)' "$1" | post_body
+}
+session_start() {
+  python3 -I -c 'import json,sys
+b=json.load(open(sys.argv[1]))["body"]
+b["hook_event_name"]="SessionStart"; b["source"]=sys.argv[2]
+for k in ("reason","prompt_id"): b.pop(k,None)
+json.dump(b,sys.stdout)' "$SAMPLE" "$1" | post_body
+}
+
+session_start startup
+wait_for '"method":"createForumTopic"' "$STUBLOG" && pass "a SessionStart creates a topic" || fail "a SessionStart creates a topic"
+THREAD="$(python3 -I -c 'import json,sys
+for line in open(sys.argv[1]):
+    entry=json.loads(line)
+    if entry.get("method")=="createForumTopic":
+        print(entry.get("thread","")); break' "$STUBLOG")"
+[[ -n "$THREAD" ]] && pass "the created topic has a thread id" || fail "the created topic has a thread id"
+has "the topic is named folder · session" "$STUBLOG" '"name":"vj-s01-scratch · 33f2544e"'
+has "the topic uses the Mac bot's icon color" "$STUBLOG" '"icon_color":7322096'
+
+print -r -- "rename $SID Test Rename" >&8
+wait_for '"method":"editForumTopic"' "$STUBLOG" && pass "a panel rename edits the topic" || fail "a panel rename edits the topic"
+has "the rename carries the panel name" "$STUBLOG" '"name":"vj-s01-scratch · Test Rename"'
+grep '"method":"editForumTopic"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the rename targets the created thread" || fail "the rename targets the created thread"
+
+SENDS_BEFORE="$(grep -c '"method":"sendMessage"' "$STUBLOG")"
+print -r -- "archive $SID" >&8
+wait_for '"method":"closeForumTopic"' "$STUBLOG" && pass "an archive closes the topic" || fail "an archive closes the topic"
+same "an archive close sends no message" "$(grep -c '"method":"sendMessage"' "$STUBLOG")" "$SENDS_BEFORE"
+
+print -r -- "unarchive $SID" >&8
+wait_for '"method":"reopenForumTopic"' "$STUBLOG" && pass "an unarchive reopens the topic" || fail "an unarchive reopens the topic"
+
+post_sample "$SAMPLE"
+wait_count '"method":"closeForumTopic"' "$STUBLOG" 2 && pass "SessionEnd closes the topic" || fail "SessionEnd closes the topic"
+has "SessionEnd posts Session ended silently" "$STUBLOG" '"text_len":13'
+grep '"method":"sendMessage"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the end notice lands in the topic" || fail "the end notice lands in the topic"
+
+session_start resume
+wait_count '"method":"reopenForumTopic"' "$STUBLOG" 2 && pass "a resume reopens the topic" || fail "a resume reopens the topic"
+
+wait_for "tg topic create 33f2544e thread=$THREAD" "$LOG2" && pass "the create is logged" || fail "the create is logged"
+wait_for "tg topic rename 33f2544e thread=$THREAD" "$LOG2" && pass "the rename is logged" || fail "the rename is logged"
+same "two closes are logged" "$(grep -c "tg topic close 33f2544e thread=$THREAD" "$LOG2")" "2"
+same "two reopens are logged" "$(grep -c "tg topic reopen 33f2544e thread=$THREAD" "$LOG2")" "2"
+has "the topic map records the thread" "$SUPPORT2/telegram-topics.json" "\"threadId\":$THREAD"
+has "the topic map keeps the session id" "$SUPPORT2/telegram-topics.json" "$SID"
+has "the topic map keeps the renamed title" "$SUPPORT2/telegram-topics.json" '"title":"vj-s01-scratch · Test Rename"'
+same "the topic map is 0600" "$(stat -f '%Lp' "$SUPPORT2/telegram-topics.json")" "600"
+
+if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

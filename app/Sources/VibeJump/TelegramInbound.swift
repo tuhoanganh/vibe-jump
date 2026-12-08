@@ -182,8 +182,7 @@ enum TelegramPollOutcome: Equatable, Sendable {
 
 /// The offset is committed before any reply is queued, so a restart never replays an action.
 final class TelegramPoller: @unchecked Sendable {
-    typealias Provider = @Sendable () async -> (settings: TelegramPollSettings, client: TelegramClient,
-                                                queue: TelegramBotQueue, username: String)?
+    typealias Provider = @Sendable () async -> (TelegramPollSettings, TelegramBot)?
 
     static let pollTimeout = 50
     static let httpTimeout: TimeInterval = 60
@@ -195,6 +194,7 @@ final class TelegramPoller: @unchecked Sendable {
     private let offsetURL: URL
     private let log: @Sendable (String) -> Void
     private let onConflict: @Sendable () async -> Void
+    private let ownsTopic: (@Sendable (Int?) -> Bool)?
     private let sleep: @Sendable (TimeInterval) async -> Void
     private var task: Task<Void, Never>?
     private var stopped = false
@@ -202,6 +202,7 @@ final class TelegramPoller: @unchecked Sendable {
     init(provider: @escaping Provider, offsetURL: URL,
          log: @escaping @Sendable (String) -> Void,
          onConflict: @escaping @Sendable () async -> Void = {},
+         ownsTopic: (@Sendable (Int?) -> Bool)? = nil,
          sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
              guard seconds > 0 else { return }
              try? await Task.sleep(nanoseconds: UInt64(min(seconds, 3_600) * 1_000_000_000))
@@ -210,6 +211,7 @@ final class TelegramPoller: @unchecked Sendable {
         self.offsetURL = offsetURL
         self.log = log
         self.onConflict = onConflict
+        self.ownsTopic = ownsTopic
         self.sleep = sleep
     }
 
@@ -233,13 +235,13 @@ final class TelegramPoller: @unchecked Sendable {
         var failures = 0
         var refused = false
         while !stopped && !Task.isCancelled {
-            guard let bot = await provider() else {
+            guard let (config, bot) = await provider() else {
                 await sleep(Self.idleWait)
                 continue
             }
-            let outcome = await Self.pollOnce(client: bot.client, config: bot.settings, queue: bot.queue,
+            let outcome = await Self.pollOnce(client: bot.client, config: config, queue: bot.queue,
                                               offsetURL: offsetURL, botUsername: bot.username,
-                                              log: log, drain: false)
+                                              log: log, drain: false, ownsTopic: ownsTopic)
             switch outcome {
             case .ok:
                 failures = 0
@@ -269,7 +271,8 @@ final class TelegramPoller: @unchecked Sendable {
 
     static func pollOnce(client: TelegramClient, config: TelegramPollSettings, queue: TelegramBotQueue,
                          offsetURL: URL, botUsername: String,
-                         log: @Sendable (String) -> Void, drain: Bool) async -> TelegramPollOutcome {
+                         log: @Sendable (String) -> Void, drain: Bool,
+                         ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
         let offset = TelegramOffset.read(offsetURL)
         let payload: [String: Any] = [
             "offset": offset + 1,
@@ -287,14 +290,15 @@ final class TelegramPoller: @unchecked Sendable {
         case .failed: return .failed
         case .updates(let updates):
             return await apply(updates, config: config, queue: queue, offset: offset,
-                               offsetURL: offsetURL, botUsername: botUsername, log: log, drain: drain)
+                               offsetURL: offsetURL, botUsername: botUsername, log: log, drain: drain,
+                               ownsTopic: ownsTopic)
         }
     }
 
     private static func apply(_ updates: [TelegramUpdate], config: TelegramPollSettings,
                               queue: TelegramBotQueue, offset: Int, offsetURL: URL,
                               botUsername: String, log: @Sendable (String) -> Void,
-                              drain: Bool) async -> TelegramPollOutcome {
+                              drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
         guard !updates.isEmpty else { return .ok(accepted: 0, dropped: 0) }
 
         var maxId = offset
@@ -312,7 +316,8 @@ final class TelegramPoller: @unchecked Sendable {
         let allowed = Set(config.allowed)
         for update in updates {
             let inbound = TelegramInboundParser.parse(update, chatId: config.chatId,
-                                                      allowed: allowed, botUsername: botUsername)
+                                                      allowed: allowed, botUsername: botUsername,
+                                                      ownsTopic: ownsTopic)
             switch inbound {
             case .drop(let reason):
                 dropped += 1

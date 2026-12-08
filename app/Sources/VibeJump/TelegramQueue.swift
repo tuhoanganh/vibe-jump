@@ -16,14 +16,17 @@ struct TelegramOp: Sendable {
     let priority: TelegramPriority
     let calls: [TelegramCall]
     let statusTopic: Int?
+    /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
+    let dedupe: Bool
     let onResult: @Sendable (TelegramResult) -> Void
 
     init(key: String, priority: TelegramPriority, calls: [TelegramCall], statusTopic: Int? = nil,
-         onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
+         dedupe: Bool = true, onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
         self.key = key
         self.priority = priority
         self.calls = calls
         self.statusTopic = statusTopic
+        self.dedupe = dedupe
         self.onResult = onResult
     }
 }
@@ -65,7 +68,7 @@ struct TelegramOutbox {
     }
 
     mutating func put(_ op: TelegramOp, now: Date) {
-        guard !op.calls.isEmpty, lastSent[op.key] != op.calls else { return }
+        guard !op.calls.isEmpty, !op.dedupe || lastSent[op.key] != op.calls else { return }
         seq += 1
         pending[op.key] = Pending(op: op, seq: seq, from: 0, attempts: 0, notBefore: now)
     }
@@ -111,7 +114,7 @@ struct TelegramOutbox {
     }
 
     mutating func succeeded(_ op: TelegramOp) {
-        lastSent[op.key] = op.calls
+        if op.dedupe { lastSent[op.key] = op.calls }
         if pending[op.key]?.op.calls == op.calls { pending[op.key] = nil }
     }
 

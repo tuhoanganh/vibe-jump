@@ -1,6 +1,6 @@
 import Foundation
 
-struct SessionKey: Hashable {
+struct SessionKey: Hashable, Sendable {
     static let local = "local"
     static let localLabel = "This Mac"
 
@@ -257,13 +257,16 @@ struct SessionTable {
     }
 
     /// A post for a session with no record yet is dropped. The next statusLine refresh brings the same facts again.
-    mutating func applyMeta(_ meta: SessionMeta, host: String) {
+    @discardableResult
+    mutating func applyMeta(_ meta: SessionMeta, host: String) -> Bool {
         let key = SessionKey(host: host, sessionId: meta.sessionId)
-        guard let record = records[key] else { return }
+        guard let record = records[key] else { return false }
         var updated = record
         if let model = meta.model { updated.model = model }
         if let effort = meta.effort { updated.effort = effort }
-        if updated != record { records[key] = updated }
+        guard updated != record else { return false }
+        records[key] = updated
+        return true
     }
 
     @discardableResult

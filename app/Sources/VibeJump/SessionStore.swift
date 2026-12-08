@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -36,6 +37,13 @@ struct CardAsk: Equatable {
     let prompt: HeldPrompt
     let route: AnswerRoute
     let sending: PermissionAnswer?
+}
+
+enum SessionChange: Equatable, Sendable {
+    case live
+    case archived
+    case names
+    case dropped([SessionKey])
 }
 
 struct ScrollRequest: Equatable {
@@ -90,6 +98,7 @@ final class SessionStore: ObservableObject {
 
     var onCommand: (PanelCommand) -> Void = { _ in }
     var onAttention: (AttentionEvent) -> Void = { _ in }
+    let changeFeed = PassthroughSubject<SessionChange, Never>()
     private(set) var refreshTask: Task<Void, Never>?
 
     private let engine: Engine
@@ -126,16 +135,21 @@ final class SessionStore: ObservableObject {
         guard live.records[key] != nil, held[key] == nil, archived.insert(key).inserted else { return }
         AppLog.write("archive \(key.host) \(key.sessionId.prefix(8))")
         reconcileSelection()
+        changeFeed.send(.archived)
     }
 
     func unarchiveAll() {
-        for key in archived { AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) all") }
+        guard !archived.isEmpty else { return }
+        let cleared = archived
+        for key in cleared { AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) all") }
         archived = []
+        changeFeed.send(.archived)
     }
 
     private func unarchive(_ key: SessionKey, reason: String) {
         guard archived.remove(key) != nil else { return }
         AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) \(reason)")
+        changeFeed.send(.archived)
     }
 
     private func dropArchivedGone() {
@@ -143,12 +157,13 @@ final class SessionStore: ObservableObject {
     }
 
     func apply(_ request: HookRequest) {
+        let key = SessionKey(request)
         switch request.event.kind {
-        case .userPromptSubmit(let prompt) where PromptText.isUserPrompt(prompt): unarchive(SessionKey(request), reason: "prompt")
-        case .permissionRequest: unarchive(SessionKey(request), reason: "permission")
+        case .userPromptSubmit(let prompt) where PromptText.isUserPrompt(prompt): unarchive(key, reason: "prompt")
+        case .permissionRequest: unarchive(key, reason: "permission")
+        case .sessionStart: unarchive(key, reason: "started")
         default: break
         }
-        let key = SessionKey(request)
         let before = live.records[key]?.work
         let change = live.apply(request)
         if let after = live.records[key]?.work { logWork(key, before, after) }
@@ -158,11 +173,12 @@ final class SessionStore: ObservableObject {
             if change.finishes { onAttention(.raised(.finished, change.key)) }
             if change.new.isFailed, !change.old.isFailed { onAttention(.raised(.failed, change.key)) }
         }
+        changeFeed.send(.live)
     }
 
     func applyStatusline(_ post: StatuslinePost) {
         if let usage = post.usage { applyUsage(usage, host: post.host) }
-        if let meta = post.meta { live.applyMeta(meta, host: post.host) }
+        if let meta = post.meta, live.applyMeta(meta, host: post.host) { changeFeed.send(.live) }
     }
 
     func applyUsage(_ new: HostUsage, host: String) {
@@ -345,6 +361,7 @@ final class SessionStore: ObservableObject {
         names = DisplayNames()
         saveNames()
         cancelRename()
+        changeFeed.send(.names)
     }
 
     func beginRename(_ target: RenameTarget) {
@@ -361,11 +378,13 @@ final class SessionStore: ObservableObject {
         names.rename(renameDraft, for: target)
         saveNames()
         cancelRename()
+        changeFeed.send(.names)
     }
 
     func clearName(_ target: RenameTarget) {
         names.rename("", for: target)
         saveNames()
+        changeFeed.send(.names)
     }
 
     func cancelRename() {
@@ -466,13 +485,19 @@ final class SessionStore: ObservableObject {
                 AppLog.write("list failed: \(message)")
                 state = .failed(message: message, previous: previous)
             }
-            for key in live.dropDead(isAlive: Self.processAlive) {
+            let dropped = live.dropDead(isAlive: Self.processAlive)
+            for key in dropped {
                 AppLog.write("session \(key.host) \(key.sessionId.prefix(8)) dropped, process gone")
             }
             dropArchivedGone()
             releaseStale()
-            if let fetched = await listed { agents = fetched }
+            if let fetched = await listed, fetched != agents {
+                agents = fetched
+                changeFeed.send(.live)
+            }
             reconcileSelection()
+            if !dropped.isEmpty { changeFeed.send(.dropped(dropped)) }
+            changeFeed.send(.live)
             refreshTask = nil
             if refreshQueued {
                 refreshQueued = false

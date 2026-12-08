@@ -82,6 +82,7 @@ extension SelfTest {
         checkTelegramRateLimit()
         checkTelegramSettles()
         await checkTelegramDriver()
+        checkTelegramTopics()
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],
@@ -526,6 +527,20 @@ extension SelfTest {
         gone.op.onResult(.threadGone)
         check("threadGone reaches the caller", goneResults.take("reply-1") == [.threadGone])
         check("a threadGone op is not retried", isIdle(box.next(now: now)))
+
+        var repeatBox = TelegramOutbox()
+        let reopen = TelegramOp(key: "topic:reopen", priority: .lifecycle,
+                                calls: [.json("reopenForumTopic", ["chat_id": 1])], dedupe: false)
+        repeatBox.put(reopen, now: now)
+        guard case .send(let first) = repeatBox.next(now: now) else { return check("a lifecycle op repeats after it succeeded", false) }
+        recordCalls(first, in: &repeatBox, at: now)
+        let later = now.addingTimeInterval(1.1)
+        repeatBox.put(reopen, now: later)
+        if case .send = repeatBox.next(now: later) {
+            check("a lifecycle op repeats after it succeeded", true)
+        } else {
+            check("a lifecycle op repeats after it succeeded", false)
+        }
     }
 
     private static func makeQueue(_ wire: TelegramWire, _ clock: TelegramClock) -> TelegramBotQueue {

@@ -77,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "description": f"Too Many Requests: retry after {seconds}",
                                    "parameters": {"retry_after": seconds}})
         body = self.result(method, params)
-        self.log(method, params, 200, True)
+        self.log(method, params, 200, True, body)
         self.send(200, body)
 
     def result(self, method, params):
@@ -106,14 +106,20 @@ class Handler(BaseHTTPRequestHandler):
                                            "icon_color": params.get("icon_color")}}
         return {"ok": True, "result": True}
 
-    def log(self, method, params, status, ok):
+    def log(self, method, params, status, ok, result=None):
         text = params.get("text")
         entry = {"method": method, "status": status, "ok": bool(ok),
                  "text_len": len(text.encode()) if isinstance(text, str) else 0}
         if "message_thread_id" in params:
             entry["thread"] = params["message_thread_id"]
+        if "name" in params:
+            entry["name"] = params["name"]
+        if "icon_color" in params:
+            entry["icon_color"] = params["icon_color"]
         if method == "getUpdates":
             entry["offset"] = params.get("offset")
+        if method == "createForumTopic" and isinstance(result, dict):
+            entry["thread"] = (result.get("result") or {}).get("message_thread_id")
         print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
 
     def log_message(self, *args):
