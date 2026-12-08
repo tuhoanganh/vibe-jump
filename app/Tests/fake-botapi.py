@@ -66,6 +66,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"ok": False, "error_code": 400, "description":
                                    "Bad Request: message is not modified: specified new message content and reply "
                                    "markup are exactly the same as a current content and reply markup of the message"})
+        if mode == "editnotfound" and method == "editMessageText":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400,
+                                   "description": "Bad Request: message to edit not found"})
         if mode == "conflict":
             self.log(method, params, 409, False)
             return self.send(409, {"ok": False, "error_code": 409, "description":
@@ -110,6 +114,12 @@ class Handler(BaseHTTPRequestHandler):
         text = params.get("text")
         entry = {"method": method, "status": status, "ok": bool(ok),
                  "text_len": len(text.encode()) if isinstance(text, str) else 0}
+        if method in ("sendMessage", "editMessageText") and isinstance(result, dict):
+            assigned = (result.get("result") or {}).get("message_id")
+            if assigned is not None:
+                entry["message_id"] = assigned
+        if params.get("disable_notification"):
+            entry["silent"] = True
         if "message_thread_id" in params:
             entry["thread"] = params["message_thread_id"]
         if "name" in params:
@@ -118,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
             entry["icon_color"] = params["icon_color"]
         if method == "getUpdates":
             entry["offset"] = params.get("offset")
+        if method in ("pinChatMessage", "editMessageText") and "message_id" in params:
+            entry["message_id"] = params["message_id"]
         if method == "createForumTopic" and isinstance(result, dict):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")
         print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)

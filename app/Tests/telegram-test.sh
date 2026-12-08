@@ -142,6 +142,7 @@ mkdir -p "$SUPPORT2"
 start_stub "$T/empty.json" || { print "FAIL stub did not start"; exit 1; }
 mkfifo "$CTL"
 VIBE_JUMP_SUPPORT_DIR="$SUPPORT2" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG2" \
+  VIBE_JUMP_TG_STATUS_FLOOR=0 \
   "$BIN" --telegram-serve --no-poll < "$CTL" > "$SERVE_LOG" 2>&1 &
 SERVE_PID=$!
 exec 8> "$CTL"
@@ -173,6 +174,47 @@ for line in open(sys.argv[1]):
 [[ -n "$THREAD" ]] && pass "the created topic has a thread id" || fail "the created topic has a thread id"
 has "the topic is named folder · session" "$STUBLOG" '"name":"vj-s01-scratch · 33f2544e"'
 has "the topic uses the Mac bot's icon color" "$STUBLOG" '"icon_color":7322096'
+
+wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "a SessionStart pins the status message" || fail "a SessionStart pins the status message"
+STATUS_MSG="$(python3 -I -c 'import json,sys
+for line in open(sys.argv[1]):
+    e=json.loads(line)
+    if e.get("method")=="sendMessage" and e.get("silent") and e.get("text_len",0)>13:
+        print(e.get("message_id","")); break' "$STUBLOG")"
+[[ -n "$STATUS_MSG" ]] && pass "the status message has a message id" || fail "the status message has a message id"
+grep '"method":"sendMessage"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the status message lands in the created thread" || fail "the status message lands in the created thread"
+grep '"method":"sendMessage"' "$STUBLOG" | grep -q '"silent":true' && pass "the status message is silent" || fail "the status message is silent"
+python3 -I -c 'import json,sys
+sys.exit(0 if any(json.loads(l).get("method")=="sendMessage" and json.loads(l).get("silent") and json.loads(l).get("text_len",0)>13 for l in open(sys.argv[1])) else 1)' "$STUBLOG" \
+  && pass "the status text is longer than the end notice" || fail "the status text is longer than the end notice"
+grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$STATUS_MSG" && pass "the pin targets the status message" || fail "the pin targets the status message"
+grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q '"silent":true' && pass "the pin is silent" || fail "the pin is silent"
+
+post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
+wait_for '"method":"editMessageText"' "$STUBLOG" && pass "a prompt edits the status message" || fail "a prompt edits the status message"
+grep '"method":"editMessageText"' "$STUBLOG" | grep -q "\"message_id\":$STATUS_MSG" && pass "the prompt edit targets the status message" || fail "the prompt edit targets the status message"
+
+post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
+wait_count '"method":"editMessageText"' "$STUBLOG" 2 && pass "a Stop edits the status message again" || fail "a Stop edits the status message again"
+
+print -r -- editnotfound > "$MODE"
+post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
+wait_count '"method":"sendMessage"' "$STUBLOG" 2 && pass "a missing status message is re-posted" || fail "a missing status message is re-posted"
+NEW_STATUS="$(python3 -I -c 'import json,sys
+ids=[]
+for line in open(sys.argv[1]):
+    e=json.loads(line)
+    if e.get("method")=="sendMessage" and e.get("silent") and e.get("text_len",0)>13:
+        ids.append(e.get("message_id"))
+print(ids[1] if len(ids)>1 else "")' "$STUBLOG")"
+[[ -n "$NEW_STATUS" && "$NEW_STATUS" != "$STATUS_MSG" ]] && pass "the re-post gets a new message id" || fail "the re-post gets a new message id"
+for (( i=0; i<240; i++ )); do grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && break; sleep 0.05; done
+grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && pass "the re-post is pinned" || fail "the re-post is pinned"
+
+: > "$MODE"
+post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
+for (( i=0; i<240; i++ )); do grep '"method":"editMessageText"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && break; sleep 0.05; done
+grep '"method":"editMessageText"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && pass "the Stop edits the re-posted status" || fail "the Stop edits the re-posted status"
 
 print -r -- "rename $SID Test Rename" >&8
 wait_for '"method":"editForumTopic"' "$STUBLOG" && pass "a panel rename edits the topic" || fail "a panel rename edits the topic"

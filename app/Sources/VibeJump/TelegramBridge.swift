@@ -12,6 +12,9 @@ struct TopicRecord: Equatable, Sendable {
     var title: String
     var state: TopicState
     var updatedAt: Date
+    var statusMessageId: Int?
+    /// The last status text sent or attempted this run. Not persisted, so a launch re-edits every live topic once.
+    var statusText: String? = nil
 }
 
 struct TopicMap: Equatable, Sendable {
@@ -28,10 +31,11 @@ struct TopicMap: Equatable, Sendable {
 struct TopicView: Equatable, Sendable {
     var title: String
     var state: TopicState
+    var statusText: String? = nil
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename
+    case create, close, reopen, rename, status, pin
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -44,10 +48,14 @@ enum TopicOp: Equatable, Sendable {
     case rename(SessionKey, threadId: Int, title: String)
     case close(SessionKey, threadId: Int, state: TopicState)
     case reopen(SessionKey, threadId: Int)
+    case postStatus(SessionKey, threadId: Int, text: String)
+    case editStatus(SessionKey, threadId: Int, messageId: Int, text: String)
+    case pinStatus(SessionKey, messageId: Int)
 
     var key: SessionKey {
         switch self {
-        case .create(let key, _, _), .rename(let key, _, _), .close(let key, _, _), .reopen(let key, _):
+        case .create(let key, _, _), .rename(let key, _, _), .close(let key, _, _), .reopen(let key, _),
+             .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _):
             key
         }
     }
@@ -58,19 +66,45 @@ enum TopicOp: Equatable, Sendable {
         case .rename: .rename
         case .close: .close
         case .reopen: .reopen
+        case .postStatus, .editStatus: .status
+        case .pinStatus: .pin
         }
     }
 
     var opKey: TopicOpKey { TopicOpKey(kind: kind, topic: key) }
 
     var queueKey: String {
-        "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
+        switch self {
+        case .postStatus, .editStatus:
+            "status:\(key.host):\(key.sessionId)"
+        case .pinStatus(_, let messageId):
+            "statuspin:\(messageId)"
+        case .create, .rename, .close, .reopen:
+            "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
+        }
     }
 
-    var queuePriority: TelegramPriority { .lifecycle }
+    var queuePriority: TelegramPriority {
+        switch self {
+        case .postStatus, .editStatus, .pinStatus: .status
+        case .create, .rename, .close, .reopen: .lifecycle
+        }
+    }
+
+    var statusFloorThread: Int? {
+        switch self {
+        case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
+        case .pinStatus, .create, .rename, .close, .reopen: nil
+        }
+    }
 
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
-    var dedupe: Bool { false }
+    var dedupe: Bool {
+        switch self {
+        case .postStatus, .editStatus, .pinStatus: true
+        case .create, .rename, .close, .reopen: false
+        }
+    }
 
     func calls(chatId: Int64) -> [TelegramCall] {
         switch self {
@@ -88,12 +122,51 @@ enum TopicOp: Equatable, Sendable {
             return calls
         case .reopen(_, let threadId):
             return [.json("reopenForumTopic", ["chat_id": chatId, "message_thread_id": threadId])]
+        case .postStatus(_, let threadId, let text):
+            return [.json("sendMessage", ["chat_id": chatId, "message_thread_id": threadId,
+                                          "text": text, "disable_notification": true])]
+        case .editStatus(_, _, let messageId, let text):
+            return [.json("editMessageText", ["chat_id": chatId, "message_id": messageId, "text": text])]
+        case .pinStatus(_, let messageId):
+            return [.json("pinChatMessage", ["chat_id": chatId, "message_id": messageId,
+                                             "disable_notification": true])]
         }
     }
 
     func telegramOp(chatId: Int64, onResult: @escaping @Sendable (TelegramResult) -> Void) -> TelegramOp {
         TelegramOp(key: queueKey, priority: queuePriority, calls: calls(chatId: chatId),
-                   dedupe: dedupe, onResult: onResult)
+                   statusTopic: statusFloorThread, dedupe: dedupe, onResult: onResult)
+    }
+}
+
+/// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
+enum TopicStatus {
+    static func text(for live: LiveSession, usage: HostUsage?, readOnly: Bool, now: Date) -> String {
+        var lines = [live.status.label]
+        let who = [live.model, live.effort.map(SessionEffort.label)].compactMap { $0 }.joined(separator: " · ")
+        if !who.isEmpty { lines.append(who) }
+        if let usage, let meter = UsageMeter.text(usage, now: now) { lines.append(meter) }
+        let tally = counts(live.work)
+        if !tally.isEmpty { lines.append(tally) }
+        if readOnly { lines.append("read-only from Telegram") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A Mac session VibeJump cannot type into: no iTerm2 tab.
+    static func readOnly(_ live: LiveSession) -> Bool {
+        guard let place = live.place else { return true }
+        if case .iterm = place { return false }
+        return true
+    }
+
+    static func counts(_ work: SessionWork) -> String {
+        var parts: [String] = []
+        let running = work.runningSubagents
+        if running > 0 { parts.append("\(running) subagent" + (running == 1 ? "" : "s")) }
+        let jobs = work.backgroundJobs.count
+        if jobs > 0 { parts.append("\(jobs) background job" + (jobs == 1 ? "" : "s")) }
+        if let summary = work.taskSummary { parts.append(summary) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -157,6 +230,14 @@ enum TopicPlan {
             if record.title != view.title, !inflight.contains(TopicOpKey(kind: .rename, topic: key)) {
                 ops.append(.rename(key, threadId: record.threadId, title: view.title))
             }
+            if record.state.isOpen, view.state.isOpen, let statusText = view.statusText,
+               record.statusText != statusText, !inflight.contains(TopicOpKey(kind: .status, topic: key)) {
+                if let messageId = record.statusMessageId {
+                    ops.append(.editStatus(key, threadId: record.threadId, messageId: messageId, text: statusText))
+                } else {
+                    ops.append(.postStatus(key, threadId: record.threadId, text: statusText))
+                }
+            }
         }
         return ops
     }
@@ -177,6 +258,7 @@ enum TopicPersistence {
         var title: String
         var state: TopicState
         var updatedAt: Double
+        var statusMessageId: Int?
     }
 
     static func load(from dir: URL) -> TopicMap {
@@ -187,7 +269,8 @@ enum TopicPersistence {
         for topic in wire.topics {
             map.records[SessionKey(host: topic.host, sessionId: topic.sessionId)] =
                 TopicRecord(threadId: topic.threadId, title: topic.title, state: topic.state,
-                            updatedAt: Date(timeIntervalSince1970: topic.updatedAt))
+                            updatedAt: Date(timeIntervalSince1970: topic.updatedAt),
+                            statusMessageId: topic.statusMessageId)
         }
         return map
     }
@@ -199,7 +282,8 @@ enum TopicPersistence {
             .map {
                 WireTopic(host: $0.key.host, sessionId: $0.key.sessionId, threadId: $0.value.threadId,
                           title: $0.value.title, state: $0.value.state,
-                          updatedAt: $0.value.updatedAt.timeIntervalSince1970)
+                          updatedAt: $0.value.updatedAt.timeIntervalSince1970,
+                          statusMessageId: $0.value.statusMessageId)
             }
         let data = try JSONEncoder().encode(Wire(version: 1, topics: topics))
         try HookInstaller.writeAtomically(data, to: dir.appendingPathComponent(fileName), mode: 0o600)
@@ -258,6 +342,7 @@ final class TelegramBridge {
     private(set) var map: TopicMap
     private var inflight: Set<TopicOpKey> = []
     private var ended: Set<SessionKey> = []
+    private var statusReposted: Set<SessionKey> = []
     private var running = false
 
     init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.macIconColor,
@@ -305,6 +390,14 @@ final class TelegramBridge {
 
     func finish(_ op: TopicOp, _ result: TelegramResult) {
         inflight.remove(op.opKey)
+        if case .pinStatus = op {
+            switch result {
+            case .threadGone: forget(op)
+            case .failed: log("tg status pin failed \(sid8(op.key))")
+            default: break
+            }
+            return
+        }
         switch result {
         case .ok(let reply):
             complete(op, reply)
@@ -312,6 +405,8 @@ final class TelegramBridge {
             complete(op, TelegramReply())
         case .threadGone:
             forget(op)
+        case .failed where op.kind == .status:
+            statusFailed(op)
         default:
             break
         }
@@ -323,9 +418,13 @@ final class TelegramBridge {
             let state: TopicState = live.phase.isEnded ? .ended : (store.archived.contains(key) ? .archived : .open)
             let custom = store.names.session(NameKey.hook(host: key.host, sessionId: key.sessionId))
             let listed = store.agents[key.sessionId]?.name
+            let statusText = state.isOpen
+                ? TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
+                                   readOnly: TopicStatus.readOnly(live), now: clock())
+                : nil
             views[key] = TopicView(title: TopicNaming.title(cwd: live.cwd, sessionId: key.sessionId,
                                                             custom: custom, listed: listed),
-                                   state: state)
+                                   state: state, statusText: statusText)
         }
         for key in ended where views[key] == nil {
             guard let record = map[key] else { continue }
@@ -344,9 +443,47 @@ final class TelegramBridge {
     private func complete(_ op: TopicOp, _ reply: TelegramReply) {
         guard apply(op, reply) else { return }
         if let line = line(for: op) { log(line) }
+        if case .editStatus = op {
+            reconcile()
+            return
+        }
         save()
         threads.replace(map.ownedThreads)
+        if case .postStatus(let key, _, _) = op, let messageId = map[key]?.statusMessageId {
+            pin(key, messageId: messageId)
+        }
         reconcile()
+    }
+
+    private func pin(_ key: SessionKey, messageId: Int) {
+        dispatch(.pinStatus(key, messageId: messageId))
+    }
+
+    /// A failed status edit is re-posted once per launch. A failed post records its attempted text so the same render does not loop.
+    private func statusFailed(_ op: TopicOp) {
+        let key = op.key
+        if case .editStatus = op {
+            if statusReposted.contains(key) {
+                log("tg status failed \(sid8(key))")
+                return
+            }
+            statusReposted.insert(key)
+            if var record = map[key] {
+                record.statusMessageId = nil
+                record.statusText = nil
+                map[key] = record
+                save()
+            }
+            log("tg status repost \(sid8(key))")
+            reconcile()
+        } else if case .postStatus(_, _, let text) = op {
+            if var record = map[key] {
+                record.statusText = text
+                map[key] = record
+            }
+            log("tg status failed \(sid8(key))")
+            reconcile()
+        }
     }
 
     private func forget(_ op: TopicOp) {
@@ -363,7 +500,7 @@ final class TelegramBridge {
         case .create(let key, let title, _):
             guard let threadId = reply.threadId else { return false }
             map[key] = TopicRecord(threadId: threadId, title: title, state: .open,
-                                   updatedAt: Date())
+                                   updatedAt: Date(), statusMessageId: nil)
         case .rename(let key, _, let title):
             guard var record = map[key] else { return false }
             record.title = title
@@ -379,6 +516,17 @@ final class TelegramBridge {
             record.state = .open
             record.updatedAt = Date()
             map[key] = record
+        case .postStatus(let key, _, let text):
+            guard let messageId = reply.messageId, var record = map[key] else { return false }
+            record.statusMessageId = messageId
+            record.statusText = text
+            map[key] = record
+        case .editStatus(let key, _, _, let text):
+            guard var record = map[key] else { return false }
+            record.statusText = text
+            map[key] = record
+        case .pinStatus:
+            return true
         }
         return true
     }
@@ -394,6 +542,10 @@ final class TelegramBridge {
             return "tg topic close \(id) thread=\(threadId)"
         case .reopen(_, let threadId):
             return "tg topic reopen \(id) thread=\(threadId)"
+        case .postStatus(_, let threadId, _):
+            return "tg status post \(id) thread=\(threadId) message=\(map[op.key]?.statusMessageId ?? 0)"
+        case .editStatus, .pinStatus:
+            return nil
         }
     }
 
@@ -414,6 +566,7 @@ final class TelegramRuntime {
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
     private var changeSink: AnyCancellable?
+    private var usageSink: AnyCancellable?
     private var cached: (key: String, bot: TelegramBot)?
 
     init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil) {
@@ -438,6 +591,9 @@ final class TelegramRuntime {
                 self?.bridge?.handle(change)
             }
         }
+        usageSink = store.$usage.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.bridge?.handle(.live) }
+        }
         guard polling else { return }
         let poller = TelegramPoller(
             provider: { [weak self] in
@@ -458,6 +614,8 @@ final class TelegramRuntime {
     func stop() {
         changeSink?.cancel()
         changeSink = nil
+        usageSink?.cancel()
+        usageSink = nil
         poller?.stop()
         poller = nil
     }

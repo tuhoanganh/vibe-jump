@@ -36,7 +36,13 @@ struct TelegramOutbox {
     static let askReserve = 1
     static let window: TimeInterval = 61
     static let minimumGap: TimeInterval = 1
-    static let statusFloor: TimeInterval = 20
+    static let statusFloor: TimeInterval = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["VIBE_JUMP_SUPPORT_DIR"]?.isEmpty == false,
+              let raw = env["VIBE_JUMP_TG_STATUS_FLOOR"], let seconds = TimeInterval(raw), seconds >= 0
+        else { return 20 }
+        return seconds
+    }()
     private static let retryDelays: [TimeInterval] = [1, 2, 4, 8, 16, 30]
 
     struct Pending: Sendable {
