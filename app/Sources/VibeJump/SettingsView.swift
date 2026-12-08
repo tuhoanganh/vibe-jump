@@ -265,6 +265,10 @@ struct SettingsView: View {
                 Toggle("Turn on the Telegram bridge", isOn: $telegram.enabled)
                 TextField("Group chat id", text: $telegram.chatId)
                 TextField("Allowed user ids", text: $telegram.allowedUserIds)
+                if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.macAccount)) {
+                    Label(gap.warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.red)
+                }
             } footer: {
                 Text("Every bot obeys only these user ids, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -518,8 +522,10 @@ private struct ThisMachineBotRows: View {
             Spacer()
             if testing { ProgressView().controlSize(.small) }
             Button("Test connection", action: test)
-                .disabled(testing || settings.chatID == nil || (typed.isEmpty && !saved))
+                .disabled(testing)
         }
+        .onChange(of: settings.chatId) { testStatus = nil }
+        .onChange(of: settings.allowedUserIds) { testStatus = nil }
     }
 
     private func save() {
@@ -541,11 +547,15 @@ private struct ThisMachineBotRows: View {
     }
 
     private func test() {
-        guard let chatId = settings.chatID,
-              let token = typed.isEmpty ? settings.token(account) : typed,
+        let candidate = typed.isEmpty ? settings.token(account) : typed
+        error = nil
+        if let gap = settings.gap(token: candidate) {
+            testStatus = .failed(gap.warning)
+            return
+        }
+        guard let token = candidate, let chatId = settings.chatID,
               let base = TelegramAPI.baseURL(setting: nil) else { return }
         testing = true
-        error = nil
         testStatus = nil
         Task { @MainActor in
             testStatus = await TelegramCheck.run(token: token, chatId: chatId, base: base)

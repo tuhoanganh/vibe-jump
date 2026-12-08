@@ -571,33 +571,43 @@ final class TelegramRuntime {
     private let supportDir: URL
     private let tokenOverride: String?
     private let notifier: BridgeNotifying
+    private let log: @Sendable (String) -> Void
 
     let threads = TopicThreads()
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
     private var changeSink: AnyCancellable?
     private var usageSink: AnyCancellable?
-    private var cached: (key: String, bot: TelegramBot)?
+    private var settingsSink: AnyCancellable?
+    private var lastReadiness: TelegramReadiness?
+    private var connection: (key: String, client: TelegramClient, queue: TelegramBotQueue, username: String)?
 
     init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil,
-         notifier: BridgeNotifying = EngineBridgeNotifier(engine: .resolve())) {
+         notifier: BridgeNotifying = EngineBridgeNotifier(engine: .resolve()),
+         log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.settings = settings
         self.store = store
         self.supportDir = supportDir
         self.tokenOverride = tokenOverride
         self.notifier = notifier
+        self.log = log
     }
 
-    var enabled: Bool { settings.enabled && token() != nil }
+    var readiness: TelegramReadiness { settings.readiness(token: token()) }
 
     func start(polling: Bool = true) {
         guard bridge == nil else { return }
         let bridge = TelegramBridge(
             store: store, supportDir: supportDir, threads: threads,
-            isEnabled: { [weak self] in self?.enabled ?? false },
-            transport: QueueTopicTransport(bot: { [weak self] in await self?.bot() }))
+            isEnabled: { [weak self] in self?.readiness == .ready },
+            transport: QueueTopicTransport(bot: { [weak self] in await self?.bot() }), log: log)
         self.bridge = bridge
         bridge.start()
+        readinessChanged()
+        // objectWillChange fires before the new value is stored, so read readiness on the next turn.
+        settingsSink = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.readinessChanged() }
+        }
         changeSink = store.changeFeed.sink { [weak self] change in
             MainActor.assumeIsolated {
                 self?.bridge?.handle(change)
@@ -614,7 +624,7 @@ final class TelegramRuntime {
                 return (bot.settings, bot)
             },
             offsetURL: supportDir.appendingPathComponent("telegram-offset"),
-            log: { AppLog.write($0) },
+            log: log,
             onConflict: { [weak self] in
                 guard let self else { return }
                 await MainActor.run { self.settings.pollConflict = true }
@@ -629,8 +639,25 @@ final class TelegramRuntime {
         changeSink = nil
         usageSink?.cancel()
         usageSink = nil
+        settingsSink?.cancel()
+        settingsSink = nil
         poller?.stop()
         poller = nil
+    }
+
+    private func readinessChanged() {
+        let now = readiness
+        guard now != lastReadiness else { return }
+        lastReadiness = now
+        switch now {
+        case .ready:
+            log("tg ready")
+            bridge?.reconcile()
+        case .idle(let gap):
+            log("tg idle reason=\(gap.rawValue)")
+        case .off:
+            break
+        }
     }
 
     /// Gated on the Telegram switch, not the Mac bot token, because the VM bot does the work.
@@ -647,17 +674,18 @@ final class TelegramRuntime {
     }
 
     func bot() async -> TelegramBot? {
-        guard settings.enabled, let token = token(), let chatId = settings.chatID, !settings.allowed.isEmpty,
+        let token = token()
+        guard settings.readiness(token: token) == .ready, let token, let chatId = settings.chatID,
               let base = TelegramAPI.baseURL(setting: nil) else { return nil }
         let key = "\(token)\n\(base.absoluteString)\n\(chatId)"
-        if let cached, cached.key == key { return cached.bot }
-        let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
-        let username = await TelegramPoller.username(client)
-        let settings = TelegramPollSettings(token: token, chatId: chatId, allowed: self.settings.allowed, base: base)
-        let bot = TelegramBot(client: client, queue: TelegramBotQueue(client: client),
-                              username: username, settings: settings)
-        cached = (key, bot)
-        return bot
+        if connection?.key != key {
+            let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
+            let username = await TelegramPoller.username(client)
+            connection = (key, client, TelegramBotQueue(client: client), username)
+        }
+        guard let connection else { return nil }
+        return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,
+                           settings: TelegramPollSettings(token: token, chatId: chatId, allowed: settings.allowed, base: base))
     }
 
     private func token() -> String? {

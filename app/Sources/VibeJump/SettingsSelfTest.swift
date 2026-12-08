@@ -128,6 +128,45 @@ extension SelfTest {
         } else {
             check("the General pane renders in dark mode", false, "no bitmap")
         }
+
+        await checkAllowedIdsField(settingsFile: settingsFile)
+    }
+
+    private static func checkAllowedIdsField(settingsFile: URL) async {
+        let suite = "local.vibejump.selftest.settings.allowed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SettingsPane.telegram.store(in: defaults)
+        defaults.set(true, forKey: TelegramSettings.enabledKey)
+        defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
+        let secrets = EphemeralSecrets([TelegramSettings.macAccount: "render"])
+        guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [],
+                                                   telegramSecrets: secrets, step: .milliseconds(60)),
+              let content = shot.window.contentView else {
+            check("the allowed-ids field renders", false, "no window")
+            return
+        }
+        var fields: [NSTextField] = []
+        func walk(_ view: NSView) {
+            if let field = view as? NSTextField, field.isEditable, !(field is NSSecureTextField) { fields.append(field) }
+            view.subviews.forEach(walk)
+        }
+        walk(content)
+        guard let field = fields.first(where: { $0.stringValue.isEmpty }),
+              shot.window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+            check("the allowed-ids field takes focus", false, "\(fields.map(\.stringValue))")
+            return
+        }
+        var saved: [String] = []
+        for character in "263847120, 42" {
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+            try? await Task.sleep(for: .milliseconds(10))
+            saved.append(defaults.string(forKey: TelegramSettings.allowedKey) ?? "")
+        }
+        check("the allowed-ids field saves each keystroke while it has focus",
+              saved.first == "2" && saved.last == "263847120, 42" && field.currentEditor() != nil, "\(saved)")
+        check("a typed id with a comma and a space parses",
+              TelegramSettings(defaults: defaults, secrets: secrets).allowed == [263847120, 42])
     }
 
     static func renderSettings(into directory: String) async -> Int32 {
@@ -168,6 +207,13 @@ extension SelfTest {
            let data = shot.frame.representation(using: .png, properties: [:]) {
             try? data.write(to: dir.appendingPathComponent("render-settings-telegram-empty.png"))
             print("wrote render-settings-telegram-empty.png")
+        }
+
+        defaults.set("", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [], telegramSecrets: telegramSecrets),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-no-allowed.png"))
+            print("wrote render-settings-telegram-no-allowed.png")
         }
 
         SettingsPane.shortcuts.store(in: defaults)

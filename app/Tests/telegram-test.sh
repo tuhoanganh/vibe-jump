@@ -87,11 +87,11 @@ cat > "$T/updates2.json" <<'JSON'
 JSON
 
 start_stub() {
-  local updates_file=$1
+  local updates_file=$1 poll_sleep=${2:-0}
   (( STUB_PID > 0 )) && { kill $STUB_PID 2>/dev/null; wait $STUB_PID 2>/dev/null; }
   PORT=$(( 20000 + (RANDOM % 20000) ))
   : > "$STUBLOG"
-  python3 -I "$STUB" --port $PORT --mode-file "$MODE" --updates-file "$updates_file" >"$STUBLOG" 2>&1 &
+  python3 -I "$STUB" --port $PORT --mode-file "$MODE" --updates-file "$updates_file" --poll-sleep $poll_sleep >"$STUBLOG" 2>&1 &
   STUB_PID=$!
   local i
   for (( i=0; i<100; i++ )); do nc -z 127.0.0.1 $PORT 2>/dev/null && return 0; sleep 0.05; done
@@ -152,7 +152,8 @@ for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT2/hook.curlrc" ]] && break; sleep 0
 [[ -f "$SUPPORT2/hook.curlrc" ]] && pass "the serve instance starts its hook server" || fail "the serve instance starts its hook server"
 
 SAMPLE="$ROOT/app/Tests/hook-samples/local-011-SessionEnd.json"
-post_body() { curl -sS -K "$SUPPORT2/hook.curlrc" --data-binary @- >/dev/null 2>&1; }
+HOOK_DIR="$SUPPORT2"
+post_body() { curl -sS -K "$HOOK_DIR/hook.curlrc" --data-binary @- >/dev/null 2>&1; }
 post_sample() {
   python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["body"],sys.stdout)' "$1" | post_body
 }
@@ -246,7 +247,55 @@ has "the topic map keeps the session id" "$SUPPORT2/telegram-topics.json" "$SID"
 has "the topic map keeps the renamed title" "$SUPPORT2/telegram-topics.json" '"title":"vj-s01-scratch · Test Rename"'
 same "the topic map is 0600" "$(stat -f '%Lp' "$SUPPORT2/telegram-topics.json")" "600"
 
-if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" 2>/dev/null; then
+exec 8>&-
+CTL_OPEN=0
+kill $SERVE_PID 2>/dev/null
+wait $SERVE_PID 2>/dev/null
+SERVE_PID=0
+
+SUPPORT3="$T/support3"
+LOG3="$T/idle.log"
+SERVE3_LOG="$T/idle.out"
+CTL3="$T/ctl3"
+mkdir -p "$SUPPORT3"
+defaults write $DOMAIN telegram.allowedUserIds -string ""
+print -r -- '[]' > "$T/idle-updates.json"
+start_stub "$T/idle-updates.json" 0.5 || { print "FAIL stub did not start"; exit 1; }
+mkfifo "$CTL3"
+VIBE_JUMP_SUPPORT_DIR="$SUPPORT3" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG3" \
+  VIBE_JUMP_TG_STATUS_FLOOR=0 \
+  "$BIN" --telegram-serve < "$CTL3" > "$SERVE3_LOG" 2>&1 &
+SERVE_PID=$!
+exec 8> "$CTL3"
+CTL_OPEN=1
+print -r -- "$TOKEN" >&8
+for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT3/hook.curlrc" ]] && break; sleep 0.05; done
+[[ -f "$SUPPORT3/hook.curlrc" ]] && pass "the idle instance starts its hook server" || fail "the idle instance starts its hook server"
+HOOK_DIR="$SUPPORT3"
+
+session_start startup
+post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
+wait_for "tg idle reason=noAllowedUsers" "$LOG3" && pass "an empty allowlist logs why the bridge is idle" || fail "an empty allowlist logs why the bridge is idle"
+sleep 1
+same "the idle reason is logged once, not per event" "$(grep -c 'tg idle' "$LOG3")" "1"
+hasnt "an empty allowlist creates no topic" "$STUBLOG" '"method":"createForumTopic"'
+hasnt "an empty allowlist does not poll" "$STUBLOG" '"method":"getUpdates"'
+
+print -r -- "allow 2" >&8
+wait_for '"method":"createForumTopic"' "$STUBLOG" && pass "an allowed id creates the topic with no new hook event" || fail "an allowed id creates the topic with no new hook event"
+wait_for "tg ready" "$LOG3" && pass "the bridge logs ready" || fail "the bridge logs ready"
+post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
+wait_for '"method":"createForumTopic"' "$STUBLOG"
+
+print -r -- "allow 263847120" >&8
+sleep 0.3
+print -r -- '[{"update_id":910001,"message":{"message_id":31,"chat":{"id":-1005617049053,"type":"supergroup"},"from":{"id":263847120},"text":"/list"}}]' > "$T/idle-updates.json"
+wait_for '"text_len":7' "$STUBLOG" && pass "a message from the finished id is accepted" || fail "a message from the finished id is accepted"
+hasnt "the finished id is not dropped as a stranger" "$LOG3" "tg drop reason=sender"
+print -r -- '[]' > "$T/idle-updates.json"
+same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
+
+if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

@@ -41,11 +41,13 @@ if CommandLine.arguments.contains("--telegram-poll-once") {
 }
 
 @MainActor
-func telegramTestCommand(_ line: String, store: SessionStore) {
+func telegramTestCommand(_ line: String, store: SessionStore, settings: TelegramSettings) {
     let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
     guard let command = parts.first, parts.count > 1 else { return }
     let key = SessionKey(host: SessionKey.local, sessionId: parts[1])
     switch command {
+    case "allow":
+        settings.allowedUserIds = parts[1]
     case "rename" where parts.count > 2:
         store.beginRename(.session(NameKey.hook(host: key.host, sessionId: key.sessionId)))
         store.renameDraft = parts[2]
@@ -98,7 +100,7 @@ if CommandLine.arguments.contains("--telegram-serve") {
         server.start()
         Task.detached {
             while let line = readLine() {
-                await MainActor.run { telegramTestCommand(line, store: store) }
+                await MainActor.run { telegramTestCommand(line, store: store, settings: settings) }
             }
             await MainActor.run { NSApp.terminate(nil) }
         }

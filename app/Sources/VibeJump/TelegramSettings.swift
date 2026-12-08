@@ -79,6 +79,18 @@ final class TelegramSettings: ObservableObject {
         allowedUserIds.split(whereSeparator: { $0 == "," || $0.isWhitespace }).compactMap { Int64($0) }
     }
 
+    func gap(token: String?) -> TelegramGap? {
+        if token == nil { return .noToken }
+        if chatID == nil { return .noChat }
+        if allowed.isEmpty { return .noAllowedUsers }
+        return nil
+    }
+
+    func readiness(token: String?) -> TelegramReadiness {
+        guard enabled else { return .off }
+        return gap(token: token).map(TelegramReadiness.idle) ?? .ready
+    }
+
     func token(_ account: String) -> String? {
         guard let saved = secrets.read(account)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !saved.isEmpty else { return nil }
@@ -87,15 +99,37 @@ final class TelegramSettings: ObservableObject {
 
     func hasToken(_ account: String) -> Bool { token(account) != nil }
 
+    /// The Keychain is not published, so a token change announces itself to the pane and the runtime.
     @discardableResult
     func saveToken(_ raw: String, account: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        objectWillChange.send()
         return secrets.save(trimmed, account: account)
     }
 
     @discardableResult
-    func removeToken(_ account: String) -> Bool { secrets.delete(account) }
+    func removeToken(_ account: String) -> Bool {
+        objectWillChange.send()
+        return secrets.delete(account)
+    }
+}
+
+enum TelegramGap: String, Equatable {
+    case noToken, noChat, noAllowedUsers
+
+    var warning: String {
+        switch self {
+        case .noToken: "Save a bot token"
+        case .noChat: "Add the group chat id"
+        case .noAllowedUsers: "Add at least one allowed user id"
+        }
+    }
+}
+
+enum TelegramReadiness: Equatable {
+    case off, ready
+    case idle(TelegramGap)
 }
 
 enum TelegramConnection: Equatable {

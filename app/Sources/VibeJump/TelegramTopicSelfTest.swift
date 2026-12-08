@@ -652,7 +652,7 @@ extension SelfTest {
         let recorder = NotifyRecorder()
         let dir = topicDir("notify")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder)
+        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder, log: { _ in })
         runtime.start(polling: false)
         defer { runtime.stop() }
 
@@ -717,7 +717,7 @@ extension SelfTest {
         let recorder = NotifyRecorder()
         let dir = topicDir("notify-pane")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder)
+        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder, log: { _ in })
         runtime.start(polling: false)
         defer { runtime.stop() }
 
@@ -729,5 +729,51 @@ extension SelfTest {
         store.commitRename()
         check("a pane-keyed VM rename resolves to the session id and notifies once",
               recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .rename("from-pane"))])
+    }
+
+    static func checkRuntimeReadiness() async {
+        let suite = "local.vibejump.selftest.readiness.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = "424242:VJ-FAKE-TG-TOKEN"
+        let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
+        settings.enabled = true
+        settings.chatId = "-1005617049053"
+        let lines = TopicLogRecorder()
+        let dir = topicDir("readiness")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runtime = TelegramRuntime(settings: settings, store: SessionStore(engine: Engine(path: "/nonexistent")),
+                                      supportDir: dir, notifier: NotifyRecorder(), log: { lines.append($0) })
+        runtime.start(polling: false)
+        defer { runtime.stop() }
+        func settle() async { try? await Task.sleep(for: .milliseconds(30)) }
+
+        check("a missing token is logged at start", lines.all == ["tg idle reason=noToken"], "\(lines.all)")
+        settings.saveToken(token, account: TelegramSettings.macAccount)
+        await settle()
+        check("saving the token moves the idle reason on", lines.all.last == "tg idle reason=noAllowedUsers", "\(lines.all)")
+        settings.chatId = "-1005617049053"
+        settings.pollConflict = false
+        await settle()
+        check("a write that keeps readiness logs nothing", lines.all.count == 2, "\(lines.all)")
+        for typed in ["2", "26", "263847120"] {
+            settings.allowedUserIds = typed
+            await settle()
+        }
+        check("typing an allowed id logs ready once", lines.all.suffix(1) == ["tg ready"] && lines.all.count == 3, "\(lines.all)")
+        settings.allowedUserIds = ""
+        await settle()
+        check("clearing the allowlist logs the idle reason again", lines.all.last == "tg idle reason=noAllowedUsers" && lines.all.count == 4, "\(lines.all)")
+        settings.enabled = false
+        await settle()
+        check("turning the switch off logs nothing", lines.all.count == 4, "\(lines.all)")
+        settings.allowedUserIds = "263847120"
+        settings.enabled = true
+        await settle()
+        check("turning the switch on when ready logs ready", lines.all.last == "tg ready" && lines.all.count == 5, "\(lines.all)")
+        settings.removeToken(TelegramSettings.macAccount)
+        await settle()
+        check("removing the token logs why", lines.all.last == "tg idle reason=noToken", "\(lines.all)")
+        check("no readiness line carries the token", !lines.all.contains { $0.contains(token) })
     }
 }

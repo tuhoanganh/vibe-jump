@@ -75,6 +75,7 @@ extension SelfTest {
         checkTelegramBaseURL()
         checkTelegramInbound()
         checkTelegramSettings()
+        checkTelegramReadiness()
         await checkRemoteMachines()
         await checkTelegramConnection()
         await checkTelegramClient()
@@ -88,6 +89,7 @@ extension SelfTest {
         await checkTelegramDriver()
         checkTelegramTopics()
         await checkBridgeNotify()
+        await checkRuntimeReadiness()
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],
@@ -277,6 +279,33 @@ extension SelfTest {
         check("bridge-config emits the lines vibe-jump --bridge-setup reads",
               bridgeLines == "TG_TOKEN=\(token)\nTG_CHAT_ID=-1005617049053\nTG_ALLOW=263847120,42\n", bridgeLines)
         check("bridge-config leaves the token out of UserDefaults", !defaultsDescribes(defaults, token))
+    }
+
+    private static func checkTelegramReadiness() {
+        let suite = "local.vibejump.selftest.telegram-readiness.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = TelegramFixture.token
+        let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
+        check("the switch off is off whatever is missing", settings.readiness(token: nil) == .off)
+        settings.enabled = true
+        check("a missing token is named first", settings.readiness(token: nil) == .idle(.noToken))
+        check("a missing chat id is named next", settings.readiness(token: token) == .idle(.noChat))
+        settings.chatId = "-1005617049053"
+        check("an empty allowlist keeps the bridge idle", settings.readiness(token: token) == .idle(.noAllowedUsers))
+        settings.allowedUserIds = "owner, ;"
+        check("an allowlist with no number is still empty", settings.readiness(token: token) == .idle(.noAllowedUsers))
+        for typed in ["263847120", " 263847120 ", "263847120,", "263847120, 42", "263847120 42", "263847120,42"] {
+            settings.allowedUserIds = typed
+            check("the allowed ids '\(typed)' make the bridge ready",
+                  settings.allowed.first == 263847120 && settings.readiness(token: token) == .ready, "\(settings.allowed)")
+        }
+        settings.enabled = false
+        check("Test connection's gap ignores the switch",
+              settings.gap(token: token) == nil && settings.gap(token: nil) == .noToken)
+        check("each gap names the missing piece",
+              [TelegramGap.noToken, .noChat, .noAllowedUsers].map(\.warning)
+                == ["Save a bot token", "Add the group chat id", "Add at least one allowed user id"])
     }
 
     private static func checkRemoteMachines() async {
