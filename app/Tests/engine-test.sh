@@ -137,6 +137,17 @@ NOUT="$(print -r -- "TG_CHAT_ID=-1001234567890
 TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; NRC=$?
 check "bridge-setup without a token fails" [ $NRC -eq 1 -a "$NOUT" = "VJ_BRIDGE_FAIL bad-token" ]
 check "and makes no ssh call" [ ! -s $T/ssh.log ]
+allow_setup() { AOUT="$(print -r -- "TG_TOKEN=$BT
+TG_CHAT_ID=-1001234567890
+TG_ALLOW=$1" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; ARC=$?; }
+allow_setup "263847120, @TuHoang0 teammate_x"
+check "bridge-setup accepts ids and usernames together" [ $ARC -eq 0 ]
+check "bridge.env keeps usernames lowercase with their @" grep -qxF 'VJ_BRIDGE_ALLOW=263847120,@tuhoang0,@teammate_x' "$BE"
+for bad in "@abcd" "@tu-hoang0" '@tuhoang0;VJ_BRIDGE_TOKEN=x' '@tuhoang0$(id)' "@$(printf 'a%.0s' {1..33})"; do
+  : > $T/ssh.log
+  allow_setup "$bad"
+  check "bridge-setup refuses the allow entry ${(q)bad} before any ssh" eval '[[ $ARC -eq 1 && "$AOUT" == "VJ_BRIDGE_FAIL bad-allow" && ! -s $T/ssh.log ]]'
+done
 
 # --bridge-notify: {sessionId, rename|archive|unarchive} on stdin, a result word on stdout
 NT_SID=41503308-0000-4000-8000-000000000001
