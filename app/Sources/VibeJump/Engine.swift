@@ -164,6 +164,22 @@ struct Engine {
         _ = try await run([url.absoluteString], requireSuccess: true)
     }
 
+    /// A failure resolves to a short `VJ_NOTIFY_FAIL <word>`, never the payload text.
+    func bridgeNotify(host: String, payload: Data) async -> String {
+        do {
+            let out = try await run(["--bridge-notify", host], stdin: payload, requireSuccess: false)
+            let line = String(decoding: out.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line == "VJ_NOTIFY_OK" || line.hasPrefix("VJ_NOTIFY_FAIL ") { return line }
+            return "VJ_NOTIFY_FAIL exit-\(out.status)"
+        } catch EngineError.engineMissing {
+            return "VJ_NOTIFY_FAIL no-engine"
+        } catch EngineError.timedOut {
+            return "VJ_NOTIFY_FAIL timeout"
+        } catch {
+            return "VJ_NOTIFY_FAIL engine"
+        }
+    }
+
     func tunnelProcess(host: String, localPort: UInt16) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")

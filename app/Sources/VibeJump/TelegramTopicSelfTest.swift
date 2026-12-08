@@ -618,4 +618,116 @@ extension SelfTest {
         check("enabling the switch reconciles the map", offRecorder.take().count == 1)
     }
 
+    private struct NotifyCall: Equatable {
+        let host: String
+        let sessionId: String
+        let action: BridgeNotifyAction
+    }
+
+    private final class NotifyRecorder: BridgeNotifying, @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls: [NotifyCall] = []
+
+        func notify(host: String, sessionId: String, action: BridgeNotifyAction) {
+            lock.withLock { calls.append(NotifyCall(host: host, sessionId: sessionId, action: action)) }
+        }
+
+        func take() -> [NotifyCall] { lock.withLock { defer { calls = [] }; return calls } }
+    }
+
+    private static func vmHook(_ store: SessionStore, _ sessionId: String, host: String, pane: String,
+                               cwd: String, kind: HookEventKind) {
+        let event = HookEvent(sessionId: sessionId, cwd: cwd, transcriptPath: "/tmp/\(sessionId).jsonl",
+                              permissionMode: nil, kind: kind)
+        store.apply(HookRequest(source: HookSource(pane: pane, iterm: nil, host: host), event: event, receivedAt: Date()))
+    }
+
+    static func checkBridgeNotify() async {
+        let suite = "local.vibejump.selftest.notify.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
+        settings.enabled = true
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = NotifyRecorder()
+        let dir = topicDir("notify")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder)
+        runtime.start(polling: false)
+        defer { runtime.stop() }
+
+        let host = "juniper@10.98.99.100"
+        let sid = "e475df68-1a2b-4c3d-8e4f-000000000001"
+        vmHook(store, sid, host: host, pane: "%91", cwd: "/home/juniper/kubespray", kind: .sessionStart(source: "startup"))
+
+        store.beginRename(.session(NameKey.hook(host: host, sessionId: sid)))
+        for letter in "kubespray-2" { store.renameDraft.append(letter) }
+        check("a VM rename fires nothing while it is being typed", recorder.take().isEmpty)
+        store.commitRename()
+        check("committing a VM rename fires one rename notify",
+              recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .rename("kubespray-2"))])
+
+        let key = SessionKey(host: host, sessionId: sid)
+        store.archive(key)
+        check("archiving a VM session fires one archive notify",
+              recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .archive)])
+        store.unarchiveAll()
+        check("unarchiving a VM session fires one unarchive notify",
+              recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .unarchive)])
+
+        settings.enabled = false
+        store.beginRename(.session(NameKey.hook(host: host, sessionId: sid)))
+        store.renameDraft = "off"
+        store.commitRename()
+        check("a disabled Telegram switch sends no VM notify", recorder.take().isEmpty)
+        settings.enabled = true
+
+        let local = "10ca1000-0000-4000-8000-000000000001"
+        hook(store, local, cwd: "/tmp/local", kind: .sessionStart(source: "startup"))
+        store.beginRename(.session(NameKey.hook(host: SessionKey.local, sessionId: local)))
+        store.renameDraft = "renamed-local"
+        store.commitRename()
+        store.archive(SessionKey(host: SessionKey.local, sessionId: local))
+        store.unarchiveAll()
+        check("a local rename, archive, and unarchive send no VM notify", recorder.take().isEmpty)
+
+        check("the rename payload puts sessionId first and escapes the name",
+              String(decoding: BridgeNotifyPayload.data(sessionId: "abc", action: .rename("ku \"x\"")), as: UTF8.self)
+                == #"{"sessionId":"abc","rename":"ku \"x\""}"#)
+        check("the archive payload is sessionId then archive",
+              String(decoding: BridgeNotifyPayload.data(sessionId: "abc", action: .archive), as: UTF8.self)
+                == #"{"sessionId":"abc","archive":true}"#)
+        check("the unarchive payload is sessionId then unarchive",
+              String(decoding: BridgeNotifyPayload.data(sessionId: "abc", action: .unarchive), as: UTF8.self)
+                == #"{"sessionId":"abc","unarchive":true}"#)
+
+        await checkBridgeNotifyPaneKey()
+    }
+
+    /// A pane-backed VM card renames under its tmux-session name key.
+    private static func checkBridgeNotifyPaneKey() async {
+        let suite = "local.vibejump.selftest.notify-pane.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
+        settings.enabled = true
+        let store = SessionStore(engine: .resolve())
+        store.refresh()
+        while let task = store.refreshTask { await task.value }
+        let recorder = NotifyRecorder()
+        let dir = topicDir("notify-pane")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runtime = TelegramRuntime(settings: settings, store: store, supportDir: dir, notifier: recorder)
+        runtime.start(polling: false)
+        defer { runtime.stop() }
+
+        let host = "user@192.0.2.10"
+        let sid = "feed0000-1111-4000-8000-000000000002"
+        vmHook(store, sid, host: host, pane: "%0", cwd: "/home/user/kubespray", kind: .sessionStart(source: "startup"))
+        store.beginRename(.session(NameKey.pane(host: host, session: "claude-my-project")))
+        store.renameDraft = "from-pane"
+        store.commitRename()
+        check("a pane-keyed VM rename resolves to the session id and notifies once",
+              recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .rename("from-pane"))])
+    }
 }

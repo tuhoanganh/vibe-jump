@@ -180,10 +180,18 @@ enum TopicNaming {
     static func title(cwd: String, sessionId: String, custom: String?, listed: String?) -> String {
         let short = String(sessionId.prefix(8))
         let folder = folder(cwd) ?? short
+        let name = name(cwd: cwd, sessionId: sessionId, custom: custom, listed: listed)
+        let full = folder == name ? folder : "\(folder) · \(name)"
+        return cut(full, to: limit)
+    }
+
+    /// The name part of the title: the custom name, then the listed name, then the session-id prefix when the name is missing or equals the folder.
+    static func name(cwd: String, sessionId: String, custom: String?, listed: String?) -> String {
+        let short = String(sessionId.prefix(8))
+        let folder = folder(cwd) ?? short
         var name = trimmed(custom) ?? trimmed(listed)
         if name == nil || name == folder { name = short }
-        let full = folder == name ? folder : "\(folder) · \(name!)"
-        return cut(full, to: limit)
+        return name!
     }
 
     static func folder(_ cwd: String) -> String? {
@@ -375,7 +383,7 @@ final class TelegramBridge {
             for (key, live) in store.live.records where key.host == SessionKey.local && !live.phase.isEnded {
                 ended.remove(key)
             }
-        case .archived, .names:
+        case .archived, .names, .renamed, .archiveChanged:
             break
         }
         reconcile()
@@ -562,6 +570,8 @@ final class TelegramRuntime {
     private let store: SessionStore
     private let supportDir: URL
     private let tokenOverride: String?
+    private let notifier: BridgeNotifying
+
     let threads = TopicThreads()
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
@@ -569,11 +579,13 @@ final class TelegramRuntime {
     private var usageSink: AnyCancellable?
     private var cached: (key: String, bot: TelegramBot)?
 
-    init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil) {
+    init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil,
+         notifier: BridgeNotifying = EngineBridgeNotifier(engine: .resolve())) {
         self.settings = settings
         self.store = store
         self.supportDir = supportDir
         self.tokenOverride = tokenOverride
+        self.notifier = notifier
     }
 
     var enabled: Bool { settings.enabled && token() != nil }
@@ -589,6 +601,7 @@ final class TelegramRuntime {
         changeSink = store.changeFeed.sink { [weak self] change in
             MainActor.assumeIsolated {
                 self?.bridge?.handle(change)
+                self?.notifyChange(change)
             }
         }
         usageSink = store.$usage.sink { [weak self] _ in
@@ -618,6 +631,19 @@ final class TelegramRuntime {
         usageSink = nil
         poller?.stop()
         poller = nil
+    }
+
+    /// Gated on the Telegram switch, not the Mac bot token, because the VM bot does the work.
+    private func notifyChange(_ change: SessionChange) {
+        guard settings.enabled else { return }
+        switch change {
+        case .renamed(let key, let name) where key.host != SessionKey.local:
+            notifier.notify(host: key.host, sessionId: key.sessionId, action: .rename(name))
+        case .archiveChanged(let key, let archived) where key.host != SessionKey.local:
+            notifier.notify(host: key.host, sessionId: key.sessionId, action: archived ? .archive : .unarchive)
+        default:
+            break
+        }
     }
 
     func bot() async -> TelegramBot? {

@@ -43,6 +43,10 @@ JSON
 JSON
     ;;
   --attach-bg) ;;
+  --bridge-notify)
+    cat >/dev/null
+    print VJ_NOTIFY_OK
+    ;;
   --tunnel)
     print -r -- "pid $$ $*" >> "$LOG"
     case "$2" in

@@ -44,6 +44,9 @@ enum SessionChange: Equatable, Sendable {
     case archived
     case names
     case dropped([SessionKey])
+    /// A panel rename committed for a VM session, carrying the display name the topic title's name part resolves to.
+    case renamed(SessionKey, name: String)
+    case archiveChanged(SessionKey, archived: Bool)
 }
 
 struct ScrollRequest: Equatable {
@@ -136,6 +139,7 @@ final class SessionStore: ObservableObject {
         AppLog.write("archive \(key.host) \(key.sessionId.prefix(8))")
         reconcileSelection()
         changeFeed.send(.archived)
+        if key.host != SessionKey.local { changeFeed.send(.archiveChanged(key, archived: true)) }
     }
 
     func unarchiveAll() {
@@ -144,12 +148,16 @@ final class SessionStore: ObservableObject {
         for key in cleared { AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) all") }
         archived = []
         changeFeed.send(.archived)
+        for key in cleared where key.host != SessionKey.local {
+            changeFeed.send(.archiveChanged(key, archived: false))
+        }
     }
 
     private func unarchive(_ key: SessionKey, reason: String) {
         guard archived.remove(key) != nil else { return }
         AppLog.write("unarchive \(key.host) \(key.sessionId.prefix(8)) \(reason)")
         changeFeed.send(.archived)
+        if key.host != SessionKey.local { changeFeed.send(.archiveChanged(key, archived: false)) }
     }
 
     private func dropArchivedGone() {
@@ -379,18 +387,46 @@ final class SessionStore: ObservableObject {
         saveNames()
         cancelRename()
         changeFeed.send(.names)
+        notifyRename(target)
     }
 
     func clearName(_ target: RenameTarget) {
         names.rename("", for: target)
         saveNames()
         changeFeed.send(.names)
+        notifyRename(target)
     }
 
     func cancelRename() {
         renaming = nil
         renameDraft = ""
         answerFieldFocused = false
+    }
+
+    /// Emits the name part the topic title resolves to, so both hosts render the title the same way.
+    private func notifyRename(_ target: RenameTarget) {
+        guard case .session(let nameKey) = target,
+              let key = sessionKey(forNameKey: nameKey),
+              let live = live.records[key] else { return }
+        let name = TopicNaming.name(cwd: live.cwd, sessionId: key.sessionId,
+                                    custom: names.session(nameKey), listed: nil)
+        changeFeed.send(.renamed(key, name: name))
+    }
+
+    private func sessionKey(forNameKey raw: String) -> SessionKey? {
+        switch NameKey.parse(raw) {
+        case .hook(let host, let sessionId):
+            guard host != SessionKey.local else { return nil }
+            return SessionKey(host: host, sessionId: sessionId)
+        case .pane(let host, let session):
+            guard host != SessionKey.local,
+                  let polled = snapshot?.sessions.first(where: { $0.host == host && $0.session == session })
+            else { return nil }
+            let place = SessionPlace.pane(host: host, pane: polled.pane)
+            return live.records.values.first { $0.place == place }?.key
+        case nil:
+            return nil
+        }
     }
 
     private func saveNames() {
