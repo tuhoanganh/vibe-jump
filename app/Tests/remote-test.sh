@@ -662,40 +662,62 @@ assert "27 bridge dir removed" [ ! -e $d/bridge ]
 assert "27 unit file removed" [ ! -e $u ]
 assert "27 logged disable-linger" grep -qF 'disable-linger' $T/loginctl.log
 
-# 28. no user systemd: cron fallback with two marked lines, no unit file
+# 28. bridge-only uninstall: the service and its hooks go, the panel hooks, statusLine wrapper and version stay
+newhome; h=$REPLY; d=$h/.config/vibe-jump; u=$h/.config/systemd/user/vj-bridge.service
+: > $T/systemctl.log; : > $T/loginctl.log; : > $T/crontab.log; rm -f $T/crontab.txt
+export BRIDGE_ENV_TEXT="VJ_BRIDGE_TOKEN=123456789:$(printf 'c%.0s' {1..32})
+VJ_BRIDGE_CHAT_ID=-1001234567890
+VJ_BRIDGE_ALLOW=263847120"
+run_setup $h
+unset BRIDGE_ENV_TEXT
+assert "28 setup installs the bridge" has "$OUT" "VJ_SETUP_OK version=11" "bridge=systemd"
+assert "28 setup leaves 15 panel and 15 bridge groups" eval '[[ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" && "$(fx bstats $h/.claude/settings.json)" = "bridge=15 current=15 exact=15" ]]'
+: > $T/systemctl.log; : > $T/loginctl.log
+run_setup $h --uninstall-bridge
+assert "28 bridge uninstall reports removed and changed" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_OK service=removed hooks=changed" -a $RC -eq 0 ]
+assert "28 bridge dir removed" [ ! -e $d/bridge ]
+assert "28 unit file removed" [ ! -e $u ]
+assert "28 logged disable --now and disable-linger" eval 'grep -qF "disable --now vj-bridge.service" $T/systemctl.log && grep -qF "disable-linger" $T/loginctl.log'
+assert "28 panel hooks stay exact" [ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "28 bridge hooks gone" [ "$(fx bstats $h/.claude/settings.json)" = "bridge=0 current=0 exact=0" ]
+assert "28 statusLine wrapper and version stay" eval '[[ -f $d/statusline.sh && -f $d/statusline.py && "$(<$d/version)" = 11 ]]'
+run_setup $h --uninstall-bridge
+assert "28 a second run is absent and unchanged" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_OK service=absent hooks=unchanged" -a $RC -eq 0 ]
+
+# 29. no user systemd: cron fallback with two marked lines, no unit file
 newhome; h=$REPLY; d=$h/.config/vibe-jump; u=$h/.config/systemd/user/vj-bridge.service
 : > $T/systemctl.log; : > $T/loginctl.log; : > $T/crontab.log; rm -f $T/crontab.txt
 export VJ_TEST_NO_SYSTEMD=1
 run_setup $h
 unset VJ_TEST_NO_SYSTEMD
-assert "28 setup reports bridge=cron" has "$OUT" "bridge=cron"
-assert "28 crontab holds two marked lines" [ "$(grep -cF '# vibe-jump-bridge' $T/crontab.txt)" = 2 ]
-assert "28 crontab has @reboot and */5" eval 'grep -qF "@reboot" $T/crontab.txt && grep -qF "*/5 * * * *" $T/crontab.txt'
-assert "28 no unit file written" [ ! -e $u ]
+assert "29 setup reports bridge=cron" has "$OUT" "bridge=cron"
+assert "29 crontab holds two marked lines" [ "$(grep -cF '# vibe-jump-bridge' $T/crontab.txt)" = 2 ]
+assert "29 crontab has @reboot and */5" eval 'grep -qF "@reboot" $T/crontab.txt && grep -qF "*/5 * * * *" $T/crontab.txt'
+assert "29 no unit file written" [ ! -e $u ]
 run_setup $h --uninstall
-assert "28 uninstall removes the cron lines" [ -z "$(grep -F '# vibe-jump-bridge' $T/crontab.txt)" ]
-assert "28 uninstall leaves no unit file" [ ! -e $u ]
+assert "29 uninstall removes the cron lines" [ -z "$(grep -F '# vibe-jump-bridge' $T/crontab.txt)" ]
+assert "29 uninstall leaves no unit file" [ ! -e $u ]
 
-# 29. the shipped zipapp's own selftest passes on this machine
+# 30. the shipped zipapp's own selftest passes on this machine
 newhome; h=$REPLY; d=$h/.config/vibe-jump
 run_setup $h
-assert "29 pyz selftest prints ALL PASSED" [ "$("$PY" -I "$d/bridge/vj-bridge.pyz" selftest 2>&1 | tail -1)" = "ALL PASSED" ]
+assert "30 pyz selftest prints ALL PASSED" [ "$("$PY" -I "$d/bridge/vj-bridge.pyz" selftest 2>&1 | tail -1)" = "ALL PASSED" ]
 
-# 30. the installed bridge command drains stdin without the ctl, then appends one record through it
+# 31. the installed bridge command drains stdin without the ctl, then appends one record through it
 newhome; h=$REPLY; S=$h/.claude/settings.json
 run_setup $h
 BCMD="$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["command"])' "$(fx bcmd $S PermissionRequest)")"
 rm -f $h/.config/vibe-jump/bridge/vj-bridge-ctl
 out="$(print -r -- '{"hook_event_name":"Stop"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD")"; rc=$?
-assert "30 no ctl exits 0 and prints nothing" [ $rc -eq 0 -a -z "$out" ]
+assert "31 no ctl exits 0 and prints nothing" [ $rc -eq 0 -a -z "$out" ]
 mkdir -p $h/.config/vibe-jump/bridge
 printf '%s' "$BRIDGE_CTL_B64" | base64 -d > $h/.config/vibe-jump/bridge/vj-bridge-ctl
 chmod 700 $h/.config/vibe-jump/bridge/vj-bridge-ctl
 SP=$h/.config/vibe-jump/bridge/spool.jsonl
 print -r -- '{"hook_event_name":"Stop","session_id":"s1"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD"; rc=$?
-assert "30 ctl exits 0" [ $rc -eq 0 ]
-assert "30 spool holds exactly one record" [ "$("$PY" -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' $SP)" = 1 ]
-assert "30 record is the hook body for pane %3" [ "$("$PY" -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][0]; print(r["kind"], r["pane"], json.dumps(r["body"], sort_keys=True))' $SP)" = 'hook %3 {"hook_event_name": "Stop", "session_id": "s1"}' ]
+assert "31 ctl exits 0" [ $rc -eq 0 ]
+assert "31 spool holds exactly one record" [ "$("$PY" -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' $SP)" = 1 ]
+assert "31 record is the hook body for pane %3" [ "$("$PY" -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][0]; print(r["kind"], r["pane"], json.dumps(r["body"], sort_keys=True))' $SP)" = 'hook %3 {"hook_event_name": "Stop", "session_id": "s1"}' ]
 
 if (( fails )); then print "$fails FAILED"; exit 1; fi
 print "ALL PASSED"

@@ -10,6 +10,7 @@
 #   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
 #   vibe-jump --bridge-setup <host>           write the VM bridge secrets on ssh stdin and install its service
 #   vibe-jump --bridge-notify <host>          rename / archive / unarchive a VM session (JSON on ssh stdin)
+#   vibe-jump --bridge-uninstall <host>       stop and remove a VM's bridge only (panel hooks stay)
 #   vibe-jump --list --json                machine-readable hosts + sessions (used by the VibeJump app)
 #   vibe-jump --focus-iterm <session-uuid> focus the local iTerm2 session with that unique ID (VibeJump app, local cards)
 #   vibe-jump --local-agents               print `claude agents --json` (VibeJump app, background session lookup)
@@ -574,6 +575,44 @@ do_bridge_notify() {
   fi
   if (( rc == 127 )); then print -r -- "VJ_NOTIFY_FAIL no-bridge"
   else print -r -- "VJ_NOTIFY_FAIL unreachable"; fi
+  return 1
+}
+
+# --bridge-uninstall <host>: tear down the bridge on one VM. One attempt only; a retry would be a second teardown.
+do_bridge_uninstall() {
+  local host="${1-}" out rc line
+  local -a sa lines results
+  resolve_hosts
+  if ! vj_host_ok "$host"; then
+    log "bridge-uninstall: REJECT host ${(q)host}"
+    print -r -- "VJ_BRIDGE_UNINSTALL_FAIL bad-host"
+    return 2
+  fi
+  if ! grep -qF -- '"--uninstall-bridge" ]' "$SETUP" 2>/dev/null; then
+    log "bridge-uninstall: REJECT setup without --uninstall-bridge"
+    print -r -- "VJ_BRIDGE_UNINSTALL_FAIL no-mode"
+    return 2
+  fi
+  if [[ "$DRYRUN" == 1 ]]; then
+    log "DRYRUN bridge-uninstall $host"
+    print -r -- "VJ_BRIDGE_UNINSTALL_OK service=dry hooks=dry"
+    return 0
+  fi
+  sshopts[4]="ConnectTimeout=8"; sshopts[6]="ControlMaster=no"
+  vj_ssh_args "$host"; sa=("${reply[@]}")
+  sa+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+  out="$(ssh "${sa[@]}" "$host" 'sh -s -- --uninstall-bridge' < "$SETUP" 2>&1)"; rc=$?
+  lines=( ${(f)out} ); results=( ${(M)lines:#VJ_BRIDGE_UNINSTALL_*} )
+  line="${results[-1]-}"
+  log "bridge-uninstall $host rc=$rc"
+  if [[ "$line" == "VJ_BRIDGE_UNINSTALL_OK "* ]]; then
+    print -r -- "$line"; return 0
+  fi
+  if [[ "$line" == "VJ_BRIDGE_UNINSTALL_FAIL "* ]]; then
+    print -r -- "$line"; return 1
+  fi
+  if (( rc == 255 )); then print -r -- "VJ_BRIDGE_UNINSTALL_FAIL unreachable"
+  else print -r -- "VJ_BRIDGE_UNINSTALL_FAIL no-result"; fi
   return 1
 }
 
@@ -1704,6 +1743,7 @@ case "${1:-}" in
   --answer) shift; do_answer "$@"; exit $? ;;
   --bridge-setup) shift; do_bridge_setup "$@"; exit $? ;;
   --bridge-notify) shift; do_bridge_notify "$@"; exit $? ;;
+  --bridge-uninstall) shift; do_bridge_uninstall "$@"; exit $? ;;
   --focus-iterm) shift; do_focus_iterm "$@"; exit $? ;;
   --local-agents) do_local_agents; exit $? ;;
   --attach-bg) shift; do_attach_bg "$@"; exit $? ;;

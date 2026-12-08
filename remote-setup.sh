@@ -596,6 +596,48 @@ if [ "${1:-}" = "--uninstall-hooks" ]; then
   exit 1
 fi
 
+# --uninstall-bridge: remove one VM's bridge (service, bridge hook groups, bridge dir); the panel hooks,
+# statusLine wrapper, rc/tmux blocks and ~/.config/vibe-jump stay. Idempotent.
+if [ "${1:-}" = "--uninstall-bridge" ]; then
+  # stop the service before its program disappears
+  VJ_BSVC=absent
+  [ -e "$VJ_DIR/bridge" ] && VJ_BSVC=removed
+  if command -v python3 >/dev/null 2>&1 && [ -f "$VJ_DIR/bridge/vj-bridge.pyz" ]; then
+    VJ_OUT=$(python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service uninstall 2>&1); VJ_RC=$?
+    case "$VJ_OUT" in
+      *service=*) VJ_BSVC="${VJ_OUT##*service=}"; VJ_BSVC="${VJ_BSVC%%[[:space:]]*}" ;;
+      *) VJ_BSVC="$(vj_reason "$VJ_OUT")" ;;
+    esac
+    case "$VJ_BSVC" in failed-*) VJ_BFAIL=1 ;; *) VJ_BFAIL=0 ;; esac
+    if [ "$VJ_RC" -ne 0 ] || [ "$VJ_BFAIL" -ne 0 ]; then
+      echo "VJ_BRIDGE_UNINSTALL_FAIL service=$VJ_BSVC"
+      exit 1
+    fi
+  else
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now vj-bridge.service >/dev/null 2>&1
+    fi
+    rm -f "$HOME/.config/systemd/user/vj-bridge.service"
+    if command -v crontab >/dev/null 2>&1; then
+      crontab -l 2>/dev/null | grep -vF '# vibe-jump-bridge' | crontab - 2>/dev/null
+    fi
+    if [ -e "$VJ_DIR/bridge/linger-by-vj" ]; then
+      loginctl disable-linger "$USER" >/dev/null 2>&1
+    fi
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "VJ_BRIDGE_UNINSTALL_FAIL hooks=no-python3"
+    exit 1
+  fi
+  if VJ_BHOOKS=$(vj_hooks bridge-uninstall); then :; else
+    echo "VJ_BRIDGE_UNINSTALL_FAIL hooks=$(vj_reason "$VJ_BHOOKS")"
+    exit 1
+  fi
+  rm -rf "$VJ_DIR/bridge"
+  echo "VJ_BRIDGE_UNINSTALL_OK service=$VJ_BSVC hooks=$VJ_BHOOKS"
+  exit 0
+fi
+
 # vj_unrc <file>: remove our blocks; returns 1 when there were none. When what is left equals the backup
 # plus the newline setup added before its block, the backup's exact bytes go back.
 vj_unrc() {

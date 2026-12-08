@@ -189,6 +189,32 @@ notify down@192.0.2.11 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
 check "bridge-notify reports an unreachable host" [ "$OUT" = "VJ_NOTIFY_FAIL unreachable" -a $RC -eq 1 ]
 check "bridge-notify unreachable made two attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
 
+# --bridge-uninstall: one VM's bridge goes, the panel hooks stay, no retry
+hookcount() {   # <settings.json> <marker>: hook commands carrying the marker
+  "$PYREAL" -I -c 'import json,sys
+ev = json.load(open(sys.argv[1])).get("hooks", {})
+print(sum(1 for gs in ev.values() for g in gs for h in g.get("hooks", []) if sys.argv[2] in h.get("command", "")))' "$1" "$2"
+}
+unbridge() { OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-uninstall "$@" 2>&1)"; RC=$?; }
+: > $T/ssh.log; : > $T/systemctl.log; : > $T/loginctl.log
+unbridge user@192.0.2.10
+check "bridge-uninstall prints VJ_BRIDGE_UNINSTALL_OK" eval '[[ "$OUT" == VJ_BRIDGE_UNINSTALL_OK* && $RC -eq 0 ]]'
+check "bridge-uninstall removes the VM bridge dir" [ ! -e $VM/.config/vibe-jump/bridge ]
+check "bridge-uninstall removes the 15 bridge hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/bridge/')" = 0 ]
+check "bridge-uninstall keeps the 15 panel hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/hook.curlrc')" = 15 ]
+check "bridge-uninstall removes the unit file" [ ! -e $VM/.config/systemd/user/vj-bridge.service ]
+check "bridge-uninstall logs disable --now" grep -qF -- 'disable --now vj-bridge.service' $T/systemctl.log
+check "bridge-uninstall logs disable-linger" grep -qF 'disable-linger' $T/loginctl.log
+check "bridge-uninstall sends --uninstall-bridge in batch mode" grep -q -- "-o BatchMode=yes .*user@192.0.2.10 sh -s -- --uninstall-bridge" $T/ssh.log
+check "bridge-uninstall starts no shared connection" grep -q -- "-o ControlMaster=no .*user@192.0.2.10 sh -s -- --uninstall-bridge" $T/ssh.log
+
+: > $T/ssh.log
+unbridge other@192.0.2.99
+check "bridge-uninstall refuses an unknown host" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_FAIL bad-host" -a $RC -eq 2 ]
+check "bridge-uninstall unknown host makes no ssh call" [ ! -s $T/ssh.log ]
+unbridge down@192.0.2.11
+check "bridge-uninstall reports an unreachable host" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_FAIL unreachable" -a $RC -eq 1 ]
+
 cat > $T/bin/tmux <<'FAKE_TMUX'
 #!/bin/sh
 case "$1" in
