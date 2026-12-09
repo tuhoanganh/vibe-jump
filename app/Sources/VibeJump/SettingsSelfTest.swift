@@ -75,6 +75,13 @@ extension SelfTest {
         check("every settings pane has a title and an SF Symbol",
               SettingsPane.allCases.allSatisfy { !$0.title.isEmpty && NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil },
               "\(SettingsPane.allCases.map { "\($0.title)/\($0.symbol)" })")
+        let expectedSymbols = ["gearshape.fill", "paintbrush.fill", "rectangle.stack.fill", "bell.badge.fill", "keyboard.fill",
+                               "terminal.fill", "paperplane.fill", "gauge.with.dots.needle.67percent", "info.circle.fill"]
+        check("the nine pane symbols are the filled forms and each resolves",
+              SettingsPane.allCases.map(\.symbol) == expectedSymbols
+                  && expectedSymbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
+              "\(SettingsPane.allCases.map(\.symbol))")
+        check("the settings window is 720x680", SettingsView.size == CGSize(width: 720, height: 680))
         check("every sidebar group holds at least one pane",
               SettingsPaneGroup.allCases.allSatisfy { !SettingsPane.panes(in: $0).isEmpty })
         check("the sidebar lists every pane once, General first",
@@ -198,7 +205,7 @@ extension SelfTest {
         for pane in SettingsPane.allCases {
             pane.store(in: defaults)
             let isTelegram = pane == .telegram
-            for dark in [false, true] where !dark || pane == .general || pane == .notifications {
+            for dark in [false, true] {
                 guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark,
                                                            connectedHosts: isTelegram ? telegramHosts : nil,
                                                            telegramSecrets: isTelegram ? telegramSecrets : nil),
