@@ -24,6 +24,7 @@ import service
 import spool
 import store
 import telegram
+import tghtml
 import topics
 from model import Allowlist, Command, CommandName, Config, Drop, DropReason, Pin, Pinned, Press, Text, Update
 
@@ -1398,6 +1399,21 @@ def _check_golden(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
+def _check_golden_html(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "html").glob("*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            _eq(tghtml.parts(document["markdown"]), document["parts"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden html {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden html {path.stem} ({len(document['parts'])} parts)")
+    return passed, failed
+
+
 def main(argv: list[str]) -> int:
     golden_root = Path(argv[0]) if argv else None
     passed = failed = 0
@@ -1476,7 +1492,7 @@ def main(argv: list[str]) -> int:
                 passed += 1
                 print(f"PASS {name}")
     if golden_root is not None:
-        for check in (_check_golden, _check_golden_topics):
+        for check in (_check_golden, _check_golden_topics, _check_golden_html):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed
             failed += golden_failed
