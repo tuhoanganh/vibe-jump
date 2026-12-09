@@ -48,6 +48,20 @@ enum SettingsRender {
         return Shot(window: window, content: contentRep, frame: frameRep)
     }
 
+    /// The components fixture at the same 720x680 window the panes use.
+    static func shotComponents(dark: Bool, step: Duration = .milliseconds(150)) async -> Shot? {
+        let window = SettingsView.makeWindow(SettingsComponentsFixture())
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        guard let content = window.contentView, let frameView = content.superview else { return nil }
+        for _ in 0..<3 {
+            frameView.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: step)
+        }
+        frameView.layoutSubtreeIfNeeded()
+        guard let contentRep = cache(content), let frameRep = cache(frameView) else { return nil }
+        return Shot(window: window, content: contentRep, frame: frameRep)
+    }
+
     /// The detail form's scroll view: the one right of the sidebar.
     static func detailScrollView(in view: NSView) -> NSScrollView? {
         var found: [NSScrollView] = []
@@ -87,6 +101,12 @@ extension SelfTest {
         check("the sidebar lists every pane once, General first",
               SettingsPaneGroup.allCases.flatMap(SettingsPane.panes(in:)).map(\.title) == titles && titles.first == "General",
               "\(SettingsPaneGroup.allCases.flatMap { SettingsPane.panes(in: $0) }.map(\.rawValue))")
+
+        for status in SettingsStatus.allCases {
+            check("the \(status.word) status maps to a resolving symbol and a non-empty word",
+                  !status.word.isEmpty && NSImage(systemSymbolName: status.symbol, accessibilityDescription: nil) != nil,
+                  status.symbol)
+        }
 
         let defaults = SelfTestDefaults.make("settings").defaults
         check("a missing stored pane falls back to General", SettingsPane.stored(in: defaults) == .general)
@@ -215,6 +235,15 @@ extension SelfTest {
                 let size = shot.window.frame.size
                 print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
             }
+        }
+
+        for dark in [false, true] {
+            guard let shot = await SettingsRender.shotComponents(dark: dark, step: .milliseconds(60)),
+                  let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+            let name = "render-settings-components\(dark ? "-dark" : "").png"
+            try? data.write(to: dir.appendingPathComponent(name))
+            let size = shot.window.frame.size
+            print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
         }
 
         SettingsPane.telegram.store(in: defaults)
