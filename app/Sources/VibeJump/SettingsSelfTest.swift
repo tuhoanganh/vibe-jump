@@ -132,6 +132,18 @@ extension SelfTest {
         }
 
         await checkAllowedIdsField(settingsFile: settingsFile)
+        await checkRenderSuiteCleanup()
+    }
+
+    private static func checkRenderSuiteCleanup() async {
+        let (plist, existed) = await withRenderDefaults { defaults, suite in
+            defaults.set("x", forKey: "probe")
+            defaults.synchronize()
+            let plist = preferencesPlist(suite)
+            return (plist, FileManager.default.fileExists(atPath: plist.path))
+        }
+        check("a render suite writes a plist while it is in use", existed)
+        check("a render suite leaves no plist behind", !FileManager.default.fileExists(atPath: plist.path), plist.lastPathComponent)
     }
 
     private static func checkAllowedIdsField(settingsFile: URL) async {
@@ -171,12 +183,32 @@ extension SelfTest {
               TelegramSettings(defaults: defaults, secrets: secrets).allowlist == TelegramAllowlist([.id(263847120), .id(42)]))
     }
 
-    static func renderSettings(into directory: String) async -> Int32 {
-        let dir = URL(fileURLWithPath: directory, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    /// Removing a suite's persistent domain empties its plist but leaves the file in ~/Library/Preferences,
+    /// and cfprefsd writes that empty file asynchronously, so the file goes only after the writes settle.
+    static func withRenderDefaults<T>(_ body: (UserDefaults, String) async -> T) async -> T {
         let suite = "local.vibejump.render.settings.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let result = await body(defaults, suite)
+        defaults.removePersistentDomain(forName: suite)
+        defaults.synchronize()
+        for _ in 0..<10 {
+            try? FileManager.default.removeItem(at: preferencesPlist(suite))
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return result
+    }
+
+    static func preferencesPlist(_ suite: String) -> URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Preferences/\(suite).plist")
+    }
+
+    static func renderSettings(into directory: String) async -> Int32 {
+        await withRenderDefaults { defaults, _ in await renderSettings(into: directory, defaults: defaults) }
+    }
+
+    private static func renderSettings(into directory: String, defaults: UserDefaults) async -> Int32 {
+        let dir = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let settingsFile = AppDelegate.supportDir.appendingPathComponent("render-settings.json")
         let telegramHosts = ["juniper@10.98.99.100", "build@10.98.99.101"]
         let telegramSecrets = EphemeralSecrets([

@@ -538,6 +538,34 @@ hasnt "the finished id is not dropped as a stranger" "$LOG3" "tg drop reason=sen
 print -r -- '[]' > "$T/idle-updates.json"
 same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
 
+exec 8>&-
+CTL_OPEN=0
+kill $SERVE_PID 2>/dev/null
+wait $SERVE_PID 2>/dev/null
+SERVE_PID=0
+
+SUPPORT_CHECK="$T/support-check"
+mkdir -p "$SUPPORT_CHECK"
+tg_check() {
+  print -r -- "$TOKEN" | VIBE_JUMP_SUPPORT_DIR="$SUPPORT_CHECK" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" \
+    "$BIN" --telegram-check >"$1" 2>&1
+}
+start_stub "$T/empty.json" || { print "FAIL stub did not start"; exit 1; }
+defaults write $DOMAIN telegram.allowedUserIds -string ""
+tg_check "$T/check1.out"; RCC1=$?
+same "a check with an empty allowlist exits 2" "$RCC1" "2"
+same "a check with an empty allowlist says why, as the pane does" "$(<"$T/check1.out")" "Add at least one allowed user id"
+[[ ! -s "$STUBLOG" ]] && pass "a check with an empty allowlist makes no API call" || fail "a check with an empty allowlist makes no API call" "$(wc -l < "$STUBLOG") calls"
+defaults delete $DOMAIN telegram.chatId
+tg_check "$T/check2.out"; RCC2=$?
+same "a check with no chat id exits 2 and says why" "$RCC2 $(<"$T/check2.out")" "2 Add the group chat id"
+[[ ! -s "$STUBLOG" ]] && pass "a check with no chat id makes no API call" || fail "a check with no chat id makes no API call"
+defaults write $DOMAIN telegram.chatId -string "-1005617049053"
+defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
+tg_check "$T/check3.out"; RCC3=$?
+same "a check with an allowlist connects and exits 0" "$RCC3 $(<"$T/check3.out")" "0 Connected as @vj_test_bot in VibeJump"
+same "a connected check calls getMe, getChat, getChatMember" "$(grep -o '"method":"[a-zA-Z]*"' "$STUBLOG" | tr '\n' ' ')" '"method":"getMe" "method":"getChat" "method":"getChatMember" '
+
 if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$SERVE2_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" \
      "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out "$LOG_BAD" "$SUPPORT_BAD" "$T"/bad1.out 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"

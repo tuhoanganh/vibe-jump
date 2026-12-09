@@ -267,7 +267,7 @@ struct SettingsView: View {
                 TextField("Allowed users", text: $telegram.allowedUserIds, prompt: Text("123456789, @username"))
                 let usernames = telegram.allowlist.usernames
                 ForEach(usernames, id: \.self) { name in
-                    PinRow(name: name, userId: telegram.pins[name]) { telegram.repin(name) }
+                    PinRow(name: name, state: telegram.pinState(name)) { telegram.repin(name) }
                 }
                 if !usernames.isEmpty {
                     Text("Telegram cannot look up a username's id, so each bot pins an @username to its first sender.")
@@ -513,19 +513,19 @@ struct SettingsView: View {
 
 private struct PinRow: View {
     let name: String
-    let userId: Int64?
+    let state: TelegramPinState
     let repin: () -> Void
 
     var body: some View {
         HStack(spacing: Space.two) {
-            if let userId {
+            if case .pinned(let userId) = state {
                 Text("@\(name) → \(String(userId))").textSelection(.enabled)
                 Spacer()
                 Button("Re-pin", action: repin)
                     .help("Forget this id. The next message from @\(name) pins it again.")
             } else {
                 Text("@\(name)")
-                Text("waiting for a message").foregroundStyle(.secondary)
+                if let caption = state.caption { Text(caption).foregroundStyle(.secondary) }
                 Spacer()
             }
         }
@@ -612,6 +612,7 @@ private struct RemoteMachineRow: View {
     @State private var saved = false
     @State private var phase = RemotePhase.idle
     @State private var confirmingRemove = false
+    @State private var confirmingForget = false
 
     private var account: String { TelegramSettings.vmAccount(host) }
     private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -631,6 +632,10 @@ private struct RemoteMachineRow: View {
                     .font(.caption)
                     .foregroundStyle(phase.failed ? Color.red : Color.secondary)
                     .textSelection(.enabled)
+                if phase.removeFailed {
+                    Spacer()
+                    Button("Forget anyway…") { confirmingForget = true }
+                }
             }
         }
         .onAppear { saved = settings.hasToken(account) }
@@ -640,6 +645,12 @@ private struct RemoteMachineRow: View {
         } message: {
             Text("This deletes its bot token from your Keychain, then stops and uninstalls its bot on that machine. Its sessions stay in the panel and its topics stay in the group.")
         }
+        .confirmationDialog("Forget \(host) without removing its bot?", isPresented: $confirmingForget, titleVisibility: .visible) {
+            Button("Forget anyway", role: .destructive) { settings.forgetRemoteHost(host) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes its bot token and this row without contacting the machine. Its bridge may still be running there. Remove it on that machine by hand.")
+        }
     }
 
     private var caption: String {
@@ -648,7 +659,7 @@ private struct RemoteMachineRow: View {
         case .deploying: "Deploying…"
         case .removing: "Removing…"
         case .deployed(let mode): "Deployed: \(mode)"
-        case .failed(let message): message
+        case .failed(let message), .removeFailed(let message): message
         }
     }
 
@@ -673,7 +684,7 @@ private struct RemoteMachineRow: View {
         Task { @MainActor in
             let result = await settings.removeRemoteHost(host, engine: engine)
             saved = settings.hasToken(account)
-            if !result.ok { phase = .failed("Remove failed: \(result.word)") }
+            if !result.ok { phase = .removeFailed("Remove failed: \(result.word)") }
         }
     }
 }
@@ -682,10 +693,17 @@ private enum RemotePhase: Equatable {
     case idle, deploying, removing
     case deployed(String)
     case failed(String)
+    case removeFailed(String)
 
     var busy: Bool { self == .deploying || self == .removing }
     var failed: Bool {
-        if case .failed = self { return true }
+        switch self {
+        case .failed, .removeFailed: true
+        default: false
+        }
+    }
+    var removeFailed: Bool {
+        if case .removeFailed = self { return true }
         return false
     }
 }
