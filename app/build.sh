@@ -48,5 +48,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 install -m 755 ../vibe-jump "$APP/Contents/Resources/vibe-jump"
-codesign --force --deep -s - "$APP"
+SIGN_IDENTITY="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
+if security find-certificate -c "$SIGN_IDENTITY" >/dev/null 2>&1; then
+  codesign --force --deep -s "$SIGN_IDENTITY" "$APP"
+else
+  echo "note: signing identity '$SIGN_IDENTITY' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
+  codesign --force --deep -s - "$APP"
+fi
 echo "built $PWD/$APP"

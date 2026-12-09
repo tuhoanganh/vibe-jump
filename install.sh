@@ -29,7 +29,13 @@ build_applet_fallback() {
   "$PB" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibejump" "$PLIST"
   pset LSUIElement bool true
   pset NSAppleEventsUsageDescription string "VibeJump focuses iTerm2 tabs when you click a session in Vibe Island."
-  codesign --force --deep -s - "$APP"
+  local sign_identity="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
+  if security find-certificate -c "$sign_identity" >/dev/null 2>&1; then
+    codesign --force --deep -s "$sign_identity" "$APP"
+  else
+    echo "note: signing identity '$sign_identity' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
+    codesign --force --deep -s - "$APP"
+  fi
   "$LSREGISTER" -f "$APP"
   echo "built and registered $APP (AppleScript fallback)"
 }
