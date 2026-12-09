@@ -47,15 +47,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .appearance: "paintbrush"
-        case .sessions: "rectangle.stack"
-        case .notifications: "bell.badge"
-        case .shortcuts: "keyboard"
-        case .claudeCode: "terminal"
-        case .telegram: "paperplane"
-        case .usage: "gauge"
-        case .about: "info.circle"
+        case .general: "gearshape.fill"
+        case .appearance: "paintbrush.fill"
+        case .sessions: "rectangle.stack.fill"
+        case .notifications: "bell.badge.fill"
+        case .shortcuts: "keyboard.fill"
+        case .claudeCode: "terminal.fill"
+        case .telegram: "paperplane.fill"
+        case .usage: "gauge.with.dots.needle.67percent"
+        case .about: "info.circle.fill"
         }
     }
 
@@ -101,7 +101,7 @@ struct SettingsIcon: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-            .fill(tint)
+            .fill(tint.gradient)
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: symbol)

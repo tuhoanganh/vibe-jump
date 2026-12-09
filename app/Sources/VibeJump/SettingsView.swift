@@ -2,7 +2,7 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
-    static let size = CGSize(width: 720, height: 540)
+    static let size = SettingsMetrics.window
 
     @ObservedObject var hotkey: HotkeyManager
     @ObservedObject var store: SessionStore
@@ -52,11 +52,11 @@ struct SettingsView: View {
     var body: some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
-                sidebar(titlebar: proxy.safeAreaInsets.top)
-                Divider()
+                SettingsSidebar(selection: selection)
                 detail(titlebar: proxy.safeAreaInsets.top)
             }
             .ignoresSafeArea()
+            .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         }
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -68,46 +68,21 @@ struct SettingsView: View {
 
     private var selected: SettingsPane { pane ?? SettingsPane.stored(in: defaults) }
 
-    private var selection: Binding<SettingsPane?> {
+    private var selection: Binding<SettingsPane> {
         Binding(get: { selected }, set: { new in
-            guard let new, new != selected else { return }
+            guard new != selected else { return }
             pane = new
             new.store(in: defaults)
         })
     }
 
-    private func sidebar(titlebar: CGFloat) -> some View {
-        List(selection: selection) {
-            ForEach(SettingsPaneGroup.allCases) { group in
-                if let title = group.title {
-                    Section(title) { sidebarRows(group) }
-                } else {
-                    sidebarRows(group)
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: titlebar) }
-        .frame(width: 196)
-    }
-
-    @ViewBuilder private func sidebarRows(_ group: SettingsPaneGroup) -> some View {
-        ForEach(SettingsPane.panes(in: group)) { pane in
-            HStack(spacing: 8) {
-                SettingsIcon(symbol: pane.symbol, tint: pane.tint)
-                Text(pane.title).font(.system(size: 13))
-            }
-            .tag(pane)
-        }
-    }
-
     private func detail(titlebar: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                SettingsIcon(symbol: selected.symbol, tint: selected.tint, size: 22)
-                Text(selected.title).font(.system(size: 17, weight: .semibold))
+                SettingsIcon(symbol: selected.symbol, tint: selected.tint, size: SettingsMetrics.headerTile)
+                Text(selected.title).font(.system(size: SettingsMetrics.headerTitle, weight: .semibold))
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, SettingsMetrics.contentInset)
             .frame(height: titlebar)
 
             // A form's scroll view reaches up under the pane title; clipping keeps scrolled rows from drawing over it.
@@ -117,7 +92,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder private var content: some View {
