@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : false,
+      "parts" : [
+        "🗜 Compacting the conversation"
+      ],
+      "silent" : true
+    }
+  ],
+  "sample" : "doc-s21-001-PreCompact.json"
+}

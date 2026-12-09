@@ -16,8 +16,8 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 import reducer
-from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, EditOpening, EditStatus, Live,
-                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostOpening, PostStatus, Priority,
+from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditOpening, EditStatus, Live,
+                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostMessage, PostOpening, PostStatus, Priority,
                    ProbeTopic, RenameTopic, ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts,
                    TopicOp, TopicRecord, TopicView)
 
@@ -172,18 +172,26 @@ def op_key(op: TopicOp) -> tuple:
         return ("status", op.session_id)
     if isinstance(op, SendNote):
         return ("note", op.note)
+    if isinstance(op, PostMessage):
+        return ("message", op.message)
+    if isinstance(op, DeleteStray):
+        return ("stray", op.chat_id, op.message_id)
     if isinstance(op, AnswerPress):
         return ("press", op.callback_id)
     raise TypeError("unknown topic op")
 
 
 def priority(op: TopicOp) -> Priority:
-    if isinstance(op, CreateTopic):
+    if isinstance(op, (CreateTopic, DeleteStray)):
+        # A stray delete and a create are both leading. On this host a create is ASK, so the delete
+        # takes the same tier and its earlier sequence keeps it ahead of the recreate.
         return Priority.ASK
     if isinstance(op, (CloseTopic, ReopenTopic, RenameTopic)):
         return Priority.LIFECYCLE
     if isinstance(op, SendNote):
         return op.priority
+    if isinstance(op, PostMessage):
+        return op.post.priority
     if isinstance(op, (PostOpening, EditOpening)):
         return Priority.NOTICE
     if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):
@@ -205,6 +213,8 @@ def cost(op: TopicOp) -> int:
         return 2
     if isinstance(op, CloseTopic):
         return 2 if op.reason in (CloseReason.ENDED, CloseReason.KILLED) else 1
+    if isinstance(op, PostMessage):
+        return len(op.post.parts)
     return 1
 
 

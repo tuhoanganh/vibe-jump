@@ -62,8 +62,9 @@ class RetryAfter:
 @dataclass(frozen=True)
 class ThreadGone:
     """A send's topic is gone. misrouted is the topic a send asked for when Telegram answered 200
-    but put the message somewhere else, so the bridge can log it apart from a 400 thread-not-found."""
+    but put the message somewhere else, and message_id is that stray, so the Sender can delete it."""
     misrouted: int | None = None
+    message_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -534,13 +535,42 @@ class SendNote:
 
 
 @dataclass(frozen=True)
+class MessagePost:
+    """A conversation message into a topic: a reply's HTML parts, a silent prompt echo, or a one-liner.
+    parts go out in one op so their order holds; a reply longer than a window is split into posts."""
+    parts: tuple[str, ...]
+    silent: bool
+    html: bool
+    priority: Priority
+
+
+@dataclass(frozen=True)
+class PostMessage:
+    """One held conversation message, addressed to the session's current thread when it is sent. Its
+    durable id orders it against the session's other messages, so a requeue keeps its place."""
+    session_id: SessionId
+    thread: int
+    message: int
+    post: MessagePost
+
+
+@dataclass(frozen=True)
+class DeleteStray:
+    """A message Telegram accepted into General for a deleted topic. The Sender queues it at once;
+    it never reaches core and is not persisted."""
+    chat_id: int
+    message_id: int
+    sid8: str
+
+
+@dataclass(frozen=True)
 class AnswerPress:
     callback_id: str
     text: str
 
 
 TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
-                CloseTopic, ReopenTopic, SendNote, AnswerPress]
+                CloseTopic, ReopenTopic, SendNote, PostMessage, DeleteStray, AnswerPress]
 
 
 @dataclass(frozen=True)

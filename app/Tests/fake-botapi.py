@@ -206,6 +206,8 @@ class Handler(BaseHTTPRequestHandler):
                     Handler.threads_by_message[assigned] = params["message_thread_id"]
         if params.get("disable_notification"):
             entry["silent"] = True
+        if params.get("parse_mode") == "HTML":
+            entry["html"] = True
         if "message_thread_id" in params:
             entry["thread"] = params["message_thread_id"]
         if "name" in params:

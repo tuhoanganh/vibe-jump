@@ -51,4 +51,48 @@ struct PromptEchoes: Sendable {
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// The echo Telegram shows: a bold header, then the prompt quoted and escaped. Only the first part
+    /// carries the header, and every part closes its quote. Must equal the VM bridge's echo parts.
+    static func htmlParts(_ prompt: String) -> [String] {
+        let chunks = echoChunks(prompt)
+        return chunks.enumerated().map { index, chunk in
+            (index == 0 ? echoHeader : "") + echoOpen + escape(chunk) + echoClose
+        }
+    }
+
+    static let echoHeader = "<b>Your prompt</b>\n"
+    static let echoOpen = "<blockquote expandable>"
+    static let echoClose = "</blockquote>"
+
+    private static let headerVisible = "Your prompt\n".utf16.count
+
+    /// Splits the unescaped prompt on the 4096 visible limit, reserving the header on the first part so
+    /// no part's visible text exceeds the limit.
+    private static func echoChunks(_ prompt: String) -> [String] {
+        guard !prompt.isEmpty else { return [] }
+        var chunks: [String] = []
+        var current = ""
+        var visible = 0
+        var budget = TelegramHTML.limit - headerVisible
+        for char in prompt {
+            let width = String(char).utf16.count
+            if visible + width > budget {
+                chunks.append(current)
+                current = ""
+                visible = 0
+                budget = TelegramHTML.limit
+            }
+            current.append(char)
+            visible += width
+        }
+        if !current.isEmpty { chunks.append(current) }
+        return chunks
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
 }

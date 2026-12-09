@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : false,
+      "parts" : [
+        "✅ Compaction finished"
+      ],
+      "silent" : true
+    }
+  ],
+  "sample" : "doc-s21-002-PostCompact.json"
+}

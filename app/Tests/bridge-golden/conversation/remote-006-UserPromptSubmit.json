@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : true,
+      "parts" : [
+        "<b>Your prompt</b>\n<blockquote expandable>Use the Write tool to create probe.txt containing hi, then reply with exactly PONG-B.</blockquote>"
+      ],
+      "silent" : true
+    }
+  ],
+  "sample" : "remote-006-UserPromptSubmit.json"
+}

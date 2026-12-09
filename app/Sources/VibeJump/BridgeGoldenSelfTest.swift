@@ -33,6 +33,77 @@ extension SelfTest {
         }
         check("bridge golden writes one file per case", written == cases.count, "wrote \(written) of \(cases.count)")
         writeTopicsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/topics"))
+        writeConversationGolden(to: samplesDir)
+    }
+
+    /// The VM bridge turns the same hook samples into the same reply, echo, and one-liner posts.
+    private static func writeConversationGolden(to samplesDir: URL) {
+        let outDir = samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/conversation")
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let names = [
+            "remote-006-UserPromptSubmit.json",
+            "remote-010-Stop.json",
+            "local-run2-005-Notification.json",
+            "doc-s21-001-PreCompact.json",
+            "doc-s21-002-PostCompact.json",
+            "doc-s21-003-StopFailure.json",
+        ]
+        let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
+        var written = 0
+        for name in names {
+            guard let data = try? Data(contentsOf: samplesDir.appendingPathComponent(name)),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let body = root["body"] as? [String: Any],
+                  let bodyData = try? JSONSerialization.data(withJSONObject: body),
+                  let event = try? HookEvent.decode(from: bodyData) else { continue }
+            var posts: [[String: Any]] = []
+            func post(_ parts: [String], silent: Bool, html: Bool) {
+                posts.append(["parts": parts, "silent": silent, "html": html])
+            }
+            switch event.kind {
+            case .userPromptSubmit(let prompt):
+                guard let shown = PromptText.display(prompt) else { continue }
+                let parts = PromptEchoes.htmlParts(shown)
+                for start in stride(from: 0, to: parts.count, by: partsPerOp) {
+                    post(Array(parts[start..<min(start + partsPerOp, parts.count)]), silent: true, html: true)
+                }
+            case .stop(let message):
+                guard let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let parts = TelegramHTML.parts(message)
+                for start in stride(from: 0, to: parts.count, by: partsPerOp) {
+                    post(Array(parts[start..<min(start + partsPerOp, parts.count)]), silent: false, html: true)
+                }
+            case .notification(_, let type):
+                if type == "idle_prompt" {
+                    post(["⏳ Waiting for your input"], silent: false, html: false)
+                } else if type == "permission_prompt" {
+                    post(["🔐 Waiting for permission"], silent: false, html: false)
+                } else {
+                    continue
+                }
+            case .stopFailure(let error):
+                post(["⚠️ Error: " + (error ?? "unknown")], silent: false, html: false)
+            case .preCompact:
+                post(["🗜 Compacting the conversation"], silent: true, html: false)
+            case .postCompact:
+                post(["✅ Compaction finished"], silent: true, html: false)
+            default:
+                continue
+            }
+            let document: [String: Any] = ["sample": name, "posts": posts]
+            guard let payload = try? JSONSerialization.data(withJSONObject: document,
+                                                            options: [.prettyPrinted, .sortedKeys,
+                                                                      .withoutEscapingSlashes]) else { continue }
+            do {
+                try (payload + Data("\n".utf8)).write(to: outDir.appendingPathComponent(name),
+                                                      options: .atomic)
+                written += 1
+            } catch {
+                check("bridge conversation golden \(name)", false, "\(error)")
+            }
+        }
+        check("bridge conversation golden writes one file per sample", written == names.count,
+              "wrote \(written) of \(names.count)")
     }
 
     private static func writeTopicsGolden(to outDir: URL) {

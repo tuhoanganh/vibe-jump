@@ -60,9 +60,11 @@ chmod 700 "$D/vj-bridge-ctl"
 
 # -I drops the source dir from sys.path, so insert it before running __main__.py from source (no zipapp).
 BRIDGE_LAUNCH=(python3 -I -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")' "$ROOT/app/Bridge" "$ROOT/app/Bridge/__main__.py")
-HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
 BR=$!
 ck "the bridge starts and reaches the fake Bot API" wait_for "grep -q 'bridge up' $D/bridge.log 2>/dev/null"
+ck "the bridge formatter passes the golden HTML, echo, and conversation" \
+  [ "$(python3 -I "$ROOT/app/Bridge" selftest "$ROOT/app/Tests/bridge-golden" 2>&1 | tail -1)" = "ALL PASSED" ]
 
 TAB=$'\t'
 pane_of() { tmux list-panes -a -F "#{pane_id}${TAB}#{session_name}" | awk -F"$TAB" -v s="$1" '$2 == s { print $1; exit }'; }
@@ -143,6 +145,41 @@ elif op == "edits":
     mid = int(sys.argv[3])
     lens = [str(r.get("text_len")) for r in rows if r.get("method") == "editMessageText" and r.get("ok") and r.get("message_id") == mid]
     print(" ".join(lens))
+elif op == "len":
+    mid = int(sys.argv[3])
+    print(next((r.get("text_len") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                and r.get("message_id") == mid), 0))
+elif op == "silent":
+    tid = int(sys.argv[3])
+    print(" ".join(str(r.get("message_id")) for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                   and r.get("thread") == tid and r.get("silent")))
+elif op == "sound":
+    tid = int(sys.argv[3])
+    print(" ".join(str(r.get("message_id")) for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                   and r.get("thread") == tid and not r.get("silent")))
+elif op == "thread-of":
+    mid = int(sys.argv[3])
+    print(next((r.get("thread") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                and r.get("message_id") == mid), ""))
+elif op == "pos":
+    tid = int(sys.argv[3]); mid = int(sys.argv[4])
+    ids = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+           and r.get("thread") == tid]
+    print(ids.index(mid) if mid in ids else -1)
+elif op == "count-len":
+    print(sum(1 for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+              and r.get("text_len") == int(sys.argv[3])))
+elif op == "html":
+    tid = int(sys.argv[3])
+    print(" ".join(str(r.get("message_id")) for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                   and r.get("thread") == tid and r.get("html")))
+elif op == "general-left":
+    landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
+    deleted = {r.get("message_id") for r in rows if r.get("method") == "deleteMessage" and r.get("ok")}
+    print(len([m for m in landed if m not in deleted]))
+elif op == "last-general":
+    landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
+    print(landed[-1] if landed else "")
 Q_PY
 Q() { python3 -I "$T/q.py" "$T/calls.log" "$@"; }
 hook() { printf '%s\n' "$2" | TMUX_PANE="$1" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
@@ -175,6 +212,55 @@ ck "Stop edits the pinned status past the 20 s floor" wait_long "[ \"\$(Q count 
 ck "a cd and the tmux session name rename nothing" [ "$(Q count editForumTopic)" = 0 ]
 ck "the opening is filled once" [ "$(Q edits $OPENING)" = "${#FULL}" ]
 
+thread_sends() { Q sends "$1" | wc -w | tr -d ' '; }
+wait_thread() { local tid=$1 want=$2; wait_until "[ \"\$(thread_sends $tid)\" -ge $want ]"; }
+last_send() { Q sends "$1" | awk '{print $NF}'; }
+sample_body() { python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; b["session_id"]=sys.argv[2]; b["cwd"]=sys.argv[3]; print(json.dumps(b))' "$1" "$2" "$3"; }
+echo_len() { python3 -I -c 'import json,sys; sys.path.insert(0,sys.argv[2]); import conversation; b=json.load(open(sys.argv[1]))["body"]; print(len(conversation.echo_parts(b["prompt"])[0].encode()))' "$1" "$ROOT/app/Bridge"; }
+line_len() { python3 -I -c 'import sys; sys.stdout.write(str(len(sys.argv[1].encode())))' "$1"; }
+
+# The remote hook samples become the reply, the echo, and the one-liners a VM session posts.
+CONV_PROMPT="$ROOT/app/Tests/hook-samples/remote-006-UserPromptSubmit.json"
+CONV_STOP="$ROOT/app/Tests/hook-samples/remote-010-Stop.json"
+CONV_ECHO_LEN="$(echo_len "$CONV_PROMPT")"
+S_ECHO="$(thread_sends $T1)"
+hook "$PANE" "$(sample_body "$CONV_PROMPT" "$SID" "$SCRATCH")"
+ck "a remote prompt posts an echo into the topic" wait_thread $T1 $((S_ECHO + 1))
+CONV_ECHO="$(last_send $T1)"
+ck "the echo quotes the prompt behind a header" [ "$(Q len $CONV_ECHO)" = "$CONV_ECHO_LEN" ]
+ck "the echo lands in the session thread" [ "$(Q thread-of $CONV_ECHO)" = "$T1" ]
+ck "the echo is silent" [ "$(Q silent $T1 | awk '{print $NF}')" = "$CONV_ECHO" ]
+ck "the echo is HTML" [ "$(Q html $T1 | awk '{print $NF}')" = "$CONV_ECHO" ]
+
+S_REPLY="$(thread_sends $T1)"
+hook "$PANE" "$(sample_body "$CONV_STOP" "$SID" "$SCRATCH")"
+ck "a finished turn posts its reply" wait_thread $T1 $((S_REPLY + 1))
+CONV_REPLY="$(last_send $T1)"
+ck "the reply carries the Stop message" [ "$(Q len $CONV_REPLY)" = "6" ]
+ck "the reply is HTML" [ "$(Q html $T1 | awk '{print $NF}')" = "$CONV_REPLY" ]
+ck "the reply sounds" [ "$(Q sound $T1 | awk '{print $NF}')" = "$CONV_REPLY" ]
+ck "the echo is sent before the reply" [ "$(Q pos $T1 $CONV_ECHO)" -lt "$(Q pos $T1 $CONV_REPLY)" ]
+
+check_line() {
+  local sample="$1" line="$2" silent="$3" before mid want
+  want="$(line_len "$line")"
+  before="$(thread_sends $T1)"
+  hook "$PANE" "$(sample_body "$sample" "$SID" "$SCRATCH")"
+  if ! wait_thread $T1 $((before + 1)); then F "$line posted"; return; fi
+  mid="$(last_send $T1)"
+  if [ "$(Q len $mid)" = "$want" ]; then P "$line posted"; else F "$line posted" "len $(Q len $mid) != $want"; fi
+  if [ "$silent" = 1 ]; then
+    [ "$(Q silent $T1 | awk '{print $NF}')" = "$mid" ] && P "$line is silent" || F "$line is silent"
+  else
+    [ "$(Q sound $T1 | awk '{print $NF}')" = "$mid" ] && P "$line sounds" || F "$line sounds"
+  fi
+}
+check_line "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "⏳ Waiting for your input" 0
+check_line "$ROOT/app/Tests/hook-samples/doc-s21-001-PreCompact.json" "🗜 Compacting the conversation" 1
+check_line "$ROOT/app/Tests/hook-samples/doc-s21-002-PostCompact.json" "✅ Compaction finished" 1
+check_line "$ROOT/app/Tests/hook-samples/doc-s21-003-StopFailure.json" "⚠️ Error: rate_limit" 0
+ck "no reply or prompt text reaches the bridge log" [ -z "$(grep -F PONG-B "$D/bridge.log" 2>/dev/null)" ]
+
 notify "{\"sessionId\":\"$SID\",\"rename\":\"kubespray2\"}"
 ck "a rename notify renames the topic" wait_for "[ -n \"\$(Q last-edit-name)\" ]"
 ck "the renamed topic carries the new name" has "$(Q last-edit-name)" kubespray2
@@ -184,13 +270,13 @@ notify "{\"sessionId\":\"$SID\",\"unarchive\":true}"
 ck "an unarchive notify reopens the topic" wait_for "[ \"\$(Q thread-op reopenForumTopic $T1)\" = yes ]"
 
 kill $BR 2>/dev/null; wait $BR 2>/dev/null
-S0="$(Q count sendMessage)"; C0="$(Q count createForumTopic)"; E1="$(Q count editMessageText)"
-HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+OPENING_POSTS="$(Q count-len ${#FULL})"; C0="$(Q count createForumTopic)"; E1="$(Q count editMessageText)"
+HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
 BR=$!
 ck "the bridge restarts" wait_for "[ \"\$(grep -c 'bridge up' $D/bridge.log)\" -ge 2 ]"
 hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH/sub\",\"prompt\":\"again\"}"
 ck "a restart edits the status" wait_long "[ \"\$(Q count editMessageText)\" -gt $E1 ]"
-ck "a restart posts no second opening and creates nothing" [ "$(Q count sendMessage)" = "$S0" -a "$(Q count createForumTopic)" = "$C0" ]
+ck "a restart posts no second opening and creates nothing" [ "$(Q count-len ${#FULL})" = "$OPENING_POSTS" -a "$(Q count createForumTopic)" = "$C0" ]
 
 N0="$(Q rows)"
 hook "$PANE" "{\"hook_event_name\":\"SessionEnd\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"reason\":\"exit\"}"
@@ -206,6 +292,44 @@ T2="$(Q created | awk '{print $2}')"
 ck "the second topic is named for its host, start path, and sid8" [ "$(Q last-create-name)" = "vj-test · ~/vjprobe-dead · 51503308" ]
 tmux kill-session -t '=vjprobe-dead'
 ck "a dead pane closes its topic on the next tick" wait_dead "[ \"\$(Q thread-op closeForumTopic $T2)\" = yes ]"
+
+# After the owner deletes a topic, a send can answer 200 and land in General. The stray must be
+# deleted and the message re-sent into the recreated topic after its opening and status.
+SID3=61503308-0000-4000-8000-000000000003
+SCRATCH3="$H/vjprobe-conv"; mkdir -p "$SCRATCH3"
+tmux new-session -d -s vjprobe-conv -c "$SCRATCH3" "$ROOT/app/Tests/stub-claude.sh"
+wait_for "tmux has-session -t =vjprobe-conv"
+PANE3="$(pane_of vjprobe-conv)"
+C_CREATES="$(Q count createForumTopic)"
+hook "$PANE3" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID3\",\"transcript_path\":\"$T/t3.jsonl\",\"cwd\":\"$SCRATCH3\",\"source\":\"startup\"}"
+ck "the stray test session creates its topic" wait_for "[ \"\$(Q count createForumTopic)\" -gt $C_CREATES ]"
+T3="$(Q created | awk '{print $3}')"
+ck "the stray test topic posts its opening and status" wait_thread $T3 2
+make_echo_len() { python3 -I -c 'import sys; sys.path.insert(0,sys.argv[2]); import conversation; print(len(conversation.echo_parts(sys.argv[1])[0].encode()))' "$1" "$ROOT/app/Bridge"; }
+DEL_ECHO_LEN="$(make_echo_len DELETED_ECHO_7K)"
+printf 'deleted:%s\n' "$T3" > "$T/mode"
+C_BEFORE="$(Q count createForumTopic)"
+hook "$PANE3" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID3\",\"transcript_path\":\"$T/t3.jsonl\",\"cwd\":\"$SCRATCH3\",\"prompt\":\"DELETED_ECHO_7K\"}"
+ck "the send into the deleted topic is discovered as a misroute" wait_for "grep -q 'tg topic misrouted sid=61503308 thread=$T3' $D/bridge.log"
+ck "the deleted topic is dropped" wait_for "grep -q 'tg topic gone sid=61503308 thread=$T3' $D/bridge.log"
+ck "the stray send lands in General" wait_for "[ -n \"\$(Q last-general)\" ]"
+STRAY="$(Q last-general)"
+ck "the stray send is deleted from General" wait_for "grep -q 'tg stray deleted 61503308 message=$STRAY' $D/bridge.log"
+ck "the delete targets the stray message" [ -n "$(grep '"method":"deleteMessage"' "$T/calls.log" | grep "\"message_id\":$STRAY")" ]
+ck "nothing is left in General" [ "$(Q general-left)" = 0 ]
+ck "the gone message is requeued" grep -q 'tg message requeued 61503308' "$D/bridge.log"
+ck "the deleted topic is recreated" wait_for "[ \"\$(Q count createForumTopic)\" -gt $C_BEFORE ]"
+T4="$(Q created | awk '{print $4}')"
+ck "the recreated topic holds the opening, the status, then the echo" wait_thread $T4 3
+DEL_ECHO="$(Q sends $T4 | awk '{print $3}')"
+ck "the third message in the recreated topic is the re-sent echo" [ "$(Q len $DEL_ECHO)" = "$DEL_ECHO_LEN" ]
+ck "the re-sent echo is silent" [ "$(Q silent $T4 | awk '{print $3}')" = "$DEL_ECHO" ]
+ck "the re-sent echo lands after the opening and the status" [ "$(Q pos $T4 $DEL_ECHO)" = 2 ]
+hook "$PANE3" "{\"hook_event_name\":\"Stop\",\"session_id\":\"$SID3\",\"transcript_path\":\"$T/t3.jsonl\",\"cwd\":\"$SCRATCH3\",\"last_assistant_message\":\"PONG-D\"}"
+ck "the next reply follows the re-sent echo" wait_thread $T4 4
+ck "the reply comes after the re-sent echo" [ "$(Q pos $T4 $(Q sends $T4 | awk '{print $4}'))" = 3 ]
+ck "General stays empty after the reply" [ "$(Q general-left)" = 0 ]
+printf 'ok\n' > "$T/mode"
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1
@@ -237,7 +361,7 @@ python3 -I "$ROOT/app/Tests/fake-botapi.py" --port "$PORT2" --mode-file "$T/mode
 SRV2=$!
 port2_up() { python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(0.2); s.connect(("127.0.0.1", int(sys.argv[1]))); s.close()' "$PORT2" 2>/dev/null; }
 wait_for port2_up
-HOME="$H2" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+HOME="$H2" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
 BR2=$!
 stale_ready() { python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("last_update_id")==1005 else 1)' "$D2/state.json" 2>/dev/null; }
 ck "a stale cross-bot watermark replays the served ids within 5 s" wait_until stale_ready 50
