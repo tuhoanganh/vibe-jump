@@ -18,8 +18,8 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/vj-bridge-test.XXXXXX")" || { printf '%s\n' "FAI
 # that socket out of the user's tmux server while staying visible to the bridge, which inherits it.
 export TMUX_TMPDIR="$T/tmuxtmp"; mkdir -p "$TMUX_TMPDIR"
 H="$T/home"; D="$H/.config/vibe-jump/bridge"
-BR=""; SRV=""
-cleanup() { kill ${BR:-} ${SRV:-} 2>/dev/null; tmux kill-server >/dev/null 2>&1; rm -rf "$T"; }
+BR=""; SRV=""; BR2=""; SRV2=""
+cleanup() { kill ${BR:-} ${SRV:-} ${BR2:-} ${SRV2:-} 2>/dev/null; tmux kill-server >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT
 
 pass=0 fail=0
@@ -209,6 +209,44 @@ ck "a dead pane closes its topic on the next tick" wait_dead "[ \"\$(Q thread-op
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1
+
+# A state.json left by another bot has a watermark above this bot's ids. The bridge must reset it,
+# replay the pending ids, and move its offset forward instead of asking for 928235530 forever.
+H2="$T/home-stale"; D2="$H2/.config/vibe-jump/bridge"
+PORT2="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+mkdir -p "$H2/.config/vibe-jump" "$D2"; chmod 700 "$H2/.config/vibe-jump" "$D2"
+( umask 077
+  cat > "$D2/bridge.env" <<EOF
+VJ_BRIDGE_TOKEN=$TOKEN
+VJ_BRIDGE_CHAT_ID=-1001234567890
+VJ_BRIDGE_ALLOW=263847120
+VJ_BRIDGE_API_BASE=http://127.0.0.1:$PORT2
+EOF
+  chmod 600 "$D2/bridge.env" )
+printf '%s\n' '{"version":1,"last_update_id":928235529,"spool":{"inode":0,"offset":0},"sessions":{},"topics":{},"names":{},"archived":[],"panes":{},"panes_gone":[],"notes":[],"next_note":1}' > "$D2/state.json"
+chmod 600 "$D2/state.json"
+cat > "$T/stale-updates.json" <<'EOF'
+[{"update_id":1001,"message":{"message_id":1,"chat":{"id":-1001234567890,"type":"supergroup","is_forum":true},"from":{"id":263847120,"username":"owner"},"text":"one"}},
+ {"update_id":1002,"message":{"message_id":2,"chat":{"id":-1001234567890,"type":"supergroup","is_forum":true},"from":{"id":263847120,"username":"owner"},"text":"two"}},
+ {"update_id":1003,"message":{"message_id":3,"chat":{"id":-1001234567890,"type":"supergroup","is_forum":true},"from":{"id":263847120,"username":"owner"},"text":"three"}},
+ {"update_id":1004,"message":{"message_id":4,"chat":{"id":-1001234567890,"type":"supergroup","is_forum":true},"from":{"id":263847120,"username":"owner"},"text":"four"}},
+ {"update_id":1005,"message":{"message_id":5,"chat":{"id":-1001234567890,"type":"supergroup","is_forum":true},"from":{"id":263847120,"username":"owner"},"text":"five"}}]
+EOF
+python3 -I "$ROOT/app/Tests/fake-botapi.py" --port "$PORT2" --mode-file "$T/mode" \
+  --token "$TOKEN" --updates-file "$T/stale-updates.json" --poll-sleep 0.5 > "$T/stale-calls.log" 2>&1 &
+SRV2=$!
+port2_up() { python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(0.2); s.connect(("127.0.0.1", int(sys.argv[1]))); s.close()' "$PORT2" 2>/dev/null; }
+wait_for port2_up
+HOME="$H2" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+BR2=$!
+stale_ready() { python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("last_update_id")==1005 else 1)' "$D2/state.json" 2>/dev/null; }
+ck "a stale cross-bot watermark replays the served ids within 5 s" wait_until stale_ready 50
+next_offset() { grep -q '"method":"getUpdates".*"offset":1006}' "$T/stale-calls.log" 2>/dev/null; }
+ck "the poller asks past the last served id within 5 s" wait_until next_offset 50
+ck "state.json holds the last served id" [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_update_id"))' "$D2/state.json")" = 1005 ]
+NCALLS="$(grep -c '"method":"getUpdates"' "$T/stale-calls.log")"
+ck "the stuck loop does not spin getUpdates" [ "$NCALLS" -lt 20 ]
+kill $BR2 $SRV2 2>/dev/null; BR2=""; SRV2=""
 ck "bridge.log carries no prompt text" [ -z "$(grep -F PROMPT_SECRET_MARKER_7Q2Z "$D/bridge.log" 2>/dev/null)" ]
 topics_ok() { python3 -I -c 'import json, sys
 s = json.load(open(sys.argv[1])); want = {int(x) for x in sys.argv[2:]}; found = set()

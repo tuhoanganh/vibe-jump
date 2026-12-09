@@ -163,6 +163,7 @@ def _parse_allow(raw: str) -> Allowlist:
 @dataclass
 class Saved:
     last_update_id: int = 0
+    bot_id: int = 0
     spool_inode: int = 0
     spool_offset: int = 0
     sessions: dict[str, dict] = field(default_factory=dict)
@@ -239,6 +240,7 @@ def load_state(path: Path) -> Saved:
         raise StateError("corrupt")
     return Saved(
         last_update_id=_stored_int(parsed.get("last_update_id", 0)),
+        bot_id=_stored_int(parsed.get("bot_id", 0)),
         spool_inode=_stored_int(spool.get("inode", 0)),
         spool_offset=_stored_int(spool.get("offset", 0)),
         sessions=_stored_dict(parsed.get("sessions", {}), dict),
@@ -257,6 +259,19 @@ class StateLoad(NamedTuple):
     saved: Saved
     usernames: bool
     unreadable: bool
+
+
+def bind_bot(saved: Saved, bot_id: int, log=None) -> bool:
+    """Update ids are per bot. A watermark left by another bot makes the poller ask for ids the
+    server never sends, so reset it once and record which bot the watermark belongs to."""
+    if saved.bot_id == bot_id:
+        return False
+    discarded = saved.last_update_id != 0
+    if discarded and log is not None:
+        log.event("state bot changed")
+    saved.last_update_id = 0
+    saved.bot_id = bot_id
+    return discarded
 
 
 def load_state_or_set_aside(path: Path) -> StateLoad:
@@ -286,6 +301,7 @@ def _ordered(mapping: dict) -> dict:
 def save_state(path: Path, saved: Saved) -> None:
     payload = {
         "version": 1,
+        "bot_id": saved.bot_id,
         "last_update_id": saved.last_update_id,
         "spool": {"inode": saved.spool_inode, "offset": saved.spool_offset},
         "sessions": _ordered(saved.sessions),

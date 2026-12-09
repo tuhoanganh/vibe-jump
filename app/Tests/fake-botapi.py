@@ -97,7 +97,12 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True, "result": {"status": "administrator", "can_manage_topics": True,
                                            "can_pin_messages": True, "can_delete_messages": False}}
         if method == "getUpdates":
+            offset = params.get("offset")
             updates = self.updates()
+            if isinstance(offset, int) and offset > 0:
+                updates = [u for u in updates
+                           if isinstance(u, dict) and isinstance(u.get("update_id"), int)
+                           and u["update_id"] >= offset]
             if not updates and self.poll_sleep:
                 time.sleep(self.poll_sleep)
             return {"ok": True, "result": updates}

@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=12
+VJ_VERSION=13
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;

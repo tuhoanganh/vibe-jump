@@ -89,10 +89,12 @@ class Core:
         self.drops = {reason: 0 for reason in DropReason}
         self.cursor = Cursor(saved.spool_inode, saved.spool_offset)
         self.last_update_id = saved.last_update_id
+        self.bot_id = saved.bot_id
         self.pins = dict(saved.pins)
         self.next_note = saved.next_note
         self.last_stats = Stats()
         self.dropped = 0
+        self.replays = 0
         self._pending_ops: list[TopicOp] = []
         self._restore(saved)
         if metas:
@@ -195,6 +197,7 @@ class Core:
                  for nid, note in self.notes.items()]
         return store.Saved(
             last_update_id=self.last_update_id,
+            bot_id=self.bot_id,
             spool_inode=self.cursor.inode,
             spool_offset=self.cursor.offset,
             sessions=sessions,
@@ -212,6 +215,11 @@ class Core:
         current = {reason: self.drops[reason] for reason in DropReason if self.drops[reason]}
         for reason in DropReason:
             self.drops[reason] = 0
+        return current
+
+    def take_replays(self) -> int:
+        current = self.replays
+        self.replays = 0
         return current
 
     def _apply_batch(self, batch: SpoolBatch) -> Stats:
@@ -284,6 +292,7 @@ class Core:
 
     def _on_update(self, update: Update, now: float) -> bool:
         if update.update_id <= self.last_update_id:
+            self.replays += 1
             return False
         self.last_update_id = update.update_id
         if update.pin is not None:

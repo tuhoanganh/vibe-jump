@@ -171,19 +171,54 @@ private struct ResponseParameters: Decodable {
     let retryAfter: Int?
 }
 
+/// The committed watermark, bound to the bot that produced it. Update ids are per bot, so a file
+/// left by another bot must not resume at its ids. A pre-bot-id file (a bare number) reads as an
+/// unknown bot and resets the watermark once.
+struct TelegramOffsetState: Equatable {
+    var botId: Int64?
+    var offset: Int
+}
+
 /// Telegram takes the offset as the highest consumed update id plus one.
 enum TelegramOffset {
-    static func read(_ url: URL) -> Int {
-        guard let text = try? String(contentsOf: url, encoding: .utf8),
-              let value = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return 0 }
-        return max(0, value)
+    static func read(_ url: URL) -> TelegramOffsetState {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return TelegramOffsetState(botId: nil, offset: 0)
+        }
+        let fields = text.split(whereSeparator: { $0.isWhitespace })
+        if fields.count == 1, let value = Int(fields[0]) {
+            return TelegramOffsetState(botId: nil, offset: max(0, value))
+        }
+        if fields.count >= 2, let botId = Int64(fields[0]), let offset = Int(fields[1]) {
+            return TelegramOffsetState(botId: botId, offset: max(0, offset))
+        }
+        return TelegramOffsetState(botId: nil, offset: 0)
     }
 
-    static func write(_ value: Int, to url: URL) throws {
+    static func write(_ state: TelegramOffsetState, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try HookInstaller.writeAtomically(Data("\(value)\n".utf8), to: url, mode: 0o600)
+        let text = state.botId.map { "\($0) \(state.offset)\n" } ?? "\(state.offset)\n"
+        try HookInstaller.writeAtomically(Data(text.utf8), to: url, mode: 0o600)
     }
+
+    /// The offset to resume from. A stored watermark from another bot (or the old plain-number
+    /// file) is discarded once, and the reset is written so it happens only once.
+    static func resume(_ url: URL, botId: Int64?, log: @Sendable (String) -> Void) -> TelegramOffsetState {
+        let stored = read(url)
+        guard let botId, stored.botId != botId else { return stored }
+        if stored.botId != nil || stored.offset != 0 {
+            log("tg offset bot changed")
+        }
+        let reset = TelegramOffsetState(botId: botId, offset: 0)
+        do { try write(reset, to: url) } catch { log("tg offset write failed") }
+        return reset
+    }
+}
+
+struct TelegramMe: Equatable, Sendable {
+    let username: String
+    let id: Int64?
 }
 
 struct TelegramPollSettings: Equatable, Sendable {
@@ -268,7 +303,8 @@ final class TelegramPoller: @unchecked Sendable {
             }
             let outcome = await Self.pollOnce(client: bot.client, config: config, queue: bot.queue,
                                               offsetURL: offsetURL, botUsername: bot.username,
-                                              log: log, onPin: onPin, drain: false, ownsTopic: ownsTopic)
+                                              botId: bot.botId, log: log, onPin: onPin, drain: false,
+                                              ownsTopic: ownsTopic)
             switch outcome {
             case .ok:
                 failures = 0
@@ -291,18 +327,19 @@ final class TelegramPoller: @unchecked Sendable {
         }
     }
 
-    static func username(_ client: TelegramClient) async -> String {
-        if case .reply(let bot) = await client.reply("getMe") { return bot["username"] as? String ?? "" }
-        return ""
+    static func me(_ client: TelegramClient) async -> TelegramMe {
+        guard case .reply(let bot) = await client.reply("getMe") else { return TelegramMe(username: "", id: nil) }
+        return TelegramMe(username: bot["username"] as? String ?? "",
+                          id: (bot["id"] as? NSNumber)?.int64Value)
     }
 
     static func pollOnce(client: TelegramClient, config: TelegramPollSettings, queue: TelegramBotQueue,
-                         offsetURL: URL, botUsername: String,
+                         offsetURL: URL, botUsername: String, botId: Int64? = nil,
                          log: @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
                          drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
-        let offset = TelegramOffset.read(offsetURL)
+        let state = TelegramOffset.resume(offsetURL, botId: botId, log: log)
         let payload: [String: Any] = [
-            "offset": offset + 1,
+            "offset": state.offset + 1,
             "timeout": pollTimeout,
             "allowed_updates": ["message", "callback_query"],
         ]
@@ -316,14 +353,14 @@ final class TelegramPoller: @unchecked Sendable {
         case .retryAfter(let seconds): return .retryAfter(seconds)
         case .failed: return .failed
         case .updates(let updates):
-            return await apply(updates, config: config, queue: queue, offset: offset,
-                               offsetURL: offsetURL, botUsername: botUsername, log: log, onPin: onPin,
-                               drain: drain, ownsTopic: ownsTopic)
+            return await apply(updates, config: config, queue: queue, offset: state.offset,
+                               offsetURL: offsetURL, botId: botId, botUsername: botUsername, log: log,
+                               onPin: onPin, drain: drain, ownsTopic: ownsTopic)
         }
     }
 
     private static func apply(_ updates: [TelegramUpdate], config: TelegramPollSettings,
-                              queue: TelegramBotQueue, offset: Int, offsetURL: URL,
+                              queue: TelegramBotQueue, offset: Int, offsetURL: URL, botId: Int64?,
                               botUsername: String, log: @Sendable (String) -> Void,
                               onPin: @Sendable (TelegramPin) async -> Void,
                               drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
@@ -332,7 +369,7 @@ final class TelegramPoller: @unchecked Sendable {
         var maxId = offset
         for update in updates { maxId = max(maxId, update.updateId) }
         if maxId > offset {
-            do { try TelegramOffset.write(maxId, to: offsetURL) }
+            do { try TelegramOffset.write(TelegramOffsetState(botId: botId, offset: maxId), to: offsetURL) }
             catch {
                 log("tg offset write failed")
                 return .failed
@@ -422,11 +459,11 @@ enum TelegramPollOnceCommand {
         let queue = TelegramBotQueue(client: client)
         let config = TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
                                           pins: settings.pins, usernames: !settings.usernamesOff, base: base)
-        let username = await TelegramPoller.username(client)
+        let me = await TelegramPoller.me(client)
         let outcome = await TelegramPoller.pollOnce(
             client: client, config: config, queue: queue,
             offsetURL: AppDelegate.supportDir.appendingPathComponent("telegram-offset"),
-            botUsername: username, log: { AppLog.write($0) },
+            botUsername: me.username, botId: me.id, log: { AppLog.write($0) },
             onPin: { pin in await MainActor.run { settings.pin(pin) } }, drain: true)
         switch outcome {
         case .ok(let accepted, let dropped):

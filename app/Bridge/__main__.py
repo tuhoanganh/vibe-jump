@@ -30,13 +30,15 @@ USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selft
 DEFAULT_TICK_S = 60.0
 
 
-def _get_me(api: telegram.BotApi) -> str | None:
+def _get_me(api: telegram.BotApi) -> tuple[str, int] | None:
     delay = 1
     for attempt in range(6):
         result, payload = api.call("getMe", {}, 10)
         if isinstance(result, telegram.Ok) and isinstance(payload, dict):
             username = payload.get("username")
-            return username if isinstance(username, str) else ""
+            bot_id = payload.get("id")
+            return (username if isinstance(username, str) else "",
+                    bot_id if isinstance(bot_id, int) and not isinstance(bot_id, bool) else 0)
         if attempt < 5:
             time.sleep(delay)
             delay = min(delay * 2, 16)
@@ -100,17 +102,19 @@ def run() -> int:
         return 78
     log = store.SafeLog(bridge / "bridge.log", token)
     api = telegram.BotApi(cfg, token)
-    username = _get_me(api)
-    if username is None:
+    me = _get_me(api)
+    if me is None:
         log.event("tg health fail")
         log.close()
         return 1
+    username, bot_id = me
     cfg.bot_username = username
     log.event("bridge up", bot=f"@{username}", pid=os.getpid())
 
     state_path = bridge / "state.json"
     loaded = store.load_state_or_set_aside(state_path)
     saved = loaded.saved
+    store.bind_bot(saved, bot_id, log)
     if loaded.unreadable:
         log.event("state unreadable")
     if loaded.usernames:
@@ -197,7 +201,7 @@ def run() -> int:
         beat = time.monotonic()
         if beat - last_beat >= 60:
             log.event("bridge up", bot=f"@{username}", pid=os.getpid(),
-                      uptime=int(beat - started), updates=updates_seen)
+                      uptime=int(beat - started), updates=updates_seen, replays=core.take_replays())
             drops = core.take_drops()
             if drops:
                 log.event("tg drop", **{reason.value: count for reason, count in drops.items()})

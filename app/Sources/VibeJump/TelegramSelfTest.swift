@@ -223,13 +223,26 @@ extension SelfTest {
             .appendingPathComponent("vj-selftest-tg-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let offsetURL = dir.appendingPathComponent("telegram-offset")
-        check("a missing offset file reads as zero", TelegramOffset.read(offsetURL) == 0)
-        try? TelegramOffset.write(900_006, to: offsetURL)
-        check("the offset survives a restart", TelegramOffset.read(offsetURL) == 900_006)
+        check("a missing offset file reads as zero",
+              TelegramOffset.read(offsetURL) == TelegramOffsetState(botId: nil, offset: 0))
+        try? TelegramOffset.write(TelegramOffsetState(botId: 424242, offset: 900_006), to: offsetURL)
+        check("the offset and its bot survive a restart",
+              TelegramOffset.read(offsetURL) == TelegramOffsetState(botId: 424242, offset: 900_006))
         check("the next poll asks for one more than the committed id",
-              TelegramOffset.read(offsetURL) + 1 == 900_007)
+              TelegramOffset.read(offsetURL).offset + 1 == 900_007)
+        try? Data("928235529\n".utf8).write(to: offsetURL)
+        check("a plain-number file reads as an unknown bot",
+              TelegramOffset.read(offsetURL) == TelegramOffsetState(botId: nil, offset: 928_235_529))
+        let resumed = TelegramOffset.resume(offsetURL, botId: 424242, log: { _ in })
+        check("a watermark from another bot resets to zero and is rebound",
+              resumed == TelegramOffsetState(botId: 424242, offset: 0)
+                && TelegramOffset.read(offsetURL) == TelegramOffsetState(botId: 424242, offset: 0))
+        check("the same bot keeps its watermark",
+              TelegramOffset.resume(offsetURL, botId: 424242, log: { _ in })
+                == TelegramOffsetState(botId: 424242, offset: 0))
         try? Data("not a number\n".utf8).write(to: offsetURL)
-        check("an unreadable offset reads as zero", TelegramOffset.read(offsetURL) == 0)
+        check("an unreadable offset reads as zero",
+              TelegramOffset.read(offsetURL) == TelegramOffsetState(botId: nil, offset: 0))
     }
 
     private static func checkTelegramSettings() {

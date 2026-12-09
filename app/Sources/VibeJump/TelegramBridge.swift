@@ -406,6 +406,7 @@ struct TelegramBot: Sendable {
     let client: TelegramClient
     let queue: TelegramBotQueue
     let username: String
+    let botId: Int64?
     let settings: TelegramPollSettings
 }
 
@@ -685,7 +686,7 @@ final class TelegramRuntime {
     private var usageSink: AnyCancellable?
     private var settingsSink: AnyCancellable?
     private var lastReadiness: TelegramReadiness?
-    private var connection: (key: String, client: TelegramClient, queue: TelegramBotQueue, username: String)?
+    private var connection: (key: String, client: TelegramClient, queue: TelegramBotQueue, username: String, botId: Int64?)?
 
     init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil,
          notifier: BridgeNotifying = EngineBridgeNotifier(engine: .resolve()),
@@ -787,11 +788,12 @@ final class TelegramRuntime {
         let key = "\(token)\n\(base.absoluteString)\n\(chatId)"
         if connection?.key != key {
             let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
-            let username = await TelegramPoller.username(client)
-            if connection?.key != key { connection = (key, client, TelegramBotQueue(client: client), username) }
+            let me = await TelegramPoller.me(client)
+            if connection?.key != key { connection = (key, client, TelegramBotQueue(client: client), me.username, me.id) }
         }
         guard let connection else { return nil }
         return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,
+                           botId: connection.botId,
                            settings: TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
                                                           pins: settings.pins, usernames: !settings.usernamesOff, base: base))
     }

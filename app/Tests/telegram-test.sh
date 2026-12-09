@@ -128,6 +128,28 @@ grep '"method":"getUpdates"' "$STUBLOG" | grep -q '"offset":900007}' && pass "th
 has "the offset advances to the new id" "$SUPPORT/telegram-offset" "900010"
 hasnt "the restart text is not logged" "$LOG" "S13-RESTART-SENTINEL"
 
+SUPPORT_STALE="$T/support-stale"
+LOG_STALE="$T/stale.log"
+mkdir -p "$SUPPORT_STALE"
+print -r -- "928235529" > "$SUPPORT_STALE/telegram-offset"
+stale_poll() {
+  print -r -- "$TOKEN" | VIBE_JUMP_SUPPORT_DIR="$SUPPORT_STALE" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" \
+    VIBE_JUMP_LOG="$LOG_STALE" "$BIN" --telegram-poll-once >"$1" 2>&1
+}
+start_stub "$T/updates.json" || { print "FAIL stub did not start"; exit 1; }
+stale_poll "$T/stale1.out"; RCS1=$?
+same "a plain-number offset left by another bot still polls" "$RCS1" "0"
+grep '"method":"getUpdates"' "$STUBLOG" | grep -q '"offset":1}' && pass "the stale watermark resets to the start" || fail "the stale watermark resets to the start"
+same "the low ids below the stale watermark are processed" \
+  "$(grep -o 'accepted=[0-9]* dropped=[0-9]*' "$T/stale1.out")" "accepted=3 dropped=3"
+has "the bot switch is logged once" "$LOG_STALE" "tg offset bot changed"
+has "the offset is rebound to this bot" "$SUPPORT_STALE/telegram-offset" "900006"
+start_stub "$T/updates2.json" || { print "FAIL stub did not start"; exit 1; }
+stale_poll "$T/stale2.out"; RCS2=$?
+same "the rebound offset polls cleanly" "$RCS2" "0"
+grep '"method":"getUpdates"' "$STUBLOG" | grep -q '"offset":900007}' && pass "the next poll asks past the rebound offset" || fail "the next poll asks past the rebound offset"
+has "the rebound offset advances" "$SUPPORT_STALE/telegram-offset" "900010"
+
 print -r -- conflict > "$MODE"
 start_stub "$T/updates2.json" || { print "FAIL stub did not start"; exit 1; }
 poll_once "$T/run3.out"; RC3=$?
