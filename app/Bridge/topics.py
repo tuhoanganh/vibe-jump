@@ -17,9 +17,9 @@ from typing import Mapping, Sequence
 
 import reducer
 from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, EditOpening, EditStatus, Live,
-                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostOpening, PostStatus, Priority, RenameTopic,
-                   ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts, TopicOp, TopicRecord,
-                   TopicView)
+                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostOpening, PostStatus, Priority,
+                   ProbeTopic, RenameTopic, ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts,
+                   TopicOp, TopicRecord, TopicView)
 
 TITLE_MAX_CODEPOINTS = 128
 SEPARATOR = " · "
@@ -151,7 +151,7 @@ def op_key(op: TopicOp) -> tuple:
         return ("topic", "rename", op.session_id)
     if isinstance(op, (PostOpening, EditOpening)):
         return ("opening", op.session_id)
-    if isinstance(op, (PostStatus, EditStatus)):
+    if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):
         return ("status", op.session_id)
     if isinstance(op, SendNote):
         return ("note", op.note)
@@ -169,7 +169,7 @@ def priority(op: TopicOp) -> Priority:
         return op.priority
     if isinstance(op, (PostOpening, EditOpening)):
         return Priority.NOTICE
-    if isinstance(op, (PostStatus, EditStatus)):
+    if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):
         return Priority.STATUS
     if isinstance(op, AnswerPress):
         return Priority.ASK

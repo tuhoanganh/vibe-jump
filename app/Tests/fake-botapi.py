@@ -20,6 +20,10 @@ class Handler(BaseHTTPRequestHandler):
     # A `general` mode misroutes exactly one sendMessage before behaving normally again, so the
     # recreate that follows is not misrouted too. Reset whenever the mode leaves `general`.
     general_done = False
+    # The Bot API's own view of the chat: each topic's current name, and which topic a message
+    # landed in, so a topic op can answer TOPIC_NOT_MODIFIED or TOPIC_ID_INVALID like the real one.
+    names = {}
+    threads_by_message = {}
 
     def mode(self):
         try:
@@ -27,6 +31,15 @@ class Handler(BaseHTTPRequestHandler):
                 return f.read().strip() or "ok"
         except OSError:
             return "ok"
+
+    def deleted_thread(self):
+        mode = self.mode()
+        if not mode.startswith("deleted:"):
+            return None
+        try:
+            return int(mode.split(":", 1)[1])
+        except ValueError:
+            return None
 
     def updates(self):
         if not self.updates_file:
@@ -81,6 +94,26 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "threadgone":
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"})
+        deleted = self.deleted_thread()
+        if deleted is not None:
+            # Reproduce the measured deletion: an edit of the topic's status message fails with a
+            # message error, every topic op answers TOPIC_ID_INVALID, and a send into the thread
+            # answers 200 after landing in General.
+            if method == "editMessageText" and Handler.threads_by_message.get(params.get("message_id")) == deleted:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: message to edit not found"})
+            if method in ("editForumTopic", "closeForumTopic", "reopenForumTopic") \
+                    and params.get("message_thread_id") == deleted:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: TOPIC_ID_INVALID"})
+            if method == "sendMessage" and params.get("message_thread_id") == deleted:
+                message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
+                           "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
+                body = {"ok": True, "result": message}
+                self.log(method, params, 200, True, body, general=True)
+                return self.send(200, body)
         if mode == "notmodified":
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description":
@@ -100,6 +133,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"ok": False, "error_code": 429,
                                    "description": f"Too Many Requests: retry after {seconds}",
                                    "parameters": {"retry_after": seconds}})
+        if method == "editForumTopic":
+            thread = params.get("message_thread_id")
+            if Handler.names.get(thread) == params.get("name"):
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: TOPIC_NOT_MODIFIED"})
+            if isinstance(thread, int):
+                Handler.names[thread] = params.get("name")
         body = self.result(method, params)
         self.log(method, params, 200, True, body)
         self.send(200, body)
@@ -134,7 +175,9 @@ class Handler(BaseHTTPRequestHandler):
                 message["is_topic_message"] = True
             return {"ok": True, "result": message}
         if method == "createForumTopic":
-            return {"ok": True, "result": {"message_thread_id": next(THREAD_IDS),
+            thread = next(THREAD_IDS)
+            Handler.names[thread] = params.get("name", "")
+            return {"ok": True, "result": {"message_thread_id": thread,
                                            "name": params.get("name", ""),
                                            "icon_color": params.get("icon_color")}}
         return {"ok": True, "result": True}
@@ -149,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             assigned = (result.get("result") or {}).get("message_id")
             if assigned is not None:
                 entry["message_id"] = assigned
+                if "message_thread_id" in params:
+                    Handler.threads_by_message[assigned] = params["message_thread_id"]
         if params.get("disable_notification"):
             entry["silent"] = True
         if "message_thread_id" in params:

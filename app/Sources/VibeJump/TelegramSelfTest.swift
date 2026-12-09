@@ -125,6 +125,10 @@ extension SelfTest {
             #"{"ok":false,"error_code":400,"description":"Bad Request: message thread not found"}"#)) == .threadGone)
         check("message is not modified is its own case", TelegramClient.parse(status: 400, body: body(
             #"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#)) == .notModified)
+        check("TOPIC_ID_INVALID is threadGone", TelegramClient.parse(status: 400, body: body(
+            #"{"ok":false,"error_code":400,"description":"Bad Request: TOPIC_ID_INVALID"}"#)) == .threadGone)
+        check("TOPIC_NOT_MODIFIED is notModified", TelegramClient.parse(status: 400, body: body(
+            #"{"ok":false,"error_code":400,"description":"Bad Request: TOPIC_NOT_MODIFIED"}"#)) == .notModified)
         check("a sent message reports its ids", TelegramClient.parse(status: 200, body: body(
             #"{"ok":true,"result":{"message_id":41,"message_thread_id":12,"is_topic_message":true,"text":"x"}}"#)) == .ok(TelegramReply(messageId: 41, threadId: 12)))
         check("a send that lands in General is threadGone", TelegramClient.parse(status: 200, body: body(

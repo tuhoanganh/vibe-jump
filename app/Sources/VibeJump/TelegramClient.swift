@@ -157,8 +157,13 @@ struct TelegramClient: Sendable {
             }
             return ParsedSend(result: .ok(TelegramReply(messageId: messageId, threadId: threadId)))
         }
-        if description?.contains("message thread not found") == true { return ParsedSend(result: .threadGone) }
-        if description?.contains("message is not modified") == true { return ParsedSend(result: .notModified) }
+        let lowered = description?.lowercased() ?? ""
+        if lowered.contains("message thread not found") || lowered.contains("topic_id_invalid") {
+            return ParsedSend(result: .threadGone)
+        }
+        if lowered.contains("message is not modified") || lowered.contains("topic_not_modified") {
+            return ParsedSend(result: .notModified)
+        }
         return ParsedSend(result: .failed(description: description ?? "HTTP \(status)"))
     }
 

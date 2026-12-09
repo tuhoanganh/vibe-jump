@@ -785,6 +785,32 @@ def _check_op_keys() -> None:
     _eq(topics.cost(opening), 1)
     if not topics.priority(create) < topics.priority(opening) < topics.priority(post):
         raise AssertionError("the opening does not rank between creation and status")
+    probe = model.ProbeTopic(sid, 42, "t", "s")
+    _eq(topics.op_key(probe), ("status", sid))
+    _eq(topics.priority(probe), model.Priority.STATUS)
+    _eq(topics.cost(probe), 1)
+    _eq(topics.status_topic(probe), None)
+    calls = telegram.calls_for(probe, CHAT)
+    _eq([call[0] for call in calls], ["editForumTopic"])
+    _eq(calls[0][1], {"chat_id": CHAT, "message_thread_id": 42, "name": "t"})
+
+
+class _HttpErr:
+    def __init__(self, code: int, description: str) -> None:
+        self.code = code
+        self._body = json.dumps({"ok": False, "error_code": code, "description": description}).encode()
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _check_api_errors() -> None:
+    api = telegram.BotApi(_cfg(), "")
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_ID_INVALID"))), model.ThreadGone)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NOT_MODIFIED"))), model.NotModified)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message thread not found"))), model.ThreadGone)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message is not modified: same"))), model.NotModified)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NAME_INVALID"))), model.Refused)
 
 
 def _check_core_create(tmp: Path) -> None:
@@ -1036,6 +1062,39 @@ def _check_core_thread_gone(tmp: Path) -> None:
     effects = core.handle([model.OpResult(edit, model.ThreadGone(), None)], 1000.0)
     _eq(model.SessionId(SID) in core.topics, False)
     _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+
+
+def _check_core_probe(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.Refused("Bad Request: message to edit not found"), None)],
+                          1000.0)
+    probes = [op for op in effects.ops if isinstance(op, model.ProbeTopic)]
+    _eq(len(probes), 1)
+    probe = probes[0]
+    _eq((probe.thread, probe.title, probe.text), (42, "~/proj · 41503308", edit.text))
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+
+    effects = core.handle([model.OpResult(probe, model.NotModified(), None)], 1000.0)
+    posts = [op for op in effects.ops if isinstance(op, model.PostStatus)]
+    _eq([(post.thread, post.text) for post in posts], [(42, edit.text)])
+    _eq(("tg topic probe", {"sid": SID[:8], "thread": 42, "state": "alive"}) in log.events, True)
+
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.Refused("Bad Request: message to edit not found"), None)],
+                          1000.0)
+    probe = next(op for op in effects.ops if isinstance(op, model.ProbeTopic))
+    effects = core.handle([model.OpResult(probe, model.ThreadGone(), None)], 1000.0)
+    _eq(model.SessionId(SID) in core.topics, False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+    _eq(("tg topic probe", {"sid": SID[:8], "thread": 42, "state": "gone"}) in log.events, True)
 
 
 def _check_misroute() -> None:
@@ -1380,6 +1439,7 @@ def main(argv: list[str]) -> int:
             ("status text carries state, model, usage, counts, and read-only", _check_status_text),
             ("diff creates, posts, edits, closes, reopens, renames, and archives", _check_diff),
             ("op keys separate kinds and priorities and costs match calls", _check_op_keys),
+            ("a TOPIC_ID_INVALID and TOPIC_NOT_MODIFIED 400 parse as gone and unchanged", _check_api_errors),
             ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
             ("a repeated reconcile sends nothing twice", lambda: _check_core_idempotent(tmp)),
             ("a Stop edits the status to done", lambda: _check_core_stop(tmp)),
@@ -1392,6 +1452,7 @@ def main(argv: list[str]) -> int:
             ("a refused create and status settle without retrying", lambda: _check_core_refused_settles(tmp)),
             ("a phase change logs one sid-and-kind line with no text", lambda: _check_core_phase_log(tmp)),
             ("threadGone drops the topic and the next diff recreates it", lambda: _check_core_thread_gone(tmp)),
+            ("a failed status edit probes the topic before any re-post", lambda: _check_core_probe(tmp)),
             ("a send that lands in General counts as a gone topic", _check_misroute),
             ("a misrouted send logs the topic and drops it", lambda: _check_core_misroute(tmp)),
             ("the opening posts once, fills once, and a cd or restart renames nothing", lambda: _check_core_opening(tmp)),

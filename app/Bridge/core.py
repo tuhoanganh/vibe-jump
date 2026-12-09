@@ -23,9 +23,9 @@ import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
                    Drop, DropReason, EditOpening, EditStatus, Ended, EventKind, Live, MetaSeen,
                    NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneId, PanesSeen, Pinned,
-                   PostOpening, PostStatus, Press, Priority, RecordKind, Refused, ReopenTopic, RenameTopic,
-                   SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp,
-                   TopicRecord, TopicView, Update)
+                   PostOpening, PostStatus, Press, Priority, ProbeTopic, RecordKind, Refused, ReopenTopic,
+                   RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts,
+                   TopicOp, TopicRecord, TopicView, Update)
 
 SPOOL_TICK_S = 0.25
 
@@ -356,6 +356,8 @@ class Core:
                 session_id = _op_session(op)
                 if session_id is not None:
                     self._log("tg topic misrouted", sid=_sid8(session_id), thread=result.result.misrouted)
+            if isinstance(op, ProbeTopic):
+                self._log("tg topic probe", sid=_sid8(op.session_id), thread=op.thread, state="gone")
             return self._forget(op)
         if isinstance(result.result, (Ok, NotModified)):
             return self._apply(op, result.reply, refused=False)
@@ -422,8 +424,21 @@ class Core:
             record = self.topics.get(op.session_id)
             if record is None:
                 return False
+            if refused:
+                self._pending_ops.append(ProbeTopic(op.session_id, record.thread_id, record.title, op.text))
+                return False
             self.topics[op.session_id] = replace(record, status_text=op.text)
             self._log("tg status edit", sid=_sid8(op.session_id))
+            return True
+        if isinstance(op, ProbeTopic):
+            record = self.topics.get(op.session_id)
+            if record is None:
+                return False
+            if refused:
+                self.topics[op.session_id] = replace(record, status_text=op.text)
+                return True
+            self._log("tg topic probe", sid=_sid8(op.session_id), thread=op.thread, state="alive")
+            self.topics[op.session_id] = replace(record, status_message_id=None, status_text=None)
             return True
         if isinstance(op, RenameTopic):
             record = self.topics.get(op.session_id)
@@ -552,7 +567,7 @@ def _effective_ask(session: Session) -> bool:
 
 def _op_session(op: TopicOp) -> SessionId | None:
     if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
-                       CloseTopic, ReopenTopic)):
+                       ProbeTopic, CloseTopic, ReopenTopic)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)
@@ -572,6 +587,8 @@ def _kind_word(op: TopicOp) -> str:
         return "opening"
     if isinstance(op, (PostStatus, EditStatus)):
         return "status"
+    if isinstance(op, ProbeTopic):
+        return "probe"
     if isinstance(op, RenameTopic):
         return "rename"
     if isinstance(op, CloseTopic):

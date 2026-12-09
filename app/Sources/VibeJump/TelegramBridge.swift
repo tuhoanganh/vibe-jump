@@ -49,7 +49,7 @@ struct TopicView: Equatable, Sendable {
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin, opening
+    case create, close, reopen, rename, status, pin, opening, probe
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -67,12 +67,14 @@ enum TopicOp: Equatable, Sendable {
     case postStatus(SessionKey, threadId: Int, text: String)
     case editStatus(SessionKey, threadId: Int, messageId: Int, text: String)
     case pinStatus(SessionKey, messageId: Int)
+    case probeTopic(SessionKey, threadId: Int, title: String)
 
     var key: SessionKey {
         switch self {
         case .create(let key, _, _, _), .rename(let key, _, _, _), .close(let key, _, _), .reopen(let key, _),
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
-             .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _):
+             .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
+             .probeTopic(let key, _, _):
             key
         }
     }
@@ -86,14 +88,21 @@ enum TopicOp: Equatable, Sendable {
         case .postOpening, .editOpening: .opening
         case .postStatus, .editStatus: .status
         case .pinStatus: .pin
+        case .probeTopic: .probe
         }
     }
 
-    var opKey: TopicOpKey { TopicOpKey(kind: kind, topic: key) }
+    /// A probe holds the status slot, so the diff cannot plan a status edit or post while it is in flight.
+    var opKey: TopicOpKey {
+        switch self {
+        case .probeTopic: TopicOpKey(kind: .status, topic: key)
+        default: TopicOpKey(kind: kind, topic: key)
+        }
+    }
 
     var queueKey: String {
         switch self {
-        case .postStatus, .editStatus:
+        case .postStatus, .editStatus, .probeTopic:
             "status:\(key.host):\(key.sessionId)"
         case .pinStatus(_, let messageId):
             "statuspin:\(messageId)"
@@ -104,7 +113,7 @@ enum TopicOp: Equatable, Sendable {
 
     var queuePriority: TelegramPriority {
         switch self {
-        case .postStatus, .editStatus, .pinStatus: .status
+        case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
         case .postOpening, .editOpening: .notice
         case .create, .rename, .close, .reopen: .lifecycle
         }
@@ -113,14 +122,14 @@ enum TopicOp: Equatable, Sendable {
     var statusFloorThread: Int? {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
-        case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening: nil
+        case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic: nil
         }
     }
 
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
     var dedupe: Bool {
         switch self {
-        case .postStatus, .editStatus, .pinStatus: true
+        case .postStatus, .editStatus, .pinStatus, .probeTopic: true
         case .create, .rename, .close, .reopen, .postOpening, .editOpening: false
         }
     }
@@ -154,6 +163,8 @@ enum TopicOp: Equatable, Sendable {
         case .pinStatus(_, let messageId):
             return [.json("pinChatMessage", ["chat_id": chatId, "message_id": messageId,
                                              "disable_notification": true])]
+        case .probeTopic(_, let threadId, let title):
+            return [.json("editForumTopic", ["chat_id": chatId, "message_thread_id": threadId, "name": title])]
         }
     }
 
@@ -476,6 +487,10 @@ final class TelegramBridge {
 
     func finish(_ op: TopicOp, _ result: TelegramResult) {
         inflight.remove(op.opKey)
+        if case .probeTopic = op {
+            probeFinished(op, result)
+            return
+        }
         if case .pinStatus = op {
             switch result {
             case .threadGone: forget(op)
@@ -553,23 +568,13 @@ final class TelegramBridge {
         dispatch(.pinStatus(key, messageId: messageId))
     }
 
-    /// A failed status edit is re-posted once per launch. A failed post records its attempted text so the same render does not loop.
+    /// A failed status edit probes the topic before anything is sent into it, because a deleted
+    /// topic can still answer 200 and put the message in General.
     private func statusFailed(_ op: TopicOp) {
         let key = op.key
         if case .editStatus = op {
-            if statusReposted.contains(key) {
-                log("tg status failed \(sid8(key))")
-                return
-            }
-            statusReposted.insert(key)
-            if var record = map[key] {
-                record.statusMessageId = nil
-                record.statusText = nil
-                map[key] = record
-                save()
-            }
-            log("tg status repost \(sid8(key))")
-            reconcile()
+            guard let record = map[key] else { return }
+            dispatch(.probeTopic(key, threadId: record.threadId, title: record.title))
         } else if case .postStatus(_, _, let text) = op {
             if var record = map[key] {
                 record.statusText = text
@@ -578,6 +583,42 @@ final class TelegramBridge {
             log("tg status failed \(sid8(key))")
             reconcile()
         }
+    }
+
+    /// An editForumTopic on the topic's own title is the only probe that does not change anything a
+    /// live topic shows. Telegram answers TOPIC_NOT_MODIFIED on a live topic and TOPIC_ID_INVALID on
+    /// a deleted one.
+    private func probeFinished(_ op: TopicOp, _ result: TelegramResult) {
+        guard case .probeTopic(let key, let threadId, _) = op else { return }
+        switch result {
+        case .threadGone:
+            log("tg topic probe \(sid8(key)) thread=\(threadId) gone")
+            forget(op)
+        case .ok, .notModified:
+            log("tg topic probe \(sid8(key)) thread=\(threadId) alive")
+            repostStatus(op)
+        default:
+            repostStatus(op)
+        }
+    }
+
+    /// At most one re-post per session per launch. A status message that vanishes a second time keeps
+    /// its dead id until the next launch, so the attempt does not repeat on every event.
+    private func repostStatus(_ op: TopicOp) {
+        let key = op.key
+        if statusReposted.contains(key) {
+            log("tg status failed \(sid8(key))")
+            return
+        }
+        statusReposted.insert(key)
+        if var record = map[key] {
+            record.statusMessageId = nil
+            record.statusText = nil
+            map[key] = record
+            save()
+        }
+        log("tg status repost \(sid8(key))")
+        reconcile()
     }
 
     private func openingFailed(_ op: TopicOp) {
@@ -636,7 +677,7 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus:
+        case .pinStatus, .probeTopic:
             return true
         }
         return true
@@ -659,7 +700,7 @@ final class TelegramBridge {
             return "tg opening fill \(id)"
         case .postStatus(_, let threadId, _):
             return "tg status post \(id) thread=\(threadId) message=\(map[op.key]?.statusMessageId ?? 0)"
-        case .editStatus, .pinStatus:
+        case .editStatus, .pinStatus, .probeTopic:
             return nil
         }
     }

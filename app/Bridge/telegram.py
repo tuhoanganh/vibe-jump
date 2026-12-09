@@ -36,6 +36,7 @@ from model import (
     PostStatus,
     Press,
     Priority,
+    ProbeTopic,
     Refused,
     RenameTopic,
     ReopenTopic,
@@ -97,9 +98,9 @@ class BotApi:
             return RetryAfter(seconds)
         if err.code == 400:
             lowered = description.lower()
-            if "message thread not found" in lowered:
+            if "message thread not found" in lowered or "topic_id_invalid" in lowered:
                 return ThreadGone()
-            if "message is not modified" in lowered:
+            if "message is not modified" in lowered or "topic_not_modified" in lowered:
                 return NotModified()
         return Refused(self._redact(description))
 
@@ -425,6 +426,9 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
         return (("editMessageText",
                  {"chat_id": chat_id, "message_id": op.message_id, "text": op.text}),)
     if isinstance(op, RenameTopic):
+        return (("editForumTopic",
+                 {"chat_id": chat_id, "message_thread_id": op.thread, "name": op.title}),)
+    if isinstance(op, ProbeTopic):
         return (("editForumTopic",
                  {"chat_id": chat_id, "message_thread_id": op.thread, "name": op.title}),)
     if isinstance(op, CloseTopic):

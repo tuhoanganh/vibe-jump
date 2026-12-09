@@ -499,6 +499,17 @@ class RenameTopic:
 
 
 @dataclass(frozen=True)
+class ProbeTopic:
+    """editForumTopic on the topic's own stored title: TOPIC_NOT_MODIFIED means the status message was
+    deleted, TOPIC_ID_INVALID means the topic was. It holds the status slot, and text is the status
+    text to record if the probe is refused."""
+    session_id: SessionId
+    thread: int
+    title: str
+    text: str
+
+
+@dataclass(frozen=True)
 class CloseTopic:
     session_id: SessionId
     thread: int
@@ -528,8 +539,8 @@ class AnswerPress:
     text: str
 
 
-TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, CloseTopic,
-                ReopenTopic, SendNote, AnswerPress]
+TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
+                CloseTopic, ReopenTopic, SendNote, AnswerPress]
 
 
 @dataclass(frozen=True)

@@ -34,6 +34,7 @@ extension SelfTest {
         checkTopicPersistence()
         checkTopicLifecycle()
         checkTopicStatusBridge()
+        checkTopicProbeGone()
         checkTopicMisroute()
         checkTopicStatusMerge()
         checkTopicCrashWindow()
@@ -535,10 +536,24 @@ extension SelfTest {
         check("status bridge: a second task plans a status edit",
               failEdit == [.editStatus(key, threadId: 55, messageId: 99, text: "thinking\n2 open")], "\(failEdit)")
         bridge.finish(failEdit.first!, .failed(description: "Bad Request: message to edit not found"))
-        check("status bridge: a failed edit clears the message id",
+        let probes = recorder.take()
+        check("status bridge: a failed edit plans a probe on the topic, not a send",
+              probes == [.probeTopic(key, threadId: 55, title: "/tmp/status · 44f2544e")], "\(probes)")
+        let probeCalls = probes.first?.calls(chatId: -100) ?? []
+        check("status bridge: the probe edits the topic to its own stored title",
+              probeCalls.map(\.method) == ["editForumTopic"]
+                && number(fields(probeCalls[0])["message_thread_id"]) == 55
+                && fields(probeCalls[0])["name"] as? String == "/tmp/status · 44f2544e",
+              "\(probeCalls.map(\.method))")
+        check("status bridge: no status message is sent while the probe is out",
+              probes.allSatisfy { $0.kind != .status }, "\(probes)")
+        bridge.finish(probes.first!, .notModified)
+        check("status bridge: an alive probe clears the message id",
               bridge.map[key]?.statusMessageId == nil && bridge.map[key]?.statusText == nil)
+        check("status bridge: an alive probe is logged", log.all.contains("tg topic probe 44f2544e thread=55 alive"),
+              "\(log.all)")
         let reposts = recorder.take()
-        check("status bridge: a failed edit plans one re-post",
+        check("status bridge: an alive probe plans one re-post",
               reposts == [.postStatus(key, threadId: 55, text: "thinking\n2 open")], "\(reposts)")
         bridge.finish(reposts.first!, .ok(TelegramReply(messageId: 100)))
         check("status bridge: the re-posted status stores the new message id",
@@ -554,6 +569,10 @@ extension SelfTest {
         check("status bridge: a third task plans a status edit",
               secondEdit == [.editStatus(key, threadId: 55, messageId: 100, text: "thinking\n3 open")], "\(secondEdit)")
         bridge.finish(secondEdit.first!, .failed(description: "Bad Request: message to edit not found"))
+        let secondProbe = recorder.take()
+        check("status bridge: a second failed edit still probes the topic",
+              secondProbe == [.probeTopic(key, threadId: 55, title: "/tmp/status · 44f2544e")], "\(secondProbe)")
+        bridge.finish(secondProbe.first!, .notModified)
         check("status bridge: a second failed edit does not re-post", recorder.take().isEmpty)
         check("status bridge: a second failed edit logs the failure", log.all.last == "tg status failed 44f2544e")
         check("status bridge: the second failed edit keeps the message id", bridge.map[key]?.statusMessageId == 100)
@@ -569,6 +588,58 @@ extension SelfTest {
         let recreated = recorder.take()
         check("status bridge: a dropped record recreates the topic",
               recreated.count == 1 && recreated.first?.kind == .create, "\(recreated)")
+    }
+
+    private static func checkTopicProbeGone() {
+        let dir = topicDir("probegone")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = TopicTransportRecorder()
+        let log = TopicLogRecorder()
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, log: { log.append($0) })
+        bridge.start()
+        let sid = "f80bd79a-5dc6-4c9e-9a0e-2b6f0f5a9876"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        hook(store, sid, cwd: "/tmp/probe", kind: .sessionStart(source: "startup"))
+        bridge.handle(.live)
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(threadId: 304)))
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(messageId: 321)))
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(messageId: 322)))
+        let pins = recorder.take()
+        check("probe gone: the status post is pinned", pins == [.pinStatus(key, messageId: 322)], "\(pins)")
+        bridge.finish(pins.first!, .ok(TelegramReply()))
+
+        hook(store, sid, cwd: "/tmp/probe", kind: .userPromptSubmit(prompt: "after delete"))
+        bridge.handle(.live)
+        let edit = recorder.take()
+        check("probe gone: the status edit targets the stored message",
+              edit == [.editStatus(key, threadId: 304, messageId: 322, text: "thinking")], "\(edit)")
+        bridge.finish(edit.first!, .failed(description: "Bad Request: message to edit not found"))
+        let probes = recorder.take()
+        check("probe gone: the failed edit plans one probe and no send",
+              probes == [.probeTopic(key, threadId: 304, title: "/tmp/probe · f80bd79a")], "\(probes)")
+
+        bridge.finish(probes.first!, .threadGone)
+        check("probe gone: the probe is logged before the drop",
+              log.all.contains("tg topic probe f80bd79a thread=304 gone")
+                && log.all.last == "tg topic gone f80bd79a thread=304", "\(log.all)")
+        check("probe gone: the record is dropped", bridge.map[key] == nil)
+        let after = recorder.take()
+        check("probe gone: nothing is sent into the old thread",
+              after.allSatisfy { $0.kind != .status && $0.kind != .pin }, "\(after)")
+        check("probe gone: no re-post is logged", !log.all.contains("tg status repost f80bd79a"), "\(log.all)")
+        check("probe gone: the next diff recreates the topic",
+              after.count == 1 && after.first?.kind == .create, "\(after)")
+
+        bridge.finish(after.first!, .ok(TelegramReply(threadId: 323)))
+        let opening = recorder.take()
+        check("probe gone: the recreated topic posts its opening first",
+              opening.count == 1 && opening.first?.kind == .opening, "\(opening)")
+        bridge.finish(opening.first!, .ok(TelegramReply(messageId: 400)))
+        let post = recorder.take()
+        check("probe gone: the recreated topic posts its status",
+              post == [.postStatus(key, threadId: 323, text: "thinking")], "\(post)")
     }
 
     private static func checkTopicMisroute() {
