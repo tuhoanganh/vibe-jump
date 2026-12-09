@@ -65,10 +65,33 @@ eval "host=\${$(($# - 1))}"; eval "cmd=\${$#}"
 printf '%s\n' "$*" >> "$VJ_T/ssh.log"
 case "$host" in
   down@*) echo "ssh: connect to host ${host#*@} port 22: Operation timed out" >&2; exit 255 ;;
+  flaky@*) n=$(cat "$VJ_T/flaky.count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$VJ_T/flaky.count"
+           [ "$n" -le 1 ] && { echo "ssh: connection reset by peer" >&2; exit 255; } ;;
 esac
 HOME="$VJ_T/vm/$host" exec sh -c "$cmd"
 FAKE_SSH
 chmod +x $T/bin/defaults $T/bin/ssh
+cat > $T/bin/systemctl <<'FAKE_SYSTEMCTL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/systemctl.log"
+exit 0
+FAKE_SYSTEMCTL
+cat > $T/bin/loginctl <<'FAKE_LOGINCTL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/loginctl.log"
+case "$1" in show-user) echo "Linger=no" ;; esac
+exit 0
+FAKE_LOGINCTL
+cat > $T/bin/crontab <<'FAKE_CRONTAB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_T/crontab.log"
+case "$1" in
+  -l) [ -f "$VJ_T/crontab.txt" ] && { cat "$VJ_T/crontab.txt"; exit 0; }; exit 1 ;;
+  -) cat > "$VJ_T/crontab.txt" ;;
+esac
+exit 0
+FAKE_CRONTAB
+chmod +x $T/bin/systemctl $T/bin/loginctl $T/bin/crontab
 print -l user@192.0.2.10 down@192.0.2.11 > $T/home/.config/vibe-jump/hosts
 print 'ok 8 1' > $T/home/Library/Caches/vibe-jump/sync-user@192.0.2.10
 VM=$T/vm/user@192.0.2.10
@@ -95,6 +118,113 @@ check "uninstall-remote refuses an unknown host" [ $RC -eq 2 ]
 print -r -- 'echo VJ_SETUP_OK' > $T/old-setup.sh
 OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/old-setup.sh "$ENGINE" --uninstall-remote 2>&1)"; RC=$?
 check "uninstall-remote refuses a remote-setup.sh without --uninstall, before any ssh" [ $RC -eq 2 -a ! -s $T/ssh.log ]
+
+: > $T/ssh.log; : > $T/vj.log; : > $T/systemctl.log; : > $T/loginctl.log
+BT="123456789:$(printf 'b%.0s' {1..32})"
+BOUT="$(print -r -- "TG_TOKEN=$BT
+TG_CHAT_ID=-1001234567890
+TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; BRC=$?
+BE=$VM/.config/vibe-jump/bridge/bridge.env
+check "bridge-setup exits 0" [ $BRC -eq 0 ]
+check "bridge-setup prints VJ_SETUP_OK with bridge=systemd" eval '[[ "$BOUT" == *VJ_SETUP_OK* && "$BOUT" == *bridge=systemd* ]]'
+check "bridge.env is 0600" [ "$(stat -f %Lp "$BE" 2>/dev/null || stat -c %a "$BE")" = 600 ]
+check "bridge.env holds the token, chat, and allow" eval 'grep -qF "VJ_BRIDGE_TOKEN=$BT" "$BE" && grep -qF "VJ_BRIDGE_CHAT_ID=-1001234567890" "$BE" && grep -qF "VJ_BRIDGE_ALLOW=263847120" "$BE"'
+check "bridge-setup defaults the icon to the VM bot colour" grep -qF 'VJ_BRIDGE_ICON_COLOR=9367192' "$BE"
+BT_B64="$(print -rn -- "$BT" | base64 | tr -d '\r\n')"
+check "token and its base64 stay out of vj.log and ssh.log" [ -z "$(grep -F -e "$BT" -e "$BT_B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
+: > $T/ssh.log
+NOUT="$(print -r -- "TG_CHAT_ID=-1001234567890
+TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; NRC=$?
+check "bridge-setup without a token fails" [ $NRC -eq 1 -a "$NOUT" = "VJ_BRIDGE_FAIL bad-token" ]
+check "and makes no ssh call" [ ! -s $T/ssh.log ]
+allow_setup() { AOUT="$(print -r -- "TG_TOKEN=$BT
+TG_CHAT_ID=-1001234567890
+TG_ALLOW=$1" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; ARC=$?; }
+allow_setup "263847120, @TuHoang0 teammate_x"
+check "bridge-setup accepts ids and usernames together" [ $ARC -eq 0 ]
+check "bridge.env keeps usernames lowercase with their @" grep -qxF 'VJ_BRIDGE_ALLOW=263847120,@tuhoang0,@teammate_x' "$BE"
+for bad in "@abcd" "@tu-hoang0" '@tuhoang0;VJ_BRIDGE_TOKEN=x' '@tuhoang0$(id)' "@$(printf 'a%.0s' {1..33})"; do
+  : > $T/ssh.log
+  allow_setup "$bad"
+  check "bridge-setup refuses the allow entry ${(q)bad} before any ssh" eval '[[ $ARC -eq 1 && "$AOUT" == "VJ_BRIDGE_FAIL bad-allow" && ! -s $T/ssh.log ]]'
+done
+
+# --bridge-notify: {sessionId, rename|archive|unarchive} on stdin, a result word on stdout
+NT_SID=41503308-0000-4000-8000-000000000001
+SP=$VM/.config/vibe-jump/bridge/spool.jsonl
+notify() { OUT="$(print -rn -- "$2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-notify "$1" 2>&1)"; RC=$?; }
+ncount() { "$PYREAL" -I -c 'import json,sys
+print(sum(1 for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "notify"))' "$1" 2>/dev/null || print 0; }
+nbody() { "$PYREAL" -I -c 'import json,sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "notify"]
+print(json.dumps(rows[int(sys.argv[2])]["body"], separators=(",", ":"), sort_keys=True))' "$1" "$2"; }
+nraw() { "$PYREAL" -I -c 'import sys
+print("yes" if open(sys.argv[1]).read().startswith("\n{\"kind\":\"notify\",\"pane\":null,\"body\":") else "no")' "$1"; }
+
+: > $T/ssh.log
+notify user@192.0.2.10 "{\"sessionId\":\"$NT_SID\",\"rename\":\"kubespray\"}"
+check "bridge-notify rename prints VJ_NOTIFY_OK" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify rename appended one record" [ "$(ncount $SP)" = 1 ]
+check "bridge-notify rename record is a null-pane notify line" [ "$(nraw $SP)" = yes ]
+check "bridge-notify rename body carries the session and the name" [ "$(nbody $SP 0)" = "{\"rename\":\"kubespray\",\"sessionId\":\"$NT_SID\"}" ]
+notify user@192.0.2.10 "{\"sessionId\":\"$NT_SID\",\"archive\":true}"
+check "bridge-notify archive prints VJ_NOTIFY_OK" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify archive appended a second record" [ "$(ncount $SP)" = 2 ]
+check "bridge-notify archive body carries the session and archive" [ "$(nbody $SP 1)" = "{\"archive\":true,\"sessionId\":\"$NT_SID\"}" ]
+
+: > $T/ssh.log
+notify user@192.0.2.10 'not json'
+check "bridge-notify rejects bad JSON" [ "$OUT" = "VJ_NOTIFY_FAIL bad-json" -a $RC -eq 2 ]
+check "bridge-notify bad JSON makes no ssh call" [ ! -s $T/ssh.log ]
+notify other@192.0.2.99 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify rejects an unknown host" [ "$OUT" = "VJ_NOTIFY_FAIL bad-host" -a $RC -eq 2 ]
+check "bridge-notify unknown host makes no ssh call" [ ! -s $T/ssh.log ]
+
+print -l flaky@192.0.2.12 nobridge@192.0.2.13 >> $T/home/.config/vibe-jump/hosts
+mkdir -p "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge" "$T/vm/nobridge@192.0.2.13"
+cp $VM/.config/vibe-jump/bridge/vj-bridge-ctl "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/"
+chmod 700 "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/vj-bridge-ctl"
+FLSP="$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/spool.jsonl"
+: > $T/ssh.log; rm -f $T/flaky.count
+notify flaky@192.0.2.12 "{\"sessionId\":\"$NT_SID\",\"rename\":\"retry\"}"
+check "bridge-notify retries once and succeeds" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
+check "bridge-notify retry made exactly two ssh attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
+check "bridge-notify retry appended exactly one record" [ "$(ncount $FLSP)" = 1 ]
+
+: > $T/ssh.log
+notify nobridge@192.0.2.13 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify reports no-bridge when the ctl is missing" [ "$OUT" = "VJ_NOTIFY_FAIL no-bridge" -a $RC -eq 1 ]
+
+: > $T/ssh.log
+notify down@192.0.2.11 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
+check "bridge-notify reports an unreachable host" [ "$OUT" = "VJ_NOTIFY_FAIL unreachable" -a $RC -eq 1 ]
+check "bridge-notify unreachable made two attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
+
+# --bridge-uninstall: one VM's bridge goes, the panel hooks stay, no retry
+hookcount() {   # <settings.json> <marker>: hook commands carrying the marker
+  "$PYREAL" -I -c 'import json,sys
+ev = json.load(open(sys.argv[1])).get("hooks", {})
+print(sum(1 for gs in ev.values() for g in gs for h in g.get("hooks", []) if sys.argv[2] in h.get("command", "")))' "$1" "$2"
+}
+unbridge() { OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-uninstall "$@" 2>&1)"; RC=$?; }
+: > $T/ssh.log; : > $T/systemctl.log; : > $T/loginctl.log
+unbridge user@192.0.2.10
+check "bridge-uninstall prints VJ_BRIDGE_UNINSTALL_OK" eval '[[ "$OUT" == VJ_BRIDGE_UNINSTALL_OK* && $RC -eq 0 ]]'
+check "bridge-uninstall removes the VM bridge dir" [ ! -e $VM/.config/vibe-jump/bridge ]
+check "bridge-uninstall removes the 15 bridge hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/bridge/')" = 0 ]
+check "bridge-uninstall keeps the 15 panel hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/hook.curlrc')" = 15 ]
+check "bridge-uninstall removes the unit file" [ ! -e $VM/.config/systemd/user/vj-bridge.service ]
+check "bridge-uninstall logs disable --now" grep -qF -- 'disable --now vj-bridge.service' $T/systemctl.log
+check "bridge-uninstall logs disable-linger" grep -qF 'disable-linger' $T/loginctl.log
+check "bridge-uninstall sends --uninstall-bridge in batch mode" grep -q -- "-o BatchMode=yes .*user@192.0.2.10 sh -s -- --uninstall-bridge" $T/ssh.log
+check "bridge-uninstall starts no shared connection" grep -q -- "-o ControlMaster=no .*user@192.0.2.10 sh -s -- --uninstall-bridge" $T/ssh.log
+
+: > $T/ssh.log
+unbridge other@192.0.2.99
+check "bridge-uninstall refuses an unknown host" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_FAIL bad-host" -a $RC -eq 2 ]
+check "bridge-uninstall unknown host makes no ssh call" [ ! -s $T/ssh.log ]
+unbridge down@192.0.2.11
+check "bridge-uninstall reports an unreachable host" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_FAIL unreachable" -a $RC -eq 1 ]
 
 cat > $T/bin/tmux <<'FAKE_TMUX'
 #!/bin/sh

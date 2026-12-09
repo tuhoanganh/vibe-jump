@@ -79,8 +79,8 @@ extension SelfTest {
         defer { finishTool(store, fixture.heldKey) }
         func card(_ id: SessionCard.ID) -> SessionCard? { store.filtered.first { $0.id == id } }
 
-        check("a card titles itself by project and name when they differ", card(fixture.done)?.title(.host) == "infra · infra-2", "\(String(describing: card(fixture.done)?.title(.host)))")
-        check("a card titles itself by its name alone when the project is the name", card(fixture.working)?.title(.host) == "site", "\(String(describing: card(fixture.working)?.title(.host)))")
+        check("a card titles itself by project and session id prefix when Claude gave no title", card(fixture.done)?.title(.host) == "infra · d1", "\(String(describing: card(fixture.done)?.title(.host)))")
+        check("a hook-only card titles itself the same way", card(fixture.working)?.title(.host) == "site · w1", "\(String(describing: card(fixture.working)?.title(.host)))")
         check("the model badge joins model and effort", card(fixture.done)?.modelBadge == "Opus 5.5 · XHigh", "\(String(describing: card(fixture.done)?.modelBadge))")
         check("the model badge shows the model alone when there is no effort", card(fixture.working)?.modelBadge == "Opus 5.5")
         check("a card with neither model nor effort has no model badge", store.filtered.first { $0.model == nil && $0.effortLabel == nil }?.modelBadge == nil)

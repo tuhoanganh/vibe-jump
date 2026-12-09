@@ -1,0 +1,6 @@
+{
+  "markdown" : "| Job | Result | Duration |\n|---|---|---|\n| lint | ✅ pass | 12 s |\n| tests | **412** passed | 3 min |\n| docs | skipped | |",
+  "parts" : [
+    "<pre>Job   | Result     | Duration\n----- | ---------- | --------\nlint  | ✅ pass     | 12 s    \ntests | 412 passed | 3 min   \ndocs  | skipped    |         </pre>"
+  ]
+}

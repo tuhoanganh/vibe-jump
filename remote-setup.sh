@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=8
+VJ_VERSION=16
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -43,6 +43,9 @@ EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", No
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
           ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
           ("SubagentStop", None), ("TaskCreated", None), ("TaskCompleted", None)]
+BRIDGE_MARKER = "vibe-jump/bridge/"
+BRIDGE_CMD = r"""f="$HOME/.config/vibe-jump/bridge/vj-bridge-ctl"; if [ -x "$f" ]; then exec "$f" hook; fi; cat >/dev/null; exit 0"""
+BRIDGE_TIMEOUT = 5
 
 
 class Fail(Exception):
@@ -75,6 +78,35 @@ def is_current(s):
         v = ev.get(name)
         gs = [g for g in v if count(g) > 0] if isinstance(v, list) else []
         if len(gs) != 1 or gs[0] != desired(name, matcher):
+            return False
+    return True
+
+
+def bridge_ours(h):
+    return isinstance(h, dict) and isinstance(h.get("command"), str) and BRIDGE_MARKER in h["command"]
+
+
+def bridge_count(g):
+    hs = g.get("hooks") if isinstance(g, dict) else None
+    return sum(1 for h in hs if bridge_ours(h)) if isinstance(hs, list) else 0
+
+
+def bridge_desired(name, matcher):
+    g = {"matcher": matcher} if matcher else {}
+    g["hooks"] = [{"type": "command", "command": BRIDGE_CMD, "timeout": BRIDGE_TIMEOUT}]
+    return g
+
+
+def bridge_current(s):
+    ev = s.get("hooks")
+    if not isinstance(ev, dict):
+        return False
+    if sum(bridge_count(g) for v in ev.values() if isinstance(v, list) for g in v) != len(EVENTS):
+        return False
+    for name, matcher in EVENTS:
+        v = ev.get(name)
+        gs = [g for g in v if bridge_count(g) > 0] if isinstance(v, list) else []
+        if len(gs) != 1 or gs[0] != bridge_desired(name, matcher):
             return False
     return True
 
@@ -113,8 +145,63 @@ def uninstalling(s):
     return out
 
 
+def bridge_removing(s):
+    if "hooks" not in s:
+        return s
+    ev = s["hooks"]
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    removed = False
+    kept = {}
+    for name, groups in ev.items():
+        if not isinstance(groups, list):
+            kept[name] = groups
+            continue
+        keep, touched = [], False
+        for g in groups:
+            hs = g.get("hooks") if isinstance(g, dict) else None
+            if not (isinstance(hs, list) and any(bridge_ours(h) for h in hs)):
+                keep.append(g)
+                continue
+            touched = True
+            rest = [h for h in hs if not bridge_ours(h)]
+            if rest:
+                keep.append({**g, "hooks": rest})
+        if not touched:
+            kept[name] = groups
+            continue
+        removed = True
+        if keep:
+            kept[name] = keep
+    if not removed:
+        return s
+    out = {k: v for k, v in s.items() if k != "hooks"} if not kept else {**s, "hooks": kept}
+    return out
+
+
+def bridge_installing(s):
+    top = dict(bridge_removing(s))
+    ev = top.setdefault("hooks", {})
+    if not isinstance(ev, dict):
+        raise Fail('"hooks" is not an object')
+    ev = dict(ev)
+    top["hooks"] = ev
+    for name, matcher in EVENTS:
+        if name in ev:
+            if not isinstance(ev[name], list):
+                raise Fail("hooks.%s is not an array" % name)
+            ev[name] = ev[name] + [bridge_desired(name, matcher)]
+        else:
+            ev[name] = [bridge_desired(name, matcher)]
+    return top
+
+
+def uninstalling_all(s):
+    return bridge_removing(uninstalling(s))
+
+
 def installing(s):
-    if is_current(s):
+    if is_current(s) and bridge_current(s):
         return s
     top = uninstalling(s)
     top = dict(top)
@@ -130,7 +217,7 @@ def installing(s):
             ev[name] = ev[name] + [desired(name, matcher)]
         else:
             ev[name] = [desired(name, matcher)]
-    return top
+    return bridge_installing(top)
 
 
 def stringify(o):
@@ -215,7 +302,9 @@ def apply(transform):
 
 
 try:
-    changed = apply(installing if sys.argv[1] == "install" else uninstalling)
+    handler = {"install": installing, "uninstall": uninstalling_all,
+               "bridge-install": bridge_installing, "bridge-uninstall": bridge_removing}.get(sys.argv[1], uninstalling)
+    changed = apply(handler)
     print("changed" if changed else "unchanged")
 except Fail as e:
     print(e)
@@ -231,9 +320,13 @@ VJ_DIR="$HOME/.config/vibe-jump"
 # vj_reason <text>: one short space-free token for a key=value field
 vj_reason() { printf '%s' "$1" | tr '\n' ' ' | tr -c 'A-Za-z0-9._' _ | cut -c1-40; }
 
-# vj_put <mode> <dest>: stdin to dest, atomically
+# vj_put <mode> <dest>: stdin to dest, atomically. The temp is 0600 from creation,
+# so a secret is never world-readable before the final chmod.
 vj_put() {
-  cat > "$2.vj.$$" && chmod "$1" "$2.vj.$$" && mv -f "$2.vj.$$" "$2" || { rm -f "$2.vj.$$"; return 1; }
+  (
+    umask 077
+    cat > "$2.vj.$$" && chmod "$1" "$2.vj.$$" && mv -f "$2.vj.$$" "$2" || { rm -f "$2.vj.$$"; exit 1; }
+  )
 }
 
 vj_sl_sh() {
@@ -246,6 +339,10 @@ input=$(cat; echo x); input=${input%x}
 if [ -r "$d/hook.curlrc" ] && command -v curl >/dev/null 2>&1; then
   { printf '%s' "$input" | curl -sf --connect-timeout 1 -m 2 -K "$d/hook.curlrc" -H "X-VJ-Kind: statusline" --data-binary @- -o /dev/null; } >/dev/null 2>&1 &
 fi
+# The bridge reads model, effort, and usage from meta/, not the spool, so a render during an outage cannot fill it.
+if [ -d "$d/bridge" ] && [ -r "$d/statusline.py" ] && command -v python3 >/dev/null 2>&1; then
+  { printf '%s' "$input" | python3 -I "$d/statusline.py" meta; } >/dev/null 2>&1 &
+fi
 if [ -s "$d/statusline.next" ]; then
   printf '%s' "$input" | sh -c "$(cat "$d/statusline.next")"
 fi
@@ -257,7 +354,7 @@ VJ_SL_SH
 # separate so the hooks path stays untouched. Prints "changed", "unchanged" or "skipped-<reason>".
 vj_sl_py() {
 cat <<'VJ_SL_PY'
-import json, os, sys, time
+import json, os, re, sys, time
 
 MARKER = "vibe-jump/statusline.sh"
 D = os.path.join(os.environ["HOME"], ".config", "vibe-jump")
@@ -386,6 +483,94 @@ def apply(transform, plan):
     raise Fail("settings.json kept changing, nothing was written")
 
 
+def _window(value):
+    if not isinstance(value, dict):
+        return None
+    used = value.get("used_percentage")
+    if isinstance(used, bool) or not isinstance(used, (int, float)):
+        used = 0
+    used = min(100, max(0, used))
+    resets = value.get("resets_at")
+    resets = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) else None
+    return {"used": round(used), "resets_at": resets}
+
+
+def _text(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _control(value):
+    return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in value)
+
+
+def _clean(value, limit):
+    if not isinstance(value, str) or _control(value):
+        return None
+    value = value.strip()
+    return value[:limit] if value else None
+
+
+def _path(value):
+    if not isinstance(value, str) or not value.startswith("/") or len(value) > 1024 or _control(value):
+        return None
+    return value
+
+
+# Never prints, always exits 0, and rewrites the file only when its bytes change.
+def _meta():
+    bridge = os.path.join(D, "bridge")
+    if not os.path.isdir(bridge):
+        return
+    try:
+        obj = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return
+    if not isinstance(obj, dict):
+        return
+    sid = obj.get("session_id")
+    if not isinstance(sid, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sid) is None:
+        return
+    model = obj.get("model")
+    model_name = _text(model.get("display_name")) if isinstance(model, dict) else None
+    if model_name is not None:
+        model_name = model_name[:64]
+    effort = obj.get("effort")
+    effort_level = _text(effort.get("level")) if isinstance(effort, dict) else None
+    if effort_level is not None:
+        effort_level = effort_level.lower()[:16]
+    limits = obj.get("rate_limits")
+    limits = limits if isinstance(limits, dict) else {}
+    workspace = obj.get("workspace")
+    project_dir = _path(workspace.get("project_dir")) if isinstance(workspace, dict) else None
+    payload = {"session_id": sid, "model": model_name, "effort": effort_level,
+               "five_hour": _window(limits.get("five_hour")),
+               "seven_day": _window(limits.get("seven_day")),
+               "version": _clean(obj.get("version"), 32), "project_dir": project_dir,
+               "session_name": _clean(obj.get("session_name"), 128)}
+    data = (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    meta_dir = os.path.join(bridge, "meta")
+    target = os.path.join(meta_dir, sid + ".json")
+    if read(target) == data:
+        return
+    os.makedirs(meta_dir, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(meta_dir, 0o700)
+    except OSError:
+        pass
+    write_atomic(data, target, 0o600)
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "meta":
+    try:
+        _meta()
+    except BaseException:
+        pass
+    sys.exit(0)
+
+
 try:
     if sys.argv[1] == "uninstall":
         changed = apply(uninstalling, {})
@@ -431,6 +616,48 @@ if [ "${1:-}" = "--uninstall-hooks" ]; then
   exit 1
 fi
 
+# --uninstall-bridge: remove one VM's bridge (service, bridge hook groups, bridge dir); the panel hooks,
+# statusLine wrapper, rc/tmux blocks and ~/.config/vibe-jump stay. Idempotent.
+if [ "${1:-}" = "--uninstall-bridge" ]; then
+  # stop the service before its program disappears
+  VJ_BSVC=absent
+  [ -e "$VJ_DIR/bridge" ] && VJ_BSVC=removed
+  if command -v python3 >/dev/null 2>&1 && [ -f "$VJ_DIR/bridge/vj-bridge.pyz" ]; then
+    VJ_OUT=$(python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service uninstall 2>&1); VJ_RC=$?
+    case "$VJ_OUT" in
+      *service=*) VJ_BSVC="${VJ_OUT##*service=}"; VJ_BSVC="${VJ_BSVC%%[[:space:]]*}" ;;
+      *) VJ_BSVC="$(vj_reason "$VJ_OUT")" ;;
+    esac
+    case "$VJ_BSVC" in failed-*) VJ_BFAIL=1 ;; *) VJ_BFAIL=0 ;; esac
+    if [ "$VJ_RC" -ne 0 ] || [ "$VJ_BFAIL" -ne 0 ]; then
+      echo "VJ_BRIDGE_UNINSTALL_FAIL service=$VJ_BSVC"
+      exit 1
+    fi
+  else
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now vj-bridge.service >/dev/null 2>&1
+    fi
+    rm -f "$HOME/.config/systemd/user/vj-bridge.service"
+    if command -v crontab >/dev/null 2>&1; then
+      crontab -l 2>/dev/null | grep -vF '# vibe-jump-bridge' | crontab - 2>/dev/null
+    fi
+    if [ -e "$VJ_DIR/bridge/linger-by-vj" ]; then
+      loginctl disable-linger "$USER" >/dev/null 2>&1
+    fi
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "VJ_BRIDGE_UNINSTALL_FAIL hooks=no-python3"
+    exit 1
+  fi
+  if VJ_BHOOKS=$(vj_hooks bridge-uninstall); then :; else
+    echo "VJ_BRIDGE_UNINSTALL_FAIL hooks=$(vj_reason "$VJ_BHOOKS")"
+    exit 1
+  fi
+  rm -rf "$VJ_DIR/bridge"
+  echo "VJ_BRIDGE_UNINSTALL_OK service=$VJ_BSVC hooks=$VJ_BHOOKS"
+  exit 0
+fi
+
 # vj_unrc <file>: remove our blocks; returns 1 when there were none. When what is left equals the backup
 # plus the newline setup added before its block, the backup's exact bytes go back.
 vj_unrc() {
@@ -445,6 +672,23 @@ vj_unrc() {
 # --uninstall: everything setup added, except the backups. ~/.config/vibe-jump stays while the hooks or the
 # statusLine could not be removed, because settings.json may still run the wrapper inside it.
 if [ "${1:-}" = "--uninstall" ]; then
+  # bridge teardown first: the service must stop before rm -rf removes its program.
+  VJ_BRIDGE_TORN=1
+  if command -v python3 >/dev/null 2>&1 && [ -f "$VJ_DIR/bridge/vj-bridge.pyz" ]; then
+    python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service uninstall >/dev/null 2>&1 && VJ_BRIDGE_TORN=0
+  fi
+  if [ "$VJ_BRIDGE_TORN" -ne 0 ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now vj-bridge.service >/dev/null 2>&1
+    fi
+    rm -f "$HOME/.config/systemd/user/vj-bridge.service"
+    if command -v crontab >/dev/null 2>&1; then
+      crontab -l 2>/dev/null | grep -vF '# vibe-jump-bridge' | crontab - 2>/dev/null
+    fi
+    if [ -e "$VJ_DIR/bridge/linger-by-vj" ]; then
+      loginctl disable-linger "$USER" >/dev/null 2>&1
+    fi
+  fi
   rm -f "$VJ_DIR/hook.curlrc"
   VJ_FAIL=""
   if command -v python3 >/dev/null 2>&1; then
@@ -607,6 +851,35 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
+# A bridge failure never fails setup.
+VJ_BRIDGE=skipped-no-python3
+if command -v python3 >/dev/null 2>&1; then
+  if [ -n "${VJ_BRIDGE_PYZ_B64:-}" ]; then
+    mkdir -p "$VJ_DIR/bridge" && chmod 700 "$VJ_DIR/bridge"
+    if printf '%s' "$VJ_BRIDGE_PYZ_B64" | base64 -d | vj_put 600 "$VJ_DIR/bridge/vj-bridge.pyz"; then
+      if [ -n "${VJ_BRIDGE_CTL_B64:-}" ]; then
+        printf '%s' "$VJ_BRIDGE_CTL_B64" | base64 -d | vj_put 700 "$VJ_DIR/bridge/vj-bridge-ctl"
+      fi
+      if [ -n "${VJ_BRIDGE_ENV_B64:-}" ]; then
+        printf '%s' "$VJ_BRIDGE_ENV_B64" | base64 -d | vj_put 600 "$VJ_DIR/bridge/bridge.env"
+      fi
+      if VJ_BRIDGE_OUT=$(python3 -I "$VJ_DIR/bridge/vj-bridge.pyz" service install 2>&1); then
+        VJ_BRIDGE=${VJ_BRIDGE_OUT#service=}
+        case "$VJ_BRIDGE" in
+          systemd|cron|failed-*) ;;
+          *) VJ_BRIDGE="failed-$(vj_reason "$VJ_BRIDGE_OUT")" ;;
+        esac
+      else
+        VJ_BRIDGE="failed-$(vj_reason "$VJ_BRIDGE_OUT")"
+      fi
+    else
+      VJ_BRIDGE=failed-write-files
+    fi
+  else
+    VJ_BRIDGE=skipped-no-program
+  fi
+fi
+
 if command -v tmux >/dev/null 2>&1; then VJ_TMUX=yes; else VJ_TMUX=no; fi
 if command -v curl >/dev/null 2>&1; then VJ_CURL=yes; else VJ_CURL=no; fi
-echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE"
+echo "VJ_SETUP_OK version=$VJ_VERSION tmux=$VJ_TMUX curl=$VJ_CURL hooks=$VJ_HOOKS statusline=$VJ_STATUSLINE bridge=$VJ_BRIDGE"

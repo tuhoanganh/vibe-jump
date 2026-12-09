@@ -10,10 +10,12 @@ struct SettingsView: View {
     @ObservedObject var eventLog: HookEventLog
     let defaults: UserDefaults
     @ObservedObject var router: RouterUsagePoller
+    @ObservedObject var telegram: TelegramSettings
     let useNewPort: () -> Void
     let settingsFile: URL
     /// Shows the rename pencil on this account, as the pointer would. For renders.
     var accountHover: String?
+    var connectedHostsFixture: [String]?
     var previewSound: (SystemSound) -> Void = { _ in }
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
@@ -126,6 +128,7 @@ struct SettingsView: View {
         case .notifications: notificationsPane
         case .shortcuts: shortcutsPane
         case .claudeCode: claudeCodePane
+        case .telegram: telegramPane
         case .usage: usagePane
         case .about: aboutPane
         }
@@ -256,6 +259,80 @@ struct SettingsView: View {
         }
     }
 
+    private var telegramPane: some View {
+        Form {
+            Section {
+                Toggle("Turn on the Telegram bridge", isOn: $telegram.enabled)
+                TextField("Group chat id", text: $telegram.chatId)
+                TextField("Allowed users", text: $telegram.allowedUserIds, prompt: Text("123456789, @username"))
+                let usernames = telegram.allowlist.usernames
+                ForEach(usernames, id: \.self) { name in
+                    PinRow(name: name, state: telegram.pinState(name)) { telegram.repin(name) }
+                }
+                if !usernames.isEmpty {
+                    Text("Telegram cannot look up a username's id, so each bot pins an @username to its first sender.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if telegram.usernamesOff {
+                    VStack(alignment: .leading, spacing: Space.one) {
+                        Label("Saved @username links could not be read, so @usernames are off. Numeric ids still work.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.red)
+                        Button("Forget username links") { telegram.forgetUsernameLinks() }
+                            .help("Delete the saved copy so the next message pins each @username again.")
+                    }
+                }
+                if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.macAccount)) {
+                    Label(gap.warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            } footer: {
+                Text("Every bot obeys only these users: user ids or @usernames, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                if telegram.pollConflict {
+                    Label("Another copy is polling this bot", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.red)
+                }
+                ThisMachineBotRows(settings: telegram)
+            } header: {
+                Text("This Machine")
+            } footer: {
+                Text("This machine's sessions fall back to terminal prompts while the app is not running.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach(telegram.remoteHosts, id: \.self) { host in
+                    RemoteMachineRow(host: host, engine: Engine(path: enginePath), settings: telegram)
+                }
+                if addableRemoteHosts.isEmpty {
+                    Text(telegram.remoteHosts.isEmpty ? "Connect a remote machine in the panel to add it here."
+                                                      : "Every connected remote machine is added.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                HStack {
+                    Text("Remote Machine")
+                    Spacer()
+                    Menu {
+                        ForEach(addableRemoteHosts, id: \.self) { host in
+                            Button(host) { telegram.addRemoteHost(host) }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(addableRemoteHosts.isEmpty)
+                    .help("Add a remote machine")
+                    .accessibilityLabel("Add a remote machine")
+                }
+            }
+        }
+    }
+
     private var usagePane: some View {
         Form {
             Section {
@@ -374,6 +451,10 @@ struct SettingsView: View {
         }
     }
 
+    private var addableRemoteHosts: [String] {
+        TelegramSettings.addable(known: connectedHostsFixture ?? (store.snapshot?.hosts ?? []).map(\.key), added: telegram.remoteHosts)
+    }
+
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -427,5 +508,202 @@ struct SettingsView: View {
             hookError = "Hook change failed: \(error)"
         }
         refreshHookStatus()
+    }
+}
+
+private struct PinRow: View {
+    let name: String
+    let state: TelegramPinState
+    let repin: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.two) {
+            if case .pinned(let userId) = state {
+                Text("@\(name) → \(String(userId))").textSelection(.enabled)
+                Spacer()
+                Button("Re-pin", action: repin)
+                    .help("Forget this id. The next message from @\(name) pins it again.")
+            } else {
+                Text("@\(name)")
+                if let caption = state.caption { Text(caption).foregroundStyle(.secondary) }
+                Spacer()
+            }
+        }
+        .font(.caption)
+    }
+}
+
+private struct ThisMachineBotRows: View {
+    @ObservedObject var settings: TelegramSettings
+    @State private var draft = ""
+    @State private var saved = false
+    @State private var error: String?
+    @State private var testing = false
+    @State private var testStatus: TelegramConnection?
+
+    private let account = TelegramSettings.macAccount
+    private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        HStack(spacing: Space.two) {
+            SecureField("Bot token from BotFather", text: $draft)
+            Button("Save", action: save)
+                .disabled(typed.isEmpty)
+            Button("Remove", action: remove)
+                .disabled(!saved)
+        }
+        .onAppear { saved = settings.hasToken(account) }
+        HStack(spacing: Space.two) {
+            Text(error ?? testStatus?.message ?? (saved ? "Saved in your login Keychain." : "No token saved."))
+                .font(.caption)
+                .foregroundStyle(error != nil || testStatus?.isConnected == false ? Color.red : Color.secondary)
+                .textSelection(.enabled)
+            Spacer()
+            if testing { ProgressView().controlSize(.small) }
+            Button("Test connection", action: test)
+                .disabled(testing)
+        }
+        .onChange(of: settings.chatId) { testStatus = nil }
+        .onChange(of: settings.allowedUserIds) { testStatus = nil }
+    }
+
+    private func save() {
+        guard settings.saveToken(draft, account: account) else {
+            error = "Could not save the token to the Keychain."
+            return
+        }
+        draft = ""
+        saved = true
+        error = nil
+        testStatus = nil
+    }
+
+    private func remove() {
+        settings.removeToken(account)
+        saved = settings.hasToken(account)
+        error = nil
+        testStatus = nil
+    }
+
+    private func test() {
+        let candidate = typed.isEmpty ? settings.token(account) : typed
+        error = nil
+        if let gap = settings.gap(token: candidate) {
+            testStatus = .failed(gap.warning)
+            return
+        }
+        guard let token = candidate, let chatId = settings.chatID,
+              let base = TelegramAPI.baseURL(setting: nil) else { return }
+        testing = true
+        testStatus = nil
+        Task { @MainActor in
+            testStatus = await TelegramCheck.run(token: token, chatId: chatId, base: base)
+            testing = false
+        }
+    }
+}
+
+private struct RemoteMachineRow: View {
+    let host: String
+    let engine: Engine
+    @ObservedObject var settings: TelegramSettings
+
+    @State private var draft = ""
+    @State private var saved = false
+    @State private var phase = RemotePhase.idle
+    @State private var confirmingRemove = false
+    @State private var confirmingForget = false
+
+    private var account: String { TelegramSettings.vmAccount(host) }
+    private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.one) {
+            HStack(spacing: Space.two) {
+                SecureField(host, text: $draft, prompt: Text("Bot token"))
+                Button("Deploy", action: deploy)
+                    .disabled(phase.busy || (typed.isEmpty && !saved))
+                Button("Remove…") { confirmingRemove = true }
+                    .disabled(phase.busy)
+            }
+            HStack(spacing: Space.two) {
+                if phase.busy { ProgressView().controlSize(.mini) }
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(phase.failed ? Color.red : Color.secondary)
+                    .textSelection(.enabled)
+                if phase.removeFailed {
+                    Spacer()
+                    Button("Forget anyway…") { confirmingForget = true }
+                }
+            }
+        }
+        .onAppear { saved = settings.hasToken(account) }
+        .confirmationDialog("Remove \(host)?", isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes its bot token from your Keychain, then stops and uninstalls its bot on that machine. Its sessions stay in the panel and its topics stay in the group.")
+        }
+        .confirmationDialog("Forget \(host) without removing its bot?", isPresented: $confirmingForget, titleVisibility: .visible) {
+            Button("Forget anyway", role: .destructive) { settings.forgetRemoteHost(host) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes its bot token and this row without contacting the machine. Its bridge may still be running there. Remove it on that machine by hand.")
+        }
+    }
+
+    private var caption: String {
+        switch phase {
+        case .idle: saved ? "Saved in your login Keychain." : "No token saved."
+        case .deploying: "Deploying…"
+        case .removing: "Removing…"
+        case .deployed(let mode): "Deployed: \(mode)"
+        case .failed(let message), .removeFailed(let message): message
+        }
+    }
+
+    private func deploy() {
+        if !typed.isEmpty {
+            guard settings.saveToken(draft, account: account) else {
+                phase = .failed("Could not save the token to the Keychain.")
+                return
+            }
+            draft = ""
+            saved = true
+        }
+        phase = .deploying
+        Task { @MainActor in
+            let result = await settings.deployBridge(to: host, engine: engine)
+            phase = result.ok ? .deployed(result.word) : .failed("Deploy failed: \(result.word)")
+        }
+    }
+
+    private func remove() {
+        phase = .removing
+        Task { @MainActor in
+            let result = await settings.removeRemoteHost(host, engine: engine)
+            saved = settings.hasToken(account)
+            if !result.ok { phase = .removeFailed("Remove failed: \(result.word)") }
+        }
+    }
+}
+
+private enum RemotePhase: Equatable {
+    case idle, deploying, removing
+    case deployed(String)
+    case failed(String)
+    case removeFailed(String)
+
+    var busy: Bool { self == .deploying || self == .removing }
+    var failed: Bool {
+        switch self {
+        case .failed, .removeFailed: true
+        default: false
+        }
+    }
+    var removeFailed: Bool {
+        if case .removeFailed = self { return true }
+        return false
     }
 }

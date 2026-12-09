@@ -1,0 +1,57 @@
+#!/bin/sh
+# vj-bridge-ctl: the only writer of the bridge's intake spool.
+#
+#   vj-bridge-ctl hook     < hook payload      (Claude Code, one bridge group per event)
+#   vj-bridge-ctl answer   < {"pane","choice","by"}   (answer.py after a cleared answer)
+#   vj-bridge-ctl notify   < {"sessionId", "rename"|"archive"|"unarchive"}   (Mac --bridge-notify over ssh)
+#
+# Invariants:
+#   * stdin is drained first, always, so the producer never sees EPIPE.
+#   * hook and answer exit 0 and print nothing, whatever happens. notify prints
+#     VJ_NOTIFY_OK or VJ_NOTIFY_FAIL (exit 1).
+#   * The leading newline ends a record torn by a killed writer, so the damage
+#     stays on one line.
+#   * The body stays out of every argv: it lives in a shell variable and printf is
+#     a dash builtin.
+#   * The cap bounds the spool while the bridge is down.
+set -u
+
+D="${VJ_BRIDGE_DIR:-$HOME/.config/vibe-jump/bridge}"
+S="$D/spool.jsonl"
+SPOOL_CAP=67108864
+
+kind="${1:-}"
+body=$(cat | tr -d '\r\n')
+
+say() { [ "$kind" = notify ] && echo "$1"; }
+
+case "$kind" in
+  hook|answer|notify) ;;
+  *) exit 0 ;;
+esac
+[ -n "$body" ] || { say "VJ_NOTIFY_FAIL empty"; [ "$kind" = notify ] && exit 1; exit 0; }
+
+p="${TMUX_PANE:-}"
+case "$p" in
+  %*[!0-9]*|%) p= ;;
+  %*) ;;
+  *) p= ;;
+esac
+if [ -n "$p" ]; then pj="\"$p\""; else pj=null; fi
+
+sz=$(stat -c %s "$S" 2>/dev/null || echo 0)
+if [ "$sz" -ge "$SPOOL_CAP" ]; then
+  say "VJ_NOTIFY_FAIL spool-full"; [ "$kind" = notify ] && exit 1; exit 0
+fi
+
+umask 077
+if command -v flock >/dev/null 2>&1; then
+  { flock -w 2 9 && printf '\n{"kind":"%s","pane":%s,"body":%s}\n' "$kind" "$pj" "$body" >&9; } 9>>"$S" 2>/dev/null
+else
+  printf '\n{"kind":"%s","pane":%s,"body":%s}\n' "$kind" "$pj" "$body" >>"$S" 2>/dev/null
+fi
+rc=$?
+
+if [ "$rc" -eq 0 ]; then say "VJ_NOTIFY_OK"; exit 0; fi
+say "VJ_NOTIFY_FAIL write"; [ "$kind" = notify ] && exit 1
+exit 0

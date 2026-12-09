@@ -1,0 +1,6 @@
+{
+  "markdown" : "Use **bold**, *italic*, _underscored_, and `inline <code> & stuff` here.\nA [good link](https://example.com/a?b=1&c=2), a [bad link](javascript:void), and a [tg link](tg://resolve?domain=test).\nA bare URL https://example.com/x?y=1. and <https://example.com/auto>.\nStruck ~~gone~~ text, ***both*** marks, and **[a bold link](https://example.com/b)**.\nA [wiki link](https://en.wikipedia.org/wiki/Foo_(bar)) and a [mail](mailto:a@b.com).",
+  "parts" : [
+    "Use <b>bold</b>, <i>italic</i>, <i>underscored</i>, and <code>inline &lt;code&gt; &amp; stuff</code> here.\nA <a href=\"https://example.com/a?b=1&amp;c=2\">good link</a>, a bad link, and a <a href=\"tg://resolve?domain=test\">tg link</a>.\nA bare URL <a href=\"https://example.com/x?y=1\">https://example.com/x?y=1</a>. and <a href=\"https://example.com/auto\">https://example.com/auto</a>.\nStruck <s>gone</s> text, <b><i>both</i></b> marks, and <a href=\"https://example.com/b\"><b>a bold link</b></a>.\nA <a href=\"https://en.wikipedia.org/wiki/Foo_(bar)\">wiki link</a> and a <a href=\"mailto:a@b.com\">mail</a>."
+  ]
+}

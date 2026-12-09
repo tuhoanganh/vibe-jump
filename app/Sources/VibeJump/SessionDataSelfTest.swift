@@ -53,6 +53,27 @@ extension SelfTest {
         check("a blank model name counts as missing", SessionMeta.decode(statuslineBody(model: "  ", effort: nil)) == nil)
         check("a long model name is capped", SessionMeta.decode(statuslineBody(model: String(repeating: "m", count: 200)))?.model?.count == 64)
         check("garbage decodes to no meta", SessionMeta.decode(Data("[1]".utf8)) == nil && SessionMeta.decode(Data([0xff, 0x7b])) == nil)
+        func started(_ extra: [String: Any]) -> SessionMeta? {
+            var object: [String: Any] = ["session_id": "d1", "cwd": "/\(privateSecret)/sub",
+                                         "workspace": ["current_dir": "/\(privateSecret)/sub", "project_dir": "/work/start"]]
+            object.merge(extra) { _, new in new }
+            return SessionMeta.decode(json(object))
+        }
+        let opened = started(["version": " 2.1.339 ", "session_name": " Casual greeting "])
+        check("a statusline body decodes the version, the start folder and Claude's session name",
+              opened == SessionMeta(sessionId: "d1", model: nil, effort: nil, version: "2.1.339",
+                                    projectDir: "/work/start", sessionName: "Casual greeting"), "\(String(describing: opened))")
+        check("the start folder is the project dir, not the current dir", started([:])?.projectDir == "/work/start")
+        check("a relative or control-laden project dir is dropped",
+              started(["workspace": ["project_dir": "work/start"]]) == nil
+                && started(["workspace": ["project_dir": "/work/a\nb"]]) == nil)
+        check("an over-long project dir is dropped, not cut",
+              started(["workspace": ["project_dir": "/" + String(repeating: "p", count: 1024)]]) == nil)
+        check("a session name with a control character is dropped",
+              started(["session_name": "two\nlines"])?.sessionName == nil)
+        check("the version and session name are capped",
+              started(["version": String(repeating: "9", count: 40)])?.version?.count == 32
+                && started(["session_name": String(repeating: "s", count: 200)])?.sessionName?.unicodeScalars.count == 128)
 
         let both = HookGate.decodeStatusline(body: statuslineBody(limits: true), origin: .local)
         check("one statusline body yields usage and meta together", both?.host == SessionKey.local && both?.usage?.fiveHour?.usedPercent == 8 && both?.meta?.model == "Opus 5.5")
@@ -85,6 +106,12 @@ extension SelfTest {
         check("a post without a model keeps the model and the latest effort wins", store.live.records[key]?.model == "Opus 5.5" && localCard(store, "m1")?.effortLabel == "Max")
         store.applyStatusline(StatuslinePost(host: "other@host", usage: nil, meta: SessionMeta(sessionId: "m1", model: "Sonnet", effort: nil)))
         check("meta is keyed by host and session", store.live.records[key]?.model == "Opus 5.5")
+        store.applyStatusline(StatuslinePost(host: SessionKey.local, usage: nil, meta: SessionMeta(
+            sessionId: "m1", model: nil, effort: nil, version: "2.1.339", projectDir: "/work/start", sessionName: "Casual greeting")))
+        store.applyStatusline(StatuslinePost(host: SessionKey.local, usage: nil, meta: SessionMeta(sessionId: "m1", model: nil, effort: "max")))
+        let started = store.live.records[key]
+        check("a statusline post sets the version, start folder and session name, and a later post without them keeps them",
+              started?.version == "2.1.339" && started?.projectDir == "/work/start" && started?.sessionName == "Casual greeting")
 
         let stop = HookRequest(source: HookSource(iterm: "w0t0p0:D"), event: HookEvent(sessionId: "m1", cwd: "/work", transcriptPath: "/t", permissionMode: nil,
                                                                                     effort: "xhigh", kind: .stop(lastAssistantMessage: "All done.\n\n- one")), receivedAt: Date())

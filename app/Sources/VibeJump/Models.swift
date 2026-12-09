@@ -129,7 +129,7 @@ enum CardStatus: Equatable {
         case .rateLimited: "rate-limited"
         case .error(let error): "error · \(error.replacingOccurrences(of: "_", with: " "))"
         case .waiting: "waiting for you"
-        case .permission(let tool): "needs approval · \(tool)"
+        case .permission(let tool): tool == PlanPrompt.toolName ? "plan ready for review" : "needs approval · \(tool)"
         case .question: "asking a question"
         case .done: "done"
         case .ended: "ended"
@@ -166,6 +166,8 @@ struct SessionCard: Identifiable, Equatable {
     let hostLabel: String
     let name: String
     let customTitle: String?
+    /// Claude's own title for the session, from the statusLine. Never the `claude agents` placeholder.
+    let sessionName: String?
     let cwd: String
     let status: CardStatus
     let since: Date
@@ -182,6 +184,7 @@ struct SessionCard: Identifiable, Equatable {
     var heldPrompt: HeldPrompt? { ask?.prompt }
     var heldAskId: UUID? { ask?.id }
     var asksQuestion: Bool { if case .question? = heldPrompt { true } else { false } }
+    var asksPlan: Bool { if case .plan? = heldPrompt { true } else { false } }
 
     var session: Session? {
         if case .pane(let session) = target { session } else { nil }
@@ -209,8 +212,7 @@ struct SessionCard: Identifiable, Equatable {
             hostLabel = names.host(live.key.host) ?? listedLabel
             customTitle = names.session(NameKey.hook(host: live.key.host, sessionId: live.key.sessionId))
             let agent = live.key.host == SessionKey.local ? agents[live.key.sessionId] : nil
-            let listed = agent?.name.flatMap { $0.isEmpty ? nil : $0 }
-            name = listed ?? Self.project(of: live.cwd) ?? String(live.key.sessionId.prefix(8))
+            name = Self.project(of: live.cwd) ?? String(live.key.sessionId.prefix(8))
             cwd = live.cwd
             status = live.status
             since = live.lastEventAt
@@ -230,8 +232,9 @@ struct SessionCard: Identifiable, Equatable {
         case .hookOnly(let live): record = live
         }
         work = record?.work ?? SessionWork()
+        sessionName = record?.sessionName
         lastPrompt = record?.lastPrompt
-        model = record?.model
+        model = record?.model.map(ModelName.readable)
         effortLabel = record?.effort.map(SessionEffort.label)
         if case .done(let message)? = record?.phase { fullReply = message } else { fullReply = nil }
         ask = sessionKey.flatMap { held[$0]?.card }
@@ -270,7 +273,7 @@ enum SessionFilter {
         let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return cards }
         return cards.filter { c in
-            let haystack = [c.name, c.customTitle ?? "", c.hostLabel, c.session?.session ?? "", c.cwd, c.session?.title ?? ""]
+            let haystack = [c.name, c.customTitle ?? "", c.sessionName ?? "", c.hostLabel, c.session?.session ?? "", c.cwd, c.session?.title ?? ""]
                 .joined(separator: "\u{1}")
             return tokens.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }

@@ -1,0 +1,6 @@
+{
+  "markdown" : "Shipping & handling: a < b, c > d, and \"quoted\" text.\nLiteral \\*stars\\* stay text.",
+  "parts" : [
+    "Shipping &amp; handling: a &lt; b, c &gt; d, and \"quoted\" text.\nLiteral *stars* stay text."
+  ]
+}

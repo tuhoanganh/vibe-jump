@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail | focusfail | agentsfail
+# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail | focusfail | agentsfail | planrepro
 LOG=${FAKE_ENGINE_LOG:-/tmp/vj-fake-engine.log}
 print -r -- "$(date +%H:%M:%S) $*" >> "$LOG"
 
@@ -33,6 +33,10 @@ JSON
     ;;
   --local-agents)
     if [[ "${FAKE_MODE:-ok}" == agentsfail ]]; then print -u2 "claude agents failed"; exit 1; fi
+    if [[ "${FAKE_MODE:-ok}" == planrepro ]]; then
+      print '[{"pid":4242,"cwd":"/Users/user/Dropbox/git/svtech/grafana-entities","kind":"interactive","startedAt":1,"sessionId":"planrepro","name":"grafana-entities-24","status":"idle"}]'
+      exit 0
+    fi
     cat <<JSON
 [
  {"pid":1001,"id":"0badf00d","cwd":"/work/bg-one","kind":"background","startedAt":1,"sessionId":"0badf00d-aaaa-bbbb-cccc-000000000001","name":"nightly-sweep","status":"busy","state":"working"},
@@ -43,6 +47,24 @@ JSON
 JSON
     ;;
   --attach-bg) ;;
+  --bridge-notify)
+    cat >/dev/null
+    print VJ_NOTIFY_OK
+    ;;
+  --bridge-setup)
+    env_lines=( ${(f)"$(cat)"} )
+    print -r -- "$(date +%H:%M:%S) stdin ${(@)env_lines%%=*}" >> "$LOG"
+    if [[ "${FAKE_MODE:-ok}" == setupfail ]]; then
+      print "VJ_SETUP_OK version=11 tmux=unchanged curl=unchanged hooks=unchanged statusline=unchanged bridge=skipped-no-python3"
+      print "VJ_BRIDGE_FAIL bridge-not-running"
+      exit 1
+    fi
+    print "VJ_SETUP_OK version=11 tmux=unchanged curl=unchanged hooks=unchanged statusline=unchanged bridge=systemd"
+    ;;
+  --bridge-uninstall)
+    if [[ "${FAKE_MODE:-ok}" == uninstallfail ]]; then print "VJ_BRIDGE_UNINSTALL_FAIL unreachable"; exit 1; fi
+    print "VJ_BRIDGE_UNINSTALL_OK service=removed hooks=removed"
+    ;;
   --tunnel)
     print -r -- "pid $$ $*" >> "$LOG"
     case "$2" in

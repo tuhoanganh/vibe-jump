@@ -50,11 +50,11 @@ extension View {
     func reportFrame(_ name: String) -> some View { modifier(ReportFrame(name: name)) }
 }
 
-private final class WindowBox {
+final class WindowBox {
     weak var window: NSWindow?
 }
 
-private struct WindowReader: NSViewRepresentable {
+struct WindowReader: NSViewRepresentable {
     let box: WindowBox
 
     func makeNSView(context: Context) -> NSView {

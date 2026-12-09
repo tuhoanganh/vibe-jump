@@ -1,0 +1,53 @@
+{
+  "case" : "plain-turn",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "hook_event_name" : "UserPromptSubmit",
+        "permission_mode" : "default",
+        "prompt" : "Reply with exactly PONG-D.",
+        "prompt_id" : "8d3d992d-9a56-41ee-82f4-6d71c1f8e2e1",
+        "session_id" : "1d33e710-7109-49af-8381-41e70ce09506",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/1d33e710-7109-49af-8381-41e70ce09506.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "local-012-UserPromptSubmit.json"
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "PONG-D",
+        "permission_mode" : "default",
+        "prompt_id" : "8d3d992d-9a56-41ee-82f4-6d71c1f8e2e1",
+        "session_crons" : [
+
+        ],
+        "session_id" : "1d33e710-7109-49af-8381-41e70ce09506",
+        "stop_hook_active" : false,
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/1d33e710-7109-49af-8381-41e70ce09506.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      },
+      "sample" : "local-013-Stop.json"
+    }
+  ]
+}
