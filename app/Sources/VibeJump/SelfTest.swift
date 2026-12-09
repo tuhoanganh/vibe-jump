@@ -107,6 +107,7 @@ enum SelfTest {
         await checkAttention()
         await checkGlyph(engine)
         checkIndicator()
+        checkCreatureRender()
         await checkReplies(engine)
         await checkUsage(engine)
         await checkRouterUsage(engine)
