@@ -115,6 +115,7 @@ def run() -> int:
         log.event("state unreadable")
         saved = store.Saved()
 
+    saved.pins = cfg.allow.kept(saved.pins)
     reader = SpoolReader(bridge, log)
     if not saved.spool_inode:
         start = reader.initial()
@@ -128,7 +129,7 @@ def run() -> int:
     ops: "queue.Queue" = queue.Queue()
     acks: "queue.Queue" = queue.Queue()
     threading.excepthook = lambda args: os._exit(1)
-    poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log)
+    poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log, pins=saved.pins)
     threading.Thread(target=poller.run, name="poller", daemon=True).start()
     sender = telegram.Sender(api, cfg, ops, inbox, log)
     threading.Thread(target=sender.run, name="sender", daemon=True).start()

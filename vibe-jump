@@ -487,8 +487,16 @@ do_bridge_setup() {
   a2="${allow//,/ }"
   allowitems=( ${=a2} )
   for uid in "${allowitems[@]}"; do
-    { [[ "$uid" =~ '^[0-9]+$' ]] && (( 10#$uid > 0 )) } || { vj_bridge_fail bad-allow; return 1; }
-    norm="${norm:+$norm,}$(( 10#$uid ))"; seen=1
+    if [[ "$uid" =~ '^[0-9]+$' ]]; then
+      (( 10#$uid > 0 )) || { vj_bridge_fail bad-allow; return 1; }
+      norm="${norm:+$norm,}$(( 10#$uid ))"
+    elif [[ "$uid" =~ '^@?[A-Za-z0-9_]{5,32}$' ]]; then
+      uid="${uid#@}"
+      norm="${norm:+$norm,}@${(L)uid}"
+    else
+      vj_bridge_fail bad-allow; return 1
+    fi
+    seen=1
   done
   (( seen )) || { vj_bridge_fail bad-allow; return 1; }
   [[ -n "$label" ]] || label="$host"

@@ -3,6 +3,7 @@ import Foundation
 enum TelegramDropReason: String, Equatable, Sendable {
     case chat, sender, topic, kind, service
     case otherBot = "other-bot"
+    case pinMismatch = "pin-mismatch"
 }
 
 enum TelegramInbound: Equatable, Sendable {
@@ -10,7 +11,13 @@ enum TelegramInbound: Equatable, Sendable {
     case command(threadId: Int?, name: String, args: String)
     case press(token: String, index: Int, callbackId: String)
     case forceReply(threadId: Int?, replyTo: Int, text: String)
+    case pinned(threadId: Int?)
     case drop(TelegramDropReason)
+}
+
+struct TelegramParse: Equatable, Sendable {
+    let inbound: TelegramInbound
+    var pin: TelegramPin?
 }
 
 enum TelegramCommandName: String, Sendable {
@@ -18,7 +25,10 @@ enum TelegramCommandName: String, Sendable {
 }
 
 struct TelegramChat: Decodable, Equatable, Sendable { let id: Int64? }
-struct TelegramUser: Decodable, Equatable, Sendable { let id: Int64? }
+struct TelegramUser: Decodable, Equatable, Sendable {
+    let id: Int64?
+    var username: String?
+}
 struct TelegramMessageRef: Decodable, Equatable, Sendable { let messageId: Int? }
 
 struct TelegramMessage: Decodable, Equatable, Sendable {
@@ -46,24 +56,27 @@ struct TelegramUpdate: Decodable, Equatable, Sendable {
 
 enum TelegramInboundParser {
     /// Every topic message replies to the topic root, so only the stored ForceReply id marks an answer.
-    static func parse(_ update: TelegramUpdate, chatId: Int64, allowed: Set<Int64>,
-                      botUsername: String, forceReplyMessageId: Int? = nil,
-                      ownsTopic: ((Int?) -> Bool)? = nil) -> TelegramInbound {
+    static func parse(_ update: TelegramUpdate, chatId: Int64, allowlist: TelegramAllowlist,
+                      pins: [String: Int64], botUsername: String, forceReplyMessageId: Int? = nil,
+                      ownsTopic: ((Int?) -> Bool)? = nil) -> TelegramParse {
         if let message = update.message {
-            return parseMessage(message, chatId: chatId, allowed: allowed, botUsername: botUsername,
-                                forceReplyMessageId: forceReplyMessageId, ownsTopic: ownsTopic)
+            guard message.chat?.id == chatId else { return TelegramParse(inbound: .drop(.chat)) }
+            let admission = allowlist.admit(message.from, pins: pins)
+            if case .denied(let reason) = admission { return TelegramParse(inbound: .drop(reason)) }
+            let inbound = parseMessage(message, botUsername: botUsername,
+                                       forceReplyMessageId: forceReplyMessageId, ownsTopic: ownsTopic)
+            guard case .pinning(let pin) = admission else { return TelegramParse(inbound: inbound, pin: admission.pin) }
+            if case .drop = inbound { return TelegramParse(inbound: inbound, pin: pin) }
+            return TelegramParse(inbound: .pinned(threadId: message.messageThreadId), pin: pin)
         }
         if let query = update.callbackQuery {
-            return parseCallback(query, chatId: chatId, allowed: allowed)
+            return TelegramParse(inbound: parseCallback(query, chatId: chatId, allowlist: allowlist, pins: pins))
         }
-        return .drop(.kind)
+        return TelegramParse(inbound: .drop(.kind))
     }
 
-    private static func parseMessage(_ message: TelegramMessage, chatId: Int64, allowed: Set<Int64>,
-                                     botUsername: String, forceReplyMessageId: Int?,
+    private static func parseMessage(_ message: TelegramMessage, botUsername: String, forceReplyMessageId: Int?,
                                      ownsTopic: ((Int?) -> Bool)?) -> TelegramInbound {
-        guard message.chat?.id == chatId else { return .drop(.chat) }
-        guard let sender = message.from?.id, allowed.contains(sender) else { return .drop(.sender) }
         guard message.messageId != nil else { return .drop(.kind) }
         guard let text = message.text, !text.isEmpty else { return .drop(.service) }
         let thread = message.messageThreadId
@@ -97,10 +110,14 @@ enum TelegramInboundParser {
     }
 
     private static func parseCallback(_ query: TelegramCallbackQuery, chatId: Int64,
-                                      allowed: Set<Int64>) -> TelegramInbound {
+                                      allowlist: TelegramAllowlist, pins: [String: Int64]) -> TelegramInbound {
         guard let message = query.message else { return .drop(.kind) }
         guard message.chat?.id == chatId else { return .drop(.chat) }
-        guard let sender = query.from?.id, allowed.contains(sender) else { return .drop(.sender) }
+        switch allowlist.admit(query.from, pins: pins) {
+        case .allowed: break
+        case .pinning: return .drop(.sender)
+        case .denied(let reason): return .drop(reason)
+        }
         guard message.messageId != nil, let callbackId = query.id, let data = query.data else {
             return .drop(.kind)
         }
@@ -168,7 +185,8 @@ enum TelegramOffset {
 struct TelegramPollSettings: Equatable, Sendable {
     var token: String
     var chatId: Int64
-    var allowed: [Int64]
+    var allowlist: TelegramAllowlist
+    var pins: [String: Int64]
     var base: URL
 }
 
@@ -194,6 +212,7 @@ final class TelegramPoller: @unchecked Sendable {
     private let offsetURL: URL
     private let log: @Sendable (String) -> Void
     private let onConflict: @Sendable () async -> Void
+    private let onPin: @Sendable (TelegramPin) async -> Void
     private let ownsTopic: (@Sendable (Int?) -> Bool)?
     private let sleep: @Sendable (TimeInterval) async -> Void
     private var task: Task<Void, Never>?
@@ -202,6 +221,7 @@ final class TelegramPoller: @unchecked Sendable {
     init(provider: @escaping Provider, offsetURL: URL,
          log: @escaping @Sendable (String) -> Void,
          onConflict: @escaping @Sendable () async -> Void = {},
+         onPin: @escaping @Sendable (TelegramPin) async -> Void,
          ownsTopic: (@Sendable (Int?) -> Bool)? = nil,
          sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
              guard seconds > 0 else { return }
@@ -211,6 +231,7 @@ final class TelegramPoller: @unchecked Sendable {
         self.offsetURL = offsetURL
         self.log = log
         self.onConflict = onConflict
+        self.onPin = onPin
         self.ownsTopic = ownsTopic
         self.sleep = sleep
     }
@@ -241,7 +262,7 @@ final class TelegramPoller: @unchecked Sendable {
             }
             let outcome = await Self.pollOnce(client: bot.client, config: config, queue: bot.queue,
                                               offsetURL: offsetURL, botUsername: bot.username,
-                                              log: log, drain: false, ownsTopic: ownsTopic)
+                                              log: log, onPin: onPin, drain: false, ownsTopic: ownsTopic)
             switch outcome {
             case .ok:
                 failures = 0
@@ -271,8 +292,8 @@ final class TelegramPoller: @unchecked Sendable {
 
     static func pollOnce(client: TelegramClient, config: TelegramPollSettings, queue: TelegramBotQueue,
                          offsetURL: URL, botUsername: String,
-                         log: @Sendable (String) -> Void, drain: Bool,
-                         ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
+                         log: @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
+                         drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
         let offset = TelegramOffset.read(offsetURL)
         let payload: [String: Any] = [
             "offset": offset + 1,
@@ -290,14 +311,15 @@ final class TelegramPoller: @unchecked Sendable {
         case .failed: return .failed
         case .updates(let updates):
             return await apply(updates, config: config, queue: queue, offset: offset,
-                               offsetURL: offsetURL, botUsername: botUsername, log: log, drain: drain,
-                               ownsTopic: ownsTopic)
+                               offsetURL: offsetURL, botUsername: botUsername, log: log, onPin: onPin,
+                               drain: drain, ownsTopic: ownsTopic)
         }
     }
 
     private static func apply(_ updates: [TelegramUpdate], config: TelegramPollSettings,
                               queue: TelegramBotQueue, offset: Int, offsetURL: URL,
                               botUsername: String, log: @Sendable (String) -> Void,
+                              onPin: @Sendable (TelegramPin) async -> Void,
                               drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
         guard !updates.isEmpty else { return .ok(accepted: 0, dropped: 0) }
 
@@ -313,18 +335,28 @@ final class TelegramPoller: @unchecked Sendable {
 
         var accepted = 0
         var dropped = 0
-        let allowed = Set(config.allowed)
+        var pins = config.pins
         for update in updates {
-            let inbound = TelegramInboundParser.parse(update, chatId: config.chatId,
-                                                      allowed: allowed, botUsername: botUsername,
-                                                      ownsTopic: ownsTopic)
-            switch inbound {
+            let parsed = TelegramInboundParser.parse(update, chatId: config.chatId, allowlist: config.allowlist,
+                                                     pins: pins, botUsername: botUsername, ownsTopic: ownsTopic)
+            if let pin = parsed.pin {
+                pins[pin.username] = pin.userId
+                await onPin(pin)
+                log("tg pin user=@\(pin.username) id=\(pin.userId)")
+            }
+            switch parsed.inbound {
             case .drop(let reason):
                 dropped += 1
                 log("tg drop reason=\(reason.rawValue)")
+            case .pinned(let thread):
+                accepted += 1
+                await deliver(notice("Pinned, send it again", chatId: config.chatId, thread: thread,
+                                     updateId: update.updateId, silent: false),
+                              queue: queue, drain: drain)
             case .prompt(let thread, _), .command(let thread, _, _), .forceReply(let thread, _, _):
                 accepted += 1
-                await deliver(notYet(config.chatId, thread: thread, updateId: update.updateId),
+                await deliver(notice("Not yet", chatId: config.chatId, thread: thread,
+                                     updateId: update.updateId, silent: true),
                               queue: queue, drain: drain)
             case .press(_, _, let callbackId):
                 accepted += 1
@@ -339,10 +371,10 @@ final class TelegramPoller: @unchecked Sendable {
         if drain { await queue.stageForTest(op) } else { queue.enqueue(op) }
     }
 
-    private static func notYet(_ chatId: Int64, thread: Int?, updateId: Int) -> TelegramOp {
-        var fields: [String: Any] = ["chat_id": chatId, "text": "Not yet", "disable_notification": true]
+    private static func notice(_ text: String, chatId: Int64, thread: Int?, updateId: Int, silent: Bool) -> TelegramOp {
+        var fields: [String: Any] = ["chat_id": chatId, "text": text, "disable_notification": silent]
         if let thread { fields["message_thread_id"] = thread }
-        return TelegramOp(key: "notyet:\(updateId)", priority: .notice, calls: [.json("sendMessage", fields)])
+        return TelegramOp(key: "notice:\(updateId)", priority: .notice, calls: [.json("sendMessage", fields)])
     }
 
     private static func answer(_ callbackId: String) -> TelegramOp {
@@ -357,6 +389,7 @@ enum TelegramPollOnceCommand {
     static func run(defaults: UserDefaults) async -> Int32 {
         let settings = TelegramSettings(defaults: defaults,
                                         secrets: KeychainService(name: TelegramSettings.service))
+        settings.storePins(in: AppDelegate.supportDir)
         let piped = isatty(STDIN_FILENO) == 0
             ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -370,8 +403,8 @@ enum TelegramPollOnceCommand {
             print("No group chat id saved.")
             return 2
         }
-        guard !settings.allowed.isEmpty else {
-            print("No allowed user ids saved.")
+        guard !settings.allowlist.isEmpty else {
+            print("No allowed users saved.")
             return 2
         }
         guard let base = TelegramAPI.baseURL(setting: nil) else {
@@ -380,13 +413,14 @@ enum TelegramPollOnceCommand {
         }
         let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
         let queue = TelegramBotQueue(client: client)
-        let config = TelegramPollSettings(token: token, chatId: chatId,
-                                          allowed: settings.allowed, base: base)
+        let config = TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
+                                          pins: settings.pins, base: base)
         let username = await TelegramPoller.username(client)
         let outcome = await TelegramPoller.pollOnce(
             client: client, config: config, queue: queue,
             offsetURL: AppDelegate.supportDir.appendingPathComponent("telegram-offset"),
-            botUsername: username, log: { AppLog.write($0) }, drain: true)
+            botUsername: username, log: { AppLog.write($0) },
+            onPin: { pin in await MainActor.run { settings.pin(pin) } }, drain: true)
         switch outcome {
         case .ok(let accepted, let dropped):
             print("polled accepted=\(accepted) dropped=\(dropped)")
