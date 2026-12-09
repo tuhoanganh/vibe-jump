@@ -8,9 +8,11 @@ enum PanelCommand {
 
 enum HeldPrompt: Equatable {
     case permission(PermissionPrompt)
+    case plan(PlanPrompt)
     case question(QuestionAsk)
 
     var isPermission: Bool { if case .permission = self { true } else { false } }
+    var isQuestion: Bool { if case .question = self { true } else { false } }
 }
 
 private enum AskChannel {
@@ -228,14 +230,14 @@ final class SessionStore: ObservableObject {
         AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
     }
 
-    /// A permission from a VM tmux pane returns at once with no decision, so Vibe Island and the terminal answer
+    /// A permission or plan from a VM tmux pane returns at once with no decision, so Vibe Island and the terminal answer
     /// as if VibeJump were absent. Questions keep the held hook, because only a hook can carry the chosen answers.
     func reply(to request: HookRequest) async -> HookReply {
         guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
         let key = SessionKey(request)
         guard let prompt = live.records[key]?.phase.prompt(for: tool) else { return .empty }
         let id = UUID()
-        if prompt.isPermission, case .pane(let host, let pane)? = SessionPlace(source: request.source) {
+        if !prompt.isQuestion, case .pane(let host, let pane)? = SessionPlace(source: request.source) {
             hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .pane(host: host, pane: pane)))
             return .empty
         }
@@ -252,7 +254,7 @@ final class SessionStore: ObservableObject {
         release(key, reason: "replaced")
         held[key] = ask
         AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name)\(ask.route == .pane ? " on the pane" : "")")
-        onAttention(.raised(ask.prompt.isPermission ? .permission : .question, key))
+        onAttention(.raised(ask.prompt.isQuestion ? .question : .permission, key))
     }
 
     func answer(_ key: SessionKey, _ answer: PermissionAnswer) {
@@ -291,6 +293,14 @@ final class SessionStore: ObservableObject {
             held[key]?.sending = nil
             report(headline, error)
         }
+    }
+
+    /// A plan is answered through its held hook only. A VM pane's dialog has no key VibeJump has measured, so nothing is sent there.
+    func answer(_ key: SessionKey, plan answer: PlanAnswer) {
+        guard let ask = held[key], case .plan(let prompt) = ask.prompt, case .hook = ask.channel,
+              let reply = prompt.hookReply(answer) else { return }
+        answeredAt[key] = Date()
+        release(key, reply, reason: "answered plan \(answer.logLabel)", outcome: answer.outcome)
     }
 
     func answer(_ key: SessionKey, choices: [QuestionChoice]) {
@@ -628,7 +638,7 @@ final class SessionStore: ObservableObject {
                 try await jump()
                 onCommand(.closePanel)
             } catch {
-                report("Couldn't open \(card.customTitle ?? card.name)", error)
+                report("Couldn't open \(card.title(grouping))", error)
             }
         }
     }

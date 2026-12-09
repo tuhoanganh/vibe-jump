@@ -142,27 +142,27 @@ extension SelfTest {
             store.apply(hook(.userPromptSubmit(prompt: "p"), session: "unlisted", host: nil, pane: nil, iterm: nil, cwd: "/work/unlisted"))
         }
         func failed(_ store: SessionStore) -> Bool { if case .failed = store.state { true } else { false } }
-        func local(_ store: SessionStore, _ name: String) -> SessionCard? { store.cards.first { $0.name == name } }
+        func local(_ store: SessionStore, _ cwd: String) -> SessionCard? { store.cards.first { $0.cwd == cwd } }
 
         let store = await loadedStore(engine)
         hooked(store)
-        check("a local card listed as background is named by its listed name and targets its short id",
-              local(store, "nightly-sweep")?.target == .background(id: "0badf00d", name: "nightly-sweep") && local(store, "bg-one") == nil, "\(store.cards.map(\.name))")
+        check("a local card listed as background targets its short id and listed name, and is not titled by the listed name",
+              local(store, "/work/bg-one")?.target == .background(id: "0badf00d", name: "nightly-sweep") && local(store, "/work/bg-one")?.title(.host) == "bg-one · 0badf00d", "\(store.cards.map(\.name))")
         check("a background entry with a malformed id falls back to the iTerm rule",
-              local(store, "broken-id")?.target == .iterm(itermUUID), "\(String(describing: local(store, "broken-id")?.target))")
+              local(store, "/work/bg-two")?.target == .iterm(itermUUID), "\(String(describing: local(store, "/work/bg-two")?.target))")
         check("a background entry with an upper-case id and no iTerm place has no target",
-              local(store, "upper-id")?.target == CardTarget.none, "\(String(describing: local(store, "upper-id")?.target))")
+              local(store, "/work/bg-three")?.target == CardTarget.none, "\(String(describing: local(store, "/work/bg-three")?.target))")
         check("a local interactive session with an iTerm id still focuses its tab",
-              local(store, "listed-interactive")?.target == .iterm(itermUUID), "\(String(describing: local(store, "listed-interactive")?.target))")
+              local(store, "/work/inter")?.target == .iterm(itermUUID), "\(String(describing: local(store, "/work/inter")?.target))")
         check("a local session missing from the agents list keeps its card",
-              local(store, "unlisted")?.target == CardTarget.none && store.cards.contains { $0.cwd == "/work/unlisted" })
+              local(store, "/work/unlisted")?.target == CardTarget.none && store.cards.contains { $0.cwd == "/work/unlisted" })
 
         let log = NSTemporaryDirectory() + "vj-selftest-bg-\(getpid()).log"
         try? FileManager.default.removeItem(atPath: log)
         setenv("FAKE_ENGINE_LOG", log, 1)
         defer { unsetenv("FAKE_ENGINE_LOG"); unsetenv("FAKE_MODE"); try? FileManager.default.removeItem(atPath: log) }
         func logged() -> String { (try? String(contentsOfFile: log, encoding: .utf8)) ?? "" }
-        store.query = "nightly"
+        store.query = "bg-one"
         store.attachSelected()
         try? await Task.sleep(for: .milliseconds(400))
         check("Enter on a background card runs --attach-bg with its short id and listed name", logged().hasSuffix(" --attach-bg 0badf00d nightly-sweep\n") && store.banner == nil && store.pendingAction == nil, logged())
@@ -170,13 +170,13 @@ extension SelfTest {
         setenv("FAKE_MODE", "fail", 1)
         store.attachSelected()
         try? await Task.sleep(for: .milliseconds(400))
-        check("a failed --attach-bg shows a banner naming the card", store.banner?.hasPrefix("Couldn't open nightly-sweep.") == true, "\(String(describing: store.banner))")
+        check("a failed --attach-bg shows a banner naming the card by its title", store.banner?.hasPrefix("Couldn't open bg-one · 0badf00d.") == true, "\(String(describing: store.banner))")
 
         setenv("FAKE_MODE", "agentsfail", 1)
         store.refresh()
         while let task = store.refreshTask { await task.value }
         check("a failed agents lookup keeps the previous agents, loads the tmux snapshot and sets no banner",
-              local(store, "nightly-sweep")?.target == .background(id: "0badf00d", name: "nightly-sweep") && store.snapshot?.sessions.count == 3 && !failed(store),
+              local(store, "/work/bg-one")?.target == .background(id: "0badf00d", name: "nightly-sweep") && store.snapshot?.sessions.count == 3 && !failed(store),
               "\(store.state) \(store.cards.map(\.name))")
         let cold = await loadedStore(engine)
         check("with agents unavailable from the start the tmux cards still load and no banner shows",

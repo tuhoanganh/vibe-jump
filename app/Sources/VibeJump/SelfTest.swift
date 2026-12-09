@@ -102,6 +102,7 @@ enum SelfTest {
         await checkCards(engine)
         await checkPermissions(engine)
         await checkAnswers(engine)
+        await checkPlans(engine)
         await checkQuestions(engine, samplesDir: samplesDir)
         await checkAttention()
         await checkGlyph(engine)
@@ -211,6 +212,7 @@ extension SelfTest {
         await renderCompaction(prefix: prefix, engine: .resolve())
         await renderTheme(prefix: prefix, engine: .resolve())
         await renderNaming(prefix: prefix, engine: .resolve())
+        await renderPlans(prefix: prefix, engine: .resolve())
         await renderUsageAccounts(prefix: prefix)
         return 0
     }

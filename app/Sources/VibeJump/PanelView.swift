@@ -164,7 +164,7 @@ private struct SessionListPane: View {
                 detail: "Deploy one in Vibe Island → Settings → SSH Remote."
             )
         } else {
-            CappedHeight(cap: store.cards.contains { $0.asksQuestion } ? PanelView.questionCap : PanelView.listCap) {
+            CappedHeight(cap: store.cards.contains { $0.asksQuestion || $0.asksPlan } ? PanelView.questionCap : PanelView.listCap) {
               ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -243,6 +243,7 @@ private struct SessionListPane: View {
                     onArchive: { card.sessionKey.map { store.archive($0) } },
                     onAnswer: { decision in card.sessionKey.map { store.answer($0, decision) } },
                     onChoose: { choices in card.sessionKey.map { store.answer($0, choices: choices) } },
+                    onPlan: { answer in card.sessionKey.map { store.answer($0, plan: answer) } },
                     onTyping: { store.answerFieldFocused = $0 }
                 )
             }
@@ -614,7 +615,7 @@ private struct CardTitle: View {
         }
         title
             .lineLimit(1)
-            .truncationMode(.middle)
+            .truncationMode(.tail)
     }
 }
 
@@ -643,6 +644,7 @@ private struct SessionCardView: View {
     let onArchive: () -> Void
     let onAnswer: (PermissionAnswer) -> Void
     let onChoose: ([QuestionChoice]) -> Void
+    let onPlan: (PlanAnswer) -> Void
     let onTyping: (Bool) -> Void
 
     @Environment(\.panelTheme) private var theme
@@ -671,7 +673,7 @@ private struct SessionCardView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onSelect)
-            .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion ? .subviews : .all)
+            .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen), including: card.asksQuestion || card.asksPlan ? .subviews : .all)
             .padding(.horizontal, 10)
             .padding(.vertical, 6 * theme.density.spacing)
             .background { if isSelected { SelectionFill(accent: theme.accent.color) } }
@@ -744,6 +746,11 @@ private struct SessionCardView: View {
         switch card.heldPrompt {
         case .question(let ask)?:
             QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)
+                .id(card.heldAskId)
+                .padding(.leading, inset)
+                .padding(.top, 2)
+        case .plan(let prompt)?:
+            PlanPromptView(prompt: prompt, route: card.ask?.route ?? .hook, onAnswer: onPlan, onOpen: onOpen, onTyping: onTyping)
                 .id(card.heldAskId)
                 .padding(.leading, inset)
                 .padding(.top, 2)
