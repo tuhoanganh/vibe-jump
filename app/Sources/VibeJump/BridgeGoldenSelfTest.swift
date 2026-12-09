@@ -39,26 +39,31 @@ extension SelfTest {
         let sid = "f80bd79a-5dc6-4513-b162-dd6f365c2b43"
         let deep = "/home/juniper/a/b/c/deep/folder"
         let hundred = String(repeating: "n", count: 100)
-        let titleInputs: [(home: String, path: String?, custom: String?, sessionName: String?)] = [
-            ("/Users/x", "/Users/x/Downloads/ai-artifacts", nil, nil),
-            ("/Users/x", "/Users/x", "Mine", "Casual greeting"),
-            ("/Users/x", "/Users/xavier/proj", nil, "Casual greeting"),
-            ("/Users/x/", "/Users/x/proj", "  ", nil),
-            ("/home/juniper", deep, hundred, nil),
-            ("/home/juniper", deep, String(repeating: "n", count: 118), nil),
-            ("/home/juniper", "/private/var/folders/sq/T/vjs19/work/proj", hundred, nil),
-            ("/home/juniper", deep, String(repeating: "x", count: 200), nil),
-            ("/home/juniper", deep, String(repeating: "b", count: 100) + "👨‍👩‍👧‍👦", nil),
-            ("/home/juniper", "/home/juniper/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump/Telegram/Bridge/Topics/Naming/Golden",
+        let longDir = "/home/juniper/Downloads/a/b/" + String(repeating: "d", count: 30)
+        let titleInputs: [(host: String, home: String, path: String?, custom: String?, sessionName: String?)] = [
+            ("Local", "/Users/x", "/Users/x/Downloads/ai-artifacts", nil, nil),
+            ("Local", "/Users/x", "/Users/x", "Mine", "Casual greeting"),
+            ("Local", "/Users/x", "/Users/xavier/proj", nil, "Casual greeting"),
+            ("Local", "/Users/x/", "/Users/x/proj", "  ", nil),
+            ("10.98.99.100", "/home/juniper", deep, hundred, nil),
+            ("10.98.99.100", "/home/juniper", deep, String(repeating: "n", count: 118), nil),
+            ("10.98.99.100", "/home/juniper", "/private/var/folders/sq/T/vjs19/work/proj", hundred, nil),
+            ("10.98.99.100", "/home/juniper", deep, String(repeating: "x", count: 200), nil),
+            ("10.98.99.100", "/home/juniper", deep, String(repeating: "b", count: 100) + "👨‍👩‍👧‍👦", nil),
+            ("10.98.99.100", "/home/juniper", "/home/juniper/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump/Telegram/Bridge/Topics/Naming/Golden",
              nil, "Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu"),
-            ("/home/juniper", nil, nil, nil),
+            ("Local", "/home/juniper", longDir, String(repeating: "n", count: 108), nil),
+            ("Local", "/home/juniper", "/home/juniper", nil, nil),
+            ("Local", "/home/juniper", "/opt", nil, nil),
+            ("10.98.99.100", "/home/juniper", "/home/juniper/proj", nil, nil),
+            ("Local", "/home/juniper", nil, nil, nil),
         ]
         let titles: [[String: Any]] = titleInputs.map { input in
             let shown = input.path.map { TopicNaming.abbreviate($0, home: input.home) } ?? ""
             let name = TopicNaming.name(sessionId: sid, custom: input.custom, sessionName: input.sessionName)
-            return ["home": input.home, "path": input.path ?? NSNull(), "session_id": sid,
-                    "custom": input.custom ?? NSNull(), "session_name": input.sessionName ?? NSNull(),
-                    "title": TopicNaming.title(path: shown, name: name)]
+            return ["host": input.host, "home": input.home, "path": input.path ?? NSNull(),
+                    "session_id": sid, "custom": input.custom ?? NSNull(), "session_name": input.sessionName ?? NSNull(),
+                    "title": TopicNaming.title(host: input.host, path: shown, name: name)]
         }
         let openingInputs: [(version: String?, model: String?, effort: String?, path: String)] = [
             ("2.1.339", "claude-combo-opus-5-5", "xhigh", "~/Downloads/ai-artifacts"),

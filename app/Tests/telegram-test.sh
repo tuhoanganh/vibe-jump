@@ -324,7 +324,7 @@ for line in open(sys.argv[1]):
     if entry.get("method")=="createForumTopic":
         print(entry.get("thread","")); break' "$STUBLOG")"
 [[ -n "$THREAD" ]] && pass "the created topic has a thread id" || fail "the created topic has a thread id"
-has "the topic is named start path · session" "$STUBLOG" "\"name\":\"$START · 33f2544e\""
+has "the topic is named host, folder, and session" "$STUBLOG" "\"name\":\"Local · …/vj-s01-scratch · 33f2544e\""
 has "the topic uses the Mac bot's icon color" "$STUBLOG" '"icon_color":7322096'
 
 wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "a SessionStart pins the status message" || fail "a SessionStart pins the status message"
@@ -356,7 +356,7 @@ grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATU
 wait_for "tg topic probe 33f2544e thread=$THREAD alive" "$LOG2" && pass "the failed edit probes the live topic" || fail "the failed edit probes the live topic"
 PROBE_LINE="$(grep -n '"method":"editForumTopic"' "$STUBLOG" | head -1 | cut -d: -f1)"
 grep '"method":"editForumTopic"' "$STUBLOG" | head -1 | grep -q '"status":400' && pass "the probe is refused as not modified" || fail "the probe is refused as not modified"
-grep '"method":"editForumTopic"' "$STUBLOG" | head -1 | grep -q "\"name\":\"$START · 33f2544e\"" && pass "the probe carries the topic's stored title" || fail "the probe carries the topic's stored title"
+grep '"method":"editForumTopic"' "$STUBLOG" | head -1 | grep -q "\"name\":\"Local · …/vj-s01-scratch · 33f2544e\"" && pass "the probe carries the topic's stored title" || fail "the probe carries the topic's stored title"
 REPOST_LINE="$(grep -n '"method":"sendMessage"' "$STUBLOG" | sed -n 3p | cut -d: -f1)"
 (( ${PROBE_LINE:-0} > 0 && ${PROBE_LINE:-0} < ${REPOST_LINE:-0} )) && pass "the probe goes out before the re-post" || fail "the probe goes out before the re-post"
 
@@ -381,8 +381,8 @@ same "a cd keeps the start folder in the title" "$(grep -c '"method":"editForumT
 same "the opening is filled once" "$(Q edits $OPENING_MSG)" "1"
 
 print -r -- "rename $SID Test Rename" >&8
-wait_for "\"method\":\"editForumTopic\".*\"name\":\"$START · Test Rename\"" "$STUBLOG" && pass "a panel rename edits the topic" || fail "a panel rename edits the topic"
-has "the rename carries the panel name" "$STUBLOG" "\"name\":\"$START · Test Rename\""
+wait_for "\"method\":\"editForumTopic\".*\"name\":\"Local · …/vj-s01-scratch · Test Rename\"" "$STUBLOG" && pass "a panel rename edits the topic" || fail "a panel rename edits the topic"
+has "the rename carries the panel name" "$STUBLOG" "\"name\":\"Local · …/vj-s01-scratch · Test Rename\""
 grep '"method":"editForumTopic"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the rename targets the created thread" || fail "the rename targets the created thread"
 
 SENDS_BEFORE="$(grep -c '"method":"sendMessage"' "$STUBLOG")"
@@ -408,7 +408,7 @@ same "two reopens are logged" "$(grep -c "tg topic reopen 33f2544e thread=$THREA
 has "the topic map records the thread" "$SUPPORT2/telegram-topics.json" "\"threadId\":$THREAD"
 has "the topic map keeps the session id" "$SUPPORT2/telegram-topics.json" "$SID"
 stored() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["topics"][0].get(sys.argv[2]))' "$SUPPORT2/telegram-topics.json" "$1"; }
-same "the topic map keeps the renamed title" "$(stored title)" "$START · Test Rename"
+same "the topic map keeps the renamed title" "$(stored title)" "Local · …/vj-s01-scratch · Test Rename"
 same "the topic map keeps the start folder" "$(stored path)" "$START"
 same "the topic map is 0600" "$(stat -f '%Lp' "$SUPPORT2/telegram-topics.json")" "600"
 

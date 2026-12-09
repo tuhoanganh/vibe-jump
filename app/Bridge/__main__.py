@@ -11,6 +11,7 @@ import fcntl
 import os
 import queue
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ import core as core_module
 import service
 import store
 import telegram
+import topics
 from model import Cursor, MetaSeen, PaneId, PanesSeen, Update
 from spool import SpoolReader
 
@@ -52,6 +54,20 @@ def _tick_seconds() -> float:
     except ValueError:
         value = DEFAULT_TICK_S
     return min(max(value, 0.2), 3600.0)
+
+
+def _primary_ipv4() -> str:
+    try:
+        address = socket.gethostbyname(socket.gethostname())
+    except OSError:
+        return ""
+    return "" if address.startswith("127.") else address
+
+
+def _display_host(label: str) -> str:
+    """The host a topic title shows. The configured address wins; an old config without one falls
+    back to this machine's primary IPv4, then its hostname."""
+    return topics.host_label(label) or _primary_ipv4() or socket.gethostname() or "vm"
 
 
 def _scan_panes() -> tuple[bool, tuple]:
@@ -129,7 +145,7 @@ def run() -> int:
         start = reader.initial()
         saved.spool_inode = start.inode
         saved.spool_offset = start.offset
-    core = core_module.Core.start(saved, store.read_meta(bridge), log)
+    core = core_module.Core.start(saved, store.read_meta(bridge), log, host=_display_host(cfg.host_label))
     if core.dropped:
         log.event("state sessions dropped", count=core.dropped)
 

@@ -25,11 +25,26 @@ TITLE_MAX_CODEPOINTS = 128
 SEPARATOR = " · "
 
 
-def title(path: str, name: str) -> str:
-    budget = TITLE_MAX_CODEPOINTS - len(SEPARATOR) - len(name)
-    if not path or budget < 2:
-        return name[:TITLE_MAX_CODEPOINTS]
-    return shorten(path, budget) + SEPARATOR + name
+def host_label(raw: str) -> str:
+    """The display host: the reachable address without a user@ prefix. Empty when none is set."""
+    text = (raw or "").strip()
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    return text
+
+
+def title(host: str, path: str, name: str) -> str:
+    dir = shorten(path)
+    if not dir:
+        return _cut(host + SEPARATOR + name, TITLE_MAX_CODEPOINTS)
+    budget = TITLE_MAX_CODEPOINTS - len(host) - 2 * len(SEPARATOR) - len(name)
+    if budget < 2:
+        return _cut(host + SEPARATOR + name, TITLE_MAX_CODEPOINTS)
+    return host + SEPARATOR + _cut(dir, budget) + SEPARATOR + name
+
+
+def _cut(text: str, limit: int) -> str:
+    return text[:limit]
 
 
 def name(session_id: SessionId, custom: str | None, session_name: str | None) -> str:
@@ -56,19 +71,21 @@ def abbreviate(path: str, home: str) -> str:
     return path
 
 
-def shorten(path: str, budget: int) -> str:
-    if len(path) <= budget:
+def shorten(path: str) -> str:
+    """The short folder a title shows: home and root stay whole, a one-level folder stays exact
+    because it is already short, and a deeper path keeps only its last component."""
+    if not path or path in ("~", "/"):
         return path
-    parts = path.split("/")
-    for head in (2, 1):
-        if len(parts) - head < 2:
-            continue
-        lead = "/".join(parts[:head])
-        for tail in range(len(parts) - head - 1, 0, -1):
-            candidate = lead + "/…/" + "/".join(parts[-tail:])
-            if len(candidate) <= budget:
-                return candidate
-    return "…" + path[-(budget - 1):]
+    if path.startswith("~/"):
+        rest = path[2:]
+    elif path.startswith("/"):
+        rest = path[1:]
+    else:
+        rest = path
+    parts = [part for part in rest.split("/") if part]
+    if len(parts) <= 1:
+        return path
+    return "…/" + parts[-1]
 
 
 def opening(version: str | None, model: str | None, effort: str | None, path: str) -> OpeningView:

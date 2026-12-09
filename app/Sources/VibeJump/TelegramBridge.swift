@@ -213,11 +213,14 @@ enum TelegramTopicStyle {
 enum TopicNaming {
     static let limit = 128
     static let separator = " · "
+    static let localHost = "Local"
 
-    static func title(path: String, name: String) -> String {
-        let budget = limit - count(separator) - count(name)
-        guard !path.isEmpty, budget >= 2 else { return cut(name, to: limit) }
-        return shorten(path, to: budget) + separator + name
+    static func title(host: String, path: String, name: String) -> String {
+        let dir = shorten(path)
+        guard !dir.isEmpty else { return cut(host + separator + name, to: limit) }
+        let budget = limit - count(host) - 2 * count(separator) - count(name)
+        guard budget >= 2 else { return cut(host + separator + name, to: limit) }
+        return host + separator + cut(dir, to: budget) + separator + name
     }
 
     static func name(sessionId: String, custom: String?, sessionName: String?) -> String {
@@ -237,17 +240,17 @@ enum TopicNaming {
         return path
     }
 
-    static func shorten(_ path: String, to budget: Int) -> String {
-        guard count(path) > budget else { return path }
-        let parts = path.components(separatedBy: "/")
-        for head in [2, 1] where parts.count - head >= 2 {
-            let lead = parts.prefix(head).joined(separator: "/")
-            for tail in stride(from: parts.count - head - 1, through: 1, by: -1) {
-                let candidate = lead + "/…/" + parts.suffix(tail).joined(separator: "/")
-                if count(candidate) <= budget { return candidate }
-            }
-        }
-        return "…" + String(String.UnicodeScalarView(path.unicodeScalars.suffix(budget - 1)))
+    /// The short folder a title shows: home and root stay whole, a one-level folder stays exact
+    /// because it is already short, and a deeper path keeps only its last component.
+    static func shorten(_ path: String) -> String {
+        guard !path.isEmpty, path != "~", path != "/" else { return path }
+        let rest: String
+        if path.hasPrefix("~/") { rest = String(path.dropFirst(2)) }
+        else if path.hasPrefix("/") { rest = String(path.dropFirst(1)) }
+        else { rest = path }
+        let parts = rest.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count > 1, let last = parts.last else { return path }
+        return "…/" + String(last)
     }
 
     static func cut(_ text: String, to limit: Int) -> String {
@@ -524,7 +527,7 @@ final class TelegramBridge {
                                           shown: map[key]?.facts ?? TitleFacts(), cwd: live.cwd)
             let name = TopicNaming.name(sessionId: key.sessionId, custom: custom, sessionName: facts.sessionName)
             let shown = facts.path.map { TopicNaming.abbreviate($0, home: home) } ?? ""
-            var view = TopicView(title: TopicNaming.title(path: shown, name: name), state: state, facts: facts)
+            var view = TopicView(title: TopicNaming.title(host: TopicNaming.localHost, path: shown, name: name), state: state, facts: facts)
             if state.isOpen {
                 view.statusText = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
                                                    readOnly: TopicStatus.readOnly(live), now: clock())

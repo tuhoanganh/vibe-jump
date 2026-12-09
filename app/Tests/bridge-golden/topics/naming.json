@@ -46,90 +46,137 @@
     {
       "custom" : null,
       "home" : "/Users/x",
+      "host" : "Local",
       "path" : "/Users/x/Downloads/ai-artifacts",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "~/Downloads/ai-artifacts · f80bd79a"
+      "title" : "Local · …/ai-artifacts · f80bd79a"
     },
     {
       "custom" : "Mine",
       "home" : "/Users/x",
+      "host" : "Local",
       "path" : "/Users/x",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : "Casual greeting",
-      "title" : "~ · Mine"
+      "title" : "Local · ~ · Mine"
     },
     {
       "custom" : null,
       "home" : "/Users/x",
+      "host" : "Local",
       "path" : "/Users/xavier/proj",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : "Casual greeting",
-      "title" : "/Users/xavier/proj · Casual greeting"
+      "title" : "Local · …/proj · Casual greeting"
     },
     {
       "custom" : "  ",
       "home" : "/Users/x/",
+      "host" : "Local",
       "path" : "/Users/x/proj",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "~/proj · f80bd79a"
+      "title" : "Local · ~/proj · f80bd79a"
     },
     {
       "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/home/juniper/a/b/c/deep/folder",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "~/a/b/c/deep/folder · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      "title" : "10.98.99.100 · …/folder · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
     },
     {
       "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/home/juniper/a/b/c/deep/folder",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "…folder · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      "title" : "10.98.99.100 · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
     },
     {
       "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/private/var/folders/sq/T/vjs19/work/proj",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "/private/…/work/proj · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      "title" : "10.98.99.100 · …/proj · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
     },
     {
       "custom" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/home/juniper/a/b/c/deep/folder",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      "title" : "10.98.99.100 · xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     },
     {
       "custom" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb👨‍👩‍👧‍👦",
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/home/juniper/a/b/c/deep/folder",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "~/a/…/deep/folder · bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb👨‍👩‍👧‍👦"
+      "title" : "10.98.99.100 · …/f · bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb👨‍👩‍👧‍👦"
     },
     {
       "custom" : null,
       "home" : "/home/juniper",
+      "host" : "10.98.99.100",
       "path" : "/home/juniper/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump/Telegram/Bridge/Topics/Naming/Golden",
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : "Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu",
-      "title" : "~/Downloads/…/Topics/Naming/Golden · Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu"
+      "title" : "10.98.99.100 · …/Golden · Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu"
+    },
+    {
+      "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "home" : "/home/juniper",
+      "host" : "Local",
+      "path" : "/home/juniper/Downloads/a/b/dddddddddddddddddddddddddddddd",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "Local · …/ddddddd · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
     },
     {
       "custom" : null,
       "home" : "/home/juniper",
+      "host" : "Local",
+      "path" : "/home/juniper",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "Local · ~ · f80bd79a"
+    },
+    {
+      "custom" : null,
+      "home" : "/home/juniper",
+      "host" : "Local",
+      "path" : "/opt",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "Local · /opt · f80bd79a"
+    },
+    {
+      "custom" : null,
+      "home" : "/home/juniper",
+      "host" : "10.98.99.100",
+      "path" : "/home/juniper/proj",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "10.98.99.100 · ~/proj · f80bd79a"
+    },
+    {
+      "custom" : null,
+      "home" : "/home/juniper",
+      "host" : "Local",
       "path" : null,
       "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
       "session_name" : null,
-      "title" : "f80bd79a"
+      "title" : "Local · f80bd79a"
     }
   ]
 }

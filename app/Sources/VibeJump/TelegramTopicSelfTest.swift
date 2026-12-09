@@ -72,34 +72,47 @@ extension SelfTest {
         check("naming: a folder outside home stays absolute",
               TopicNaming.abbreviate("/private/tmp/scratch", home: home) == "/private/tmp/scratch")
 
-        check("naming: the title is the full start path, then the name",
-              TopicNaming.title(path: "~/Downloads/ai-artifacts", name: "f80bd79a") == "~/Downloads/ai-artifacts · f80bd79a")
+        check("naming: the title is host, the short folder, then the name",
+              TopicNaming.title(host: "Local", path: "~/Downloads/ai-artifacts", name: "f80bd79a") == "Local · …/ai-artifacts · f80bd79a")
+        check("naming: a remote session shows the address the Mac reaches it by",
+              TopicNaming.title(host: "10.98.99.100", path: "~/proj", name: "f80bd79a") == "10.98.99.100 · ~/proj · f80bd79a")
         check("naming: a custom name wins over Claude's session name",
               TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: "Mine", sessionName: "Casual greeting") == "Mine")
         check("naming: Claude's session name wins over the session id",
               TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: nil, sessionName: "Casual greeting") == "Casual greeting")
         check("naming: blank names fall back to the session-id prefix",
               TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: "  ", sessionName: nil) == "f80bd79a")
-        check("naming: a missing path leaves the name alone", TopicNaming.title(path: "", name: "f80bd79a") == "f80bd79a")
+        check("naming: a missing path leaves the host and the name",
+              TopicNaming.title(host: "Local", path: "", name: "f80bd79a") == "Local · f80bd79a")
+
+        check("naming: home, root, and a one-level folder stay exact",
+              TopicNaming.shorten("~") == "~" && TopicNaming.shorten("/") == "/"
+                && TopicNaming.shorten("~/proj") == "~/proj" && TopicNaming.shorten("/opt") == "/opt")
+        check("naming: a deeper folder keeps only its last component",
+              TopicNaming.shorten("~/Downloads/ai-artifacts") == "…/ai-artifacts"
+                && TopicNaming.shorten("/private/var/folders/sq/T/vjs19/work/proj") == "…/proj")
 
         let deep = "~/Downloads/a/b/c/deep/folder"
         let hundred = String(repeating: "n", count: 100)
-        let middle = TopicNaming.title(path: deep, name: hundred)
-        check("naming: a long title drops middle folders and keeps the name",
-              middle == "~/Downloads/…/deep/folder · " + hundred && middle.unicodeScalars.count == 128, middle)
-        let tight = TopicNaming.title(path: deep, name: String(repeating: "n", count: 118))
-        check("naming: a path with no room for a folder pair keeps the tail of the last one",
-              tight == "…folder · " + String(repeating: "n", count: 118), tight)
-        let absolute = TopicNaming.title(path: "/private/var/folders/sq/T/vjs19/work/proj", name: hundred)
-        check("naming: an absolute path keeps its first folder", absolute == "/private/…/work/proj · " + hundred, absolute)
+        let middle = TopicNaming.title(host: "Local", path: deep, name: hundred)
+        check("naming: a title within budget keeps host, folder, and name",
+              middle == "Local · …/folder · " + hundred && middle.unicodeScalars.count == 119, middle)
+        let tight = TopicNaming.title(host: "Local", path: deep, name: String(repeating: "n", count: 118))
+        check("naming: a name with no room for a folder drops the folder",
+              tight == "Local · " + String(repeating: "n", count: 118) && tight.unicodeScalars.count == 126, tight)
+        let longDir = "~/Downloads/a/b/" + String(repeating: "d", count: 30)
+        let dirCut = TopicNaming.title(host: "Local", path: longDir, name: String(repeating: "n", count: 108))
+        check("naming: an over-budget title cuts the folder before the name",
+              dirCut == "Local · …/" + String(repeating: "d", count: 7) + " · " + String(repeating: "n", count: 108)
+                && dirCut.unicodeScalars.count == 128, dirCut)
         let long = String(repeating: "x", count: 200)
-        check("naming: a name too long for any path is cut at 128 code points",
-              TopicNaming.title(path: deep, name: long) == String(repeating: "x", count: 128))
+        check("naming: a name too long for any folder is cut at 128 code points",
+              TopicNaming.title(host: "Local", path: deep, name: long) == "Local · " + String(repeating: "x", count: 120))
         let family = "👨‍👩‍👧‍👦"
         let emojiName = String(repeating: "b", count: 100) + family
-        let emoji = TopicNaming.title(path: deep, name: emojiName)
+        let emoji = TopicNaming.title(host: "10.98.99.100", path: deep, name: emojiName)
         check("naming: the budget counts code points, not characters",
-              emoji == "~/…/c/deep/folder · " + emojiName && emoji.unicodeScalars.count == 127, emoji)
+              emoji == "10.98.99.100 · …/f · " + emojiName && emoji.unicodeScalars.count == 128, emoji)
 
         let shown = TitleFacts(path: "/Users/x/proj", sessionName: "Shown name")
         check("naming: the statusLine's project dir and session name win",
@@ -189,6 +202,16 @@ extension SelfTest {
         check("a reopen in flight is not sent twice",
               TopicPlan.diff(views: [key: renamed], map: closed,
                              inflight: [TopicOpKey(kind: .reopen, topic: key)]).isEmpty)
+
+        let legacyKey = SessionKey(host: SessionKey.local, sessionId: "0123456789abcdef")
+        var legacyMap = TopicMap()
+        legacyMap[legacyKey] = TopicRecord(threadId: 9, title: "/private/tmp/vj-s01-scratch · 01234567", state: .open,
+                                           updatedAt: Date(), statusMessageId: nil)
+        let upgraded = TopicPlan.diff(views: [legacyKey: TopicView(title: "Local · …/vj-s01-scratch · 01234567", state: .open)],
+                                      map: legacyMap, inflight: [])
+        check("a stored old-format title is renamed to the host-and-folder format",
+              upgraded == [.rename(legacyKey, threadId: 9, title: "Local · …/vj-s01-scratch · 01234567", facts: TitleFacts())],
+              "\(upgraded)")
     }
 
     private static func checkTopicPersistence() {
@@ -226,7 +249,7 @@ extension SelfTest {
         let creates = recorder.take()
         let scratch = TitleFacts(path: "/private/tmp/vj-s01-scratch", sessionName: nil)
         check("a SessionStart plans one create",
-              creates == [.create(key, title: "/private/tmp/vj-s01-scratch · 33f2544e", facts: scratch,
+              creates == [.create(key, title: "Local · …/vj-s01-scratch · 33f2544e", facts: scratch,
                                   iconColor: TelegramTopicStyle.macIconColor)],
               "\(creates)")
         check("the create is not logged before it is confirmed", log.all.isEmpty)
@@ -278,11 +301,11 @@ extension SelfTest {
         bridge.handle(.names)
         let renames = recorder.take()
         check("a panel rename plans one rename",
-              renames == [.rename(key, threadId: 42, title: "/private/tmp/vj-s01-scratch · Renamed", facts: scratch)],
+              renames == [.rename(key, threadId: 42, title: "Local · …/vj-s01-scratch · Renamed", facts: scratch)],
               "\(renames)")
         bridge.finish(renames.first!, .ok(TelegramReply()))
         check("a rename updates the map and the log",
-              bridge.map[key]?.title == "/private/tmp/vj-s01-scratch · Renamed" && log.all.last == "tg topic rename 33f2544e thread=42")
+              bridge.map[key]?.title == "Local · …/vj-s01-scratch · Renamed" && log.all.last == "tg topic rename 33f2544e thread=42")
 
         hook(store, sid, cwd: "/private/tmp/vj-s01-scratch", kind: .sessionEnd(reason: "prompt_input_exit"))
         bridge.handle(.live)
@@ -538,12 +561,12 @@ extension SelfTest {
         bridge.finish(failEdit.first!, .failed(description: "Bad Request: message to edit not found"))
         let probes = recorder.take()
         check("status bridge: a failed edit plans a probe on the topic, not a send",
-              probes == [.probeTopic(key, threadId: 55, title: "/tmp/status · 44f2544e")], "\(probes)")
+              probes == [.probeTopic(key, threadId: 55, title: "Local · …/status · 44f2544e")], "\(probes)")
         let probeCalls = probes.first?.calls(chatId: -100) ?? []
         check("status bridge: the probe edits the topic to its own stored title",
               probeCalls.map(\.method) == ["editForumTopic"]
                 && number(fields(probeCalls[0])["message_thread_id"]) == 55
-                && fields(probeCalls[0])["name"] as? String == "/tmp/status · 44f2544e",
+                && fields(probeCalls[0])["name"] as? String == "Local · …/status · 44f2544e",
               "\(probeCalls.map(\.method))")
         check("status bridge: no status message is sent while the probe is out",
               probes.allSatisfy { $0.kind != .status }, "\(probes)")
@@ -571,7 +594,7 @@ extension SelfTest {
         bridge.finish(secondEdit.first!, .failed(description: "Bad Request: message to edit not found"))
         let secondProbe = recorder.take()
         check("status bridge: a second failed edit still probes the topic",
-              secondProbe == [.probeTopic(key, threadId: 55, title: "/tmp/status · 44f2544e")], "\(secondProbe)")
+              secondProbe == [.probeTopic(key, threadId: 55, title: "Local · …/status · 44f2544e")], "\(secondProbe)")
         bridge.finish(secondProbe.first!, .notModified)
         check("status bridge: a second failed edit does not re-post", recorder.take().isEmpty)
         check("status bridge: a second failed edit logs the failure", log.all.last == "tg status failed 44f2544e")
@@ -618,7 +641,7 @@ extension SelfTest {
         bridge.finish(edit.first!, .failed(description: "Bad Request: message to edit not found"))
         let probes = recorder.take()
         check("probe gone: the failed edit plans one probe and no send",
-              probes == [.probeTopic(key, threadId: 304, title: "/tmp/probe · f80bd79a")], "\(probes)")
+              probes == [.probeTopic(key, threadId: 304, title: "Local · …/probe · f80bd79a")], "\(probes)")
 
         bridge.finish(probes.first!, .threadGone)
         check("probe gone: the probe is logged before the drop",
@@ -860,7 +883,7 @@ extension SelfTest {
         bridge.handle(.live)
         let create = recorder.take()
         check("opening bridge: a SessionStart creates the topic under its start path",
-              create == [.create(key, title: "~/Downloads/ai-artifacts · f80bd79a",
+              create == [.create(key, title: "Local · …/ai-artifacts · f80bd79a",
                                  facts: TitleFacts(path: "/Users/x/Downloads/ai-artifacts", sessionName: nil),
                                  iconColor: TelegramTopicStyle.macIconColor)], "\(create)")
         bridge.finish(create.first!, .ok(TelegramReply(threadId: 70)))
@@ -899,7 +922,7 @@ extension SelfTest {
         let named = recorder.take().filter { $0.kind == .rename }
         let namedFacts = TitleFacts(path: "/Users/x/Downloads/ai-artifacts", sessionName: "Casual greeting")
         check("opening bridge: Claude's session name renames the topic once",
-              named == [.rename(key, threadId: 70, title: "~/Downloads/ai-artifacts · Casual greeting", facts: namedFacts)],
+              named == [.rename(key, threadId: 70, title: "Local · …/ai-artifacts · Casual greeting", facts: namedFacts)],
               "\(named)")
         named.forEach { bridge.finish($0, .ok(TelegramReply())) }
         _ = recorder.take()
@@ -936,11 +959,11 @@ extension SelfTest {
               store.agents["interactive-0001"]?.name == "listed-interactive"
                 && store.agents["0badf00d-aaaa-bbbb-cccc-000000000001"]?.name == "nightly-sweep")
         check("listed names: an interactive session's listed name is not its title",
-              views[SessionKey(host: SessionKey.local, sessionId: "interactive-0001")]?.title == "/work/inter · interact",
+              views[SessionKey(host: SessionKey.local, sessionId: "interactive-0001")]?.title == "Local · …/inter · interact",
               "\(String(describing: views[SessionKey(host: SessionKey.local, sessionId: "interactive-0001")]?.title))")
         check("listed names: a background session's listed name is not its title either",
               views[SessionKey(host: SessionKey.local, sessionId: "0badf00d-aaaa-bbbb-cccc-000000000001")]?.title
-                == "/work/bg-one · 0badf00d")
+                == "Local · …/bg-one · 0badf00d")
     }
 
     private struct NotifyCall: Equatable {

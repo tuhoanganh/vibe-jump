@@ -154,7 +154,7 @@ hook "$PANE" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID\",\"tr
 
 ck "SessionStart creates the topic" wait_for "[ -n \"\$(Q created)\" ]"
 T1="$(Q created | awk '{print $1}')"
-ck "the topic is named <start path with ~> · <sid8>" [ "$(Q name createForumTopic)" = "~/vjprobe-test · 41503308" ]
+ck "the topic is named host, folder, and sid8" [ "$(Q name createForumTopic)" = "vj-test · ~/vjprobe-test · 41503308" ]
 ck "the status message is pinned" wait_for "[ \"\$(Q has pinChatMessage)\" = yes ]"
 ck "SessionStart creates, then sends the opening, then the status, then pins the status" [ "$(Q order $T1)" = yes ]
 OPENING="$(Q sends $T1 | awk '{print $1}')"
@@ -203,7 +203,7 @@ PANE2="$(pane_of vjprobe-dead)"
 hook "$PANE2" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID2\",\"transcript_path\":\"$T/t2.jsonl\",\"cwd\":\"$SCRATCH2\",\"source\":\"startup\"}"
 ck "a second session creates its own topic" wait_for "[ \"\$(Q count createForumTopic)\" -ge 2 ]"
 T2="$(Q created | awk '{print $2}')"
-ck "the second topic is named for its start path and sid8" [ "$(Q last-create-name)" = "~/vjprobe-dead · 51503308" ]
+ck "the second topic is named for its host, start path, and sid8" [ "$(Q last-create-name)" = "vj-test · ~/vjprobe-dead · 51503308" ]
 tmux kill-session -t '=vjprobe-dead'
 ck "a dead pane closes its topic on the next tick" wait_dead "[ \"\$(Q thread-op closeForumTopic $T2)\" = yes ]"
 

@@ -718,20 +718,32 @@ def _check_title() -> None:
     _eq(topics.abbreviate("/Users/x/Downloads/ai-artifacts", home), "~/Downloads/ai-artifacts")
     _eq(topics.abbreviate("/Users/xavier/proj", home), "/Users/xavier/proj")
     _eq(topics.abbreviate("/Users/x/proj", "/Users/x/"), "~/proj")
-    _eq(topics.title("~/Downloads/ai-artifacts", "f80bd79a"), "~/Downloads/ai-artifacts · f80bd79a")
+    _eq(topics.host_label("juniper@10.98.99.100"), "10.98.99.100")
+    _eq(topics.host_label("10.98.99.100"), "10.98.99.100")
+    _eq(topics.host_label("  "), "")
     sid = model.SessionId("f80bd79a-5dc6")
     _eq(topics.name(sid, "Mine", "Casual greeting"), "Mine")
     _eq(topics.name(sid, None, "Casual greeting"), "Casual greeting")
     _eq(topics.name(sid, "  ", None), "f80bd79a")
-    _eq(topics.title("", "f80bd79a"), "f80bd79a")
+    _eq(topics.shorten("/opt"), "/opt")
+    _eq(topics.shorten("~/proj"), "~/proj")
+    _eq(topics.shorten("~"), "~")
+    _eq(topics.shorten("/"), "/")
+    _eq(topics.shorten("~/Downloads/ai-artifacts"), "…/ai-artifacts")
+    _eq(topics.shorten("/private/var/folders/sq/T/vjs19/work/proj"), "…/proj")
+    _eq(topics.title("Local", "~/Downloads/ai-artifacts", "f80bd79a"), "Local · …/ai-artifacts · f80bd79a")
+    _eq(topics.title("10.98.99.100", "~/proj", "f80bd79a"), "10.98.99.100 · ~/proj · f80bd79a")
+    _eq(topics.title("Local", "", "f80bd79a"), "Local · f80bd79a")
     deep = "~/Downloads/a/b/c/deep/folder"
-    _eq(topics.title(deep, "n" * 100), "~/Downloads/…/deep/folder · " + "n" * 100)
-    _eq(topics.title(deep, "n" * 118), "…folder · " + "n" * 118)
-    _eq(topics.title("/private/var/folders/sq/T/vjs19/work/proj", "n" * 100), "/private/…/work/proj · " + "n" * 100)
-    _eq(topics.title(deep, "x" * 200), "x" * 128)
+    _eq(topics.title("Local", deep, "n" * 100), "Local · …/folder · " + "n" * 100)
+    tight = topics.title("Local", deep, "n" * 118)
+    _eq((tight, len(tight)), ("Local · " + "n" * 118, 126))
+    long_dir = "~/Downloads/a/b/" + "d" * 30
+    _eq(topics.title("Local", long_dir, "n" * 108), "Local · …/" + "d" * 7 + " · " + "n" * 108)
+    _eq(topics.title("Local", deep, "x" * 200), "Local · " + "x" * 120)
     emoji_name = "b" * 100 + "👨‍👩‍👧‍👦"
-    emoji = topics.title(deep, emoji_name)
-    _eq((emoji, len(emoji)), ("~/…/c/deep/folder · " + emoji_name, 127))
+    emoji = topics.title("10.98.99.100", deep, emoji_name)
+    _eq((emoji, len(emoji)), ("10.98.99.100 · …/f · " + emoji_name, 128))
     shown = model.TitleFacts("/Users/x/proj", "Shown name")
     _eq(topics.facts("/Users/x/start", "Live name", shown, "/Users/x/start/sub"),
         model.TitleFacts("/Users/x/start", "Live name"))
@@ -810,6 +822,10 @@ def _check_diff() -> None:
     renamed = model.TopicRecord(42, "old", 5, "starting")
     _eq(topics.diff({sid: view_open}, {sid: renamed}, frozenset()),
         [model.RenameTopic(sid, 42, "proj · kubespray")])
+    legacy = model.TopicRecord(9, "/private/tmp/vj-s01-scratch · 01234567", 5, "starting")
+    upgraded = model.TopicView(sid, "Local · …/vj-s01-scratch · 01234567", None, "starting")
+    _eq(topics.diff({sid: upgraded}, {sid: legacy}, frozenset()),
+        [model.RenameTopic(sid, 9, "Local · …/vj-s01-scratch · 01234567")])
     _eq(topics.diff({sid: view_arch}, {sid: settled}, frozenset()),
         [model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)])
     archived = model.TopicRecord(42, "proj · kubespray", 5, "starting", model.CloseReason.ARCHIVED)
@@ -877,7 +893,7 @@ def _check_core_create(tmp: Path) -> None:
     effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
     _eq([type(op) for op in effects.ops], [model.CreateTopic])
     create = effects.ops[0]
-    _eq(create.title, "~/proj · 41503308")
+    _eq(create.title, "Local · ~/proj · 41503308")
     effects = core.handle([_accept(create, thread=42)], 1000.0)
     _eq(effects.ops, (model.PostOpening(model.SessionId(SID), 42, "Claude Code\n~/proj", False),))
     effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
@@ -934,11 +950,11 @@ def _check_core_notify(tmp: Path) -> None:
     rename = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
     calls = telegram.calls_for(rename, CHAT)
     _eq([call[0] for call in calls], ["editForumTopic"])
-    _eq(calls[0][1]["name"], "~/proj · kubespray")
+    _eq(calls[0][1]["name"], "Local · ~/proj · kubespray")
     _accept_all(core, effects, 1000.0)
     effects = core.handle([_batch([_notify(SID, rename="")])], 1000.0)
     cleared = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
-    _eq(cleared.title, "~/proj · 41503308")
+    _eq(cleared.title, "Local · ~/proj · 41503308")
     _accept_all(core, effects, 1000.0)
     effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
     close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
@@ -1030,7 +1046,7 @@ def _check_core_opening(tmp: Path) -> None:
 
     effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1", cwd=start)])], 1000.0)
     create = effects.ops[0]
-    _eq(create, model.CreateTopic(sid, "~/proj · 41503308", model.TitleFacts(start, None)))
+    _eq(create, model.CreateTopic(sid, "Local · ~/proj · 41503308", model.TitleFacts(start, None)))
     effects = core.handle([_accept(create, thread=42)], 1000.0)
     _eq([type(op) for op in effects.ops], [model.PostOpening])
     effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
@@ -1053,7 +1069,7 @@ def _check_core_opening(tmp: Path) -> None:
 
     effects = core.handle([meta("Opus 5.5", "Casual greeting")], 1000.0)
     renames = [op for op in effects.ops if isinstance(op, model.RenameTopic)]
-    _eq(renames, [model.RenameTopic(sid, 42, "~/proj · Casual greeting", model.TitleFacts(start, "Casual greeting"))])
+    _eq(renames, [model.RenameTopic(sid, 42, "Local · ~/proj · Casual greeting", model.TitleFacts(start, "Casual greeting"))])
     _accept_all(core, effects, 1000.0)
 
     path = tmp / "opening-state.json"
@@ -1079,7 +1095,7 @@ def _check_golden_topics(root: Path) -> tuple[int, int]:
                 cases += 1
                 shown = topics.abbreviate(case["path"], case["home"]) if case["path"] else ""
                 name = topics.name(model.SessionId(case["session_id"]), case["custom"], case["session_name"])
-                _eq(topics.title(shown, name), case["title"])
+                _eq(topics.title(case["host"], shown, name), case["title"])
             for case in document["openings"]:
                 cases += 1
                 _eq(topics.opening(case["version"], case["model"], case["effort"], case["path"]),
@@ -1134,7 +1150,7 @@ def _check_core_probe(tmp: Path) -> None:
     probes = [op for op in effects.ops if isinstance(op, model.ProbeTopic)]
     _eq(len(probes), 1)
     probe = probes[0]
-    _eq((probe.thread, probe.title, probe.text), (42, "~/proj · 41503308", edit.text))
+    _eq((probe.thread, probe.title, probe.text), (42, "Local · ~/proj · 41503308", edit.text))
     _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
 
     effects = core.handle([model.OpResult(probe, model.NotModified(), None)], 1000.0)
@@ -1509,7 +1525,7 @@ def main(argv: list[str]) -> int:
             ("the state codec round-trips redacted Live", _check_state_codec),
             ("core counts poison, skipped, and advances the cursor", lambda: _check_core(tmp)),
             ("read_meta accepts valid files, caps text, and drops bad paths", lambda: _check_meta(tmp)),
-            ("a title is the start path and name, shortened in the middle to 128 code points", _check_title),
+            ("a title is the host, the short folder, and name, cut to 128 code points", _check_title),
             ("the opening lists version, model with effort, and the start path", _check_opening_text),
             ("an owed opening goes before the status and fills once", _check_opening_diff),
             ("status text carries state, model, usage, counts, and read-only", _check_status_text),

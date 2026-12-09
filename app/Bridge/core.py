@@ -78,9 +78,10 @@ class Effects:
 
 class Core:
     def __init__(self, saved: store.Saved, metas: dict | None = None, log=None,
-                 home: str | None = None) -> None:
+                 home: str | None = None, host: str = "Local") -> None:
         self._logger = log
         self.home = home if home is not None else os.path.expanduser("~")
+        self.host = host
         self.sessions: dict[SessionId, Session] = {}
         self.topics: dict[SessionId, TopicRecord] = {}
         self.notes: dict[int, Note] = {}
@@ -105,8 +106,8 @@ class Core:
 
     @classmethod
     def start(cls, saved: store.Saved, metas: dict | None = None, log=None,
-              home: str | None = None) -> "Core":
-        return cls(saved, metas, log, home)
+              home: str | None = None, host: str = "Local") -> "Core":
+        return cls(saved, metas, log, home, host)
 
     def _restore(self, saved: store.Saved) -> None:
         for raw_sid, obj in saved.sessions.items():
@@ -522,7 +523,7 @@ class Core:
             text = topics.status_text(session.live, meta, session.pane is None, now)
             opening = topics.opening(meta.version if meta else None, meta.model if meta else None,
                                      meta.effort if meta else None, shown)
-            views[session_id] = TopicView(session_id, topics.title(shown, name), closed, text, facts, opening)
+            views[session_id] = TopicView(session_id, topics.title(self.host, shown, name), closed, text, facts, opening)
         return views
 
     def _reconcile(self, now: float) -> list[TopicOp]:
