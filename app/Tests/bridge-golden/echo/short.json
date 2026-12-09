@@ -1,0 +1,6 @@
+{
+  "parts" : [
+    "<b>Your prompt</b>\n<blockquote expandable>hello</blockquote>"
+  ],
+  "prompt" : "hello"
+}

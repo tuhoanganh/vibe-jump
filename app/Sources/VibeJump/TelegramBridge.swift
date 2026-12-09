@@ -611,8 +611,12 @@ final class TelegramBridge {
                 return
             }
             // The echo shares the reply priority so a reply enqueued later cannot overtake it.
-            posts = [MessagePost(parts: ["🧑 " + text], silent: true, html: false,
-                                 priority: .reply, sequence: nextSequence())]
+            let echo = PromptEchoes.htmlParts(text)
+            for start in stride(from: 0, to: echo.count, by: Self.partsPerOp) {
+                posts.append(MessagePost(parts: Array(echo[start..<min(start + Self.partsPerOp, echo.count)]),
+                                         silent: true, html: true, priority: .reply,
+                                         sequence: nextSequence()))
+            }
         case .notification(_, let type):
             let line: String?
             switch type {

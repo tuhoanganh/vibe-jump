@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ from model import (
     Config,
     Conflict,
     CreateTopic,
+    DeleteStray,
     Drop,
     DropReason,
     EditOpening,
@@ -32,6 +34,7 @@ from model import (
     OpResult,
     Pin,
     Pinned,
+    PostMessage,
     PostOpening,
     PostStatus,
     Press,
@@ -125,9 +128,9 @@ class BotApi:
                     description = "refused"
                 return Refused(self._redact(description)), None
             result = parsed.get("result")
-            misrouted = misrouted_thread(params, result)
-            if misrouted is not None:
-                return ThreadGone(misrouted), result
+            misroute = misroute_of(params, result)
+            if misroute is not None:
+                return ThreadGone(misroute[0], misroute[1]), result
             thread = result.get("message_thread_id") if isinstance(result, dict) else None
             message_id = result.get("message_id") if isinstance(result, dict) else None
             return Ok(thread, message_id), result
@@ -135,8 +138,8 @@ class BotApi:
             return NetworkDown(), None
 
 
-def misrouted_thread(params: dict, result: object) -> int | None:
-    """The topic a send asked for when Telegram returned a message outside it.
+def misroute_of(params: dict, result: object) -> tuple[int, int] | None:
+    """The requested topic and the stray message id when Telegram returned a message outside it.
 
     A send that carried message_thread_id N must come back as a message in topic N with
     is_topic_message true. A message with no thread id, a different one, or no is_topic_message
@@ -151,7 +154,7 @@ def misrouted_thread(params: dict, result: object) -> int | None:
     if isinstance(message_id, bool) or not isinstance(message_id, int):
         return None
     if result.get("message_thread_id") != sent_to or result.get("is_topic_message") is not True:
-        return sent_to
+        return (sent_to, message_id)
     return None
 
 
@@ -316,11 +319,13 @@ class Outbox:
     a settled op. A repeat could only come from core, not from this queue.
     """
     pending: dict[tuple, Pending] = field(default_factory=dict)
-    sent_at: deque = field(default_factory=lambda: deque(maxlen=BUDGET_OPS))
+    sent_at: deque = field(default_factory=deque)
     status_at: dict[int, float] = field(default_factory=dict)
     paused_until: float = 0.0
     last_call: float | None = None
     seq: int = 0
+    # A test bridge may widen the window: its stub does not rate-limit. Production keeps 20.
+    budget: int = BUDGET_OPS
 
     def put(self, op: TopicOp, now: float) -> None:
         self.seq += 1
@@ -338,23 +343,31 @@ class Outbox:
         if self.last_call is not None and self.last_call + MIN_GAP_S > now:
             return None, self.last_call + MIN_GAP_S - now
         blocked: float | None = None
+        # An op waiting on backoff or budget holds the later ops of its tier, so a tier stays FIFO.
+        held_tiers: set[Priority] = set()
         ordered = sorted(self.pending.items(), key=lambda item: (topics.priority(item[1].op), item[1].seq))
         for key, entry in ordered:
+            tier = topics.priority(entry.op)
+            if tier in held_tiers:
+                continue
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
+                held_tiers.add(tier)
                 continue
             topic = topics.status_topic(entry.op)
             if topic is not None and topic in self.status_at:
                 floor = self.status_at[topic] + STATUS_FLOOR_S
                 if floor > now:
                     blocked = _earlier(blocked, floor)
+                    held_tiers.add(tier)
                     continue
             calls = topics.cost(entry.op)
-            cap = BUDGET_OPS if topics.priority(entry.op) == Priority.ASK else BUDGET_OPS - ASK_RESERVE
+            cap = self.budget if tier == Priority.ASK else self.budget - ASK_RESERVE
             if len(self.sent_at) + calls > cap:
                 needed = len(self.sent_at) + calls - cap
                 if needed > 0 and len(self.sent_at) >= needed:
                     blocked = _earlier(blocked, self.sent_at[needed - 1] + BUDGET_WINDOW_S)
+                held_tiers.add(tier)
                 continue
             del self.pending[key]
             return entry, 0.0
@@ -446,6 +459,18 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
         if op.thread is not None:
             params["message_thread_id"] = op.thread
         return (("sendMessage", params),)
+    if isinstance(op, PostMessage):
+        calls = []
+        for part in op.post.parts:
+            params = {"chat_id": chat_id, "message_thread_id": op.thread, "text": part}
+            if op.post.silent:
+                params["disable_notification"] = True
+            if op.post.html:
+                params["parse_mode"] = "HTML"
+            calls.append(("sendMessage", params))
+        return tuple(calls)
+    if isinstance(op, DeleteStray):
+        return (("deleteMessage", {"chat_id": op.chat_id, "message_id": op.message_id}),)
     if isinstance(op, AnswerPress):
         return (("answerCallbackQuery", {"callback_query_id": op.callback_id, "text": op.text}),)
     raise TypeError("unknown topic op")
@@ -458,13 +483,13 @@ class Sender:
     """
 
     def __init__(self, api: BotApi, cfg: Config, ops: "queue.Queue", inbox: "queue.Queue",
-                 log=None) -> None:
+                 log=None, budget: int | None = None) -> None:
         self._api = api
         self._cfg = cfg
         self._ops = ops
         self._inbox = inbox
         self._log = log
-        self._outbox = Outbox()
+        self._outbox = Outbox(budget=budget if budget and budget > 0 else BUDGET_OPS)
 
     def run(self) -> None:
         while True:
@@ -491,6 +516,8 @@ class Sender:
 
     def _deliver(self, entry: Pending) -> OpResult | None:
         op = entry.op
+        if isinstance(op, DeleteStray):
+            return self._deliver_stray(entry)
         status_topic = topics.status_topic(op)
         while True:
             calls = calls_for(op, self._cfg.chat_id, entry.reply, self._cfg.icon_color)
@@ -523,15 +550,59 @@ class Sender:
                 return OpResult(op, result, entry.reply)
             if isinstance(result, ThreadGone):
                 self._outbox.succeeded(entry)
+                if result.misrouted is not None and result.message_id is not None:
+                    # Telegram accepted the send into General. Count the call, then delete the stray
+                    # ahead of the recreate at the same leading tier, since it was queued first.
+                    self._outbox.record_call(now, status_topic)
+                    self._outbox.put(DeleteStray(self._cfg.chat_id, result.message_id, op_sid8(op)), now)
                 self._event(f"tg {method} thread-gone")
                 return OpResult(op, result, entry.reply)
             self._outbox.succeeded(entry)
             self._event(f"tg {method} failed")
             return OpResult(op, result, entry.reply)
 
+    def _deliver_stray(self, entry: Pending) -> None:
+        """One deleteMessage for a stray Telegram accepted into General. A refusal is logged and the
+        stray stays; a 429 or a network failure is retried."""
+        op = entry.op
+        result, _ = self._api.call("deleteMessage",
+                                   {"chat_id": op.chat_id, "message_id": op.message_id}, SEND_TIMEOUT_S)
+        now = time.time()
+        if isinstance(result, Ok):
+            self._outbox.record_call(now, None)
+            self._outbox.succeeded(entry)
+            self._event(f"tg stray deleted {op.sid8} message={op.message_id}")
+            return None
+        if isinstance(result, RetryAfter):
+            self._outbox.pause(now + result.seconds)
+            self._outbox.requeue(entry, now, 0, entry.attempts)
+            self._event("tg deleteMessage retry-after")
+            return None
+        if isinstance(result, (NetworkDown, Conflict)):
+            attempts = entry.attempts + 1
+            self._outbox.requeue(entry, now + _retry_delay(attempts), 0, attempts)
+            self._event("tg deleteMessage unreachable")
+            return None
+        self._outbox.succeeded(entry)
+        reason = "gone" if isinstance(result, ThreadGone) else "refused"
+        self._event(f"tg stray delete failed {op.sid8} reason={reason}")
+        return None
+
     def _event(self, name: str) -> None:
         if self._log is not None:
             self._log.event(name)
+
+
+_SID8_RE = re.compile(r"[A-Za-z0-9]{1,8}")
+
+
+def op_sid8(op: TopicOp) -> str:
+    """The session prefix a log line names, or `-` for an op with no session."""
+    raw = getattr(op, "session_id", None)
+    if isinstance(raw, str) and raw:
+        prefix = raw[:8]
+        return prefix if _SID8_RE.fullmatch(prefix) else "unknown"
+    return "-"
 
 
 class Poller:

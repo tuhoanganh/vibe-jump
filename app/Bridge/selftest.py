@@ -17,6 +17,7 @@ import queue
 import tempfile
 from pathlib import Path
 
+import conversation
 import core as core_module
 import model
 import reducer
@@ -1174,14 +1175,14 @@ def _check_core_probe(tmp: Path) -> None:
 
 def _check_misroute() -> None:
     params = {"message_thread_id": 92}
-    _eq(telegram.misrouted_thread(params, {"message_id": 302, "text": "x"}), 92)
-    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 91,
-                                           "is_topic_message": True}), 92)
-    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 92,
-                                           "is_topic_message": True}), None)
-    _eq(telegram.misrouted_thread({"message_id": 1}, {"message_id": 302}), None)
-    _eq(telegram.misrouted_thread(params, True), None)
-    _eq(telegram.misrouted_thread(params, {"message_thread_id": 92}), None)
+    _eq(telegram.misroute_of(params, {"message_id": 302, "text": "x"}), (92, 302))
+    _eq(telegram.misroute_of(params, {"message_id": 302, "message_thread_id": 91,
+                                      "is_topic_message": True}), (92, 302))
+    _eq(telegram.misroute_of(params, {"message_id": 302, "message_thread_id": 92,
+                                      "is_topic_message": True}), None)
+    _eq(telegram.misroute_of({"message_id": 1}, {"message_id": 302}), None)
+    _eq(telegram.misroute_of(params, True), None)
+    _eq(telegram.misroute_of(params, {"message_thread_id": 92}), None)
 
 
 def _check_core_misroute(tmp: Path) -> None:
@@ -1197,6 +1198,316 @@ def _check_core_misroute(tmp: Path) -> None:
     fields = next(f for name, f in log.events if name == "tg topic misrouted")
     _eq(fields, {"sid": SID[:8], "thread": edit.thread})
     _eq(model.SessionId(SID) in core.topics, False)
+
+
+def _messages(effects) -> list:
+    return [op for op in effects.ops if isinstance(op, model.PostMessage)]
+
+
+def _names(log) -> list[str]:
+    return [name for name, _ in log.events]
+
+
+def _check_core_reply_and_echo(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    sid = model.SessionId(SID)
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hello")])], 1000.0)
+    messages = _messages(effects)
+    _eq(len(messages), 1)
+    echo = messages[0]
+    _eq((echo.thread, echo.post.parts, echo.post.silent, echo.post.html, echo.post.priority),
+        (42, tuple(conversation.echo_parts("hello")), True, True, model.Priority.REPLY))
+    core.handle([_accept(echo)], 1000.0)
+
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="**PONG-A**")])],
+                          1000.0)
+    messages = _messages(effects)
+    _eq(len(messages), 1)
+    reply = messages[0]
+    _eq((reply.thread, reply.post.parts, reply.post.silent, reply.post.html, reply.post.priority),
+        (42, ("<b>PONG-A</b>",), False, True, model.Priority.REPLY))
+    core.handle([_accept(reply)], 1000.0)
+
+    names = _names(log)
+    _eq("tg message post 41503308 thread=42 parts=1 silent" in names, True)
+    _eq("tg message post 41503308 thread=42 parts=1" in names, True)
+    if any("PONG-A" in repr(fields) for _, fields in log.events) or "PONG-A" in " ".join(names):
+        raise AssertionError("reply text reached the log")
+    if "hello" in " ".join(names):
+        raise AssertionError("prompt text reached the log")
+
+    # A repeated Stop at done posts nothing.
+    _eq(_messages(core.handle([_batch([_hook("Stop", SID, pane="%1",
+                                              last_assistant_message="**PONG-A**")])], 1000.0)), [])
+
+
+def _check_core_one_liners(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+
+    def feed(kind: str, **fields):
+        effects = core.handle([_batch([_hook(kind, SID, pane="%1", **fields)])], 1000.0)
+        messages = _messages(effects)
+        for message in messages:
+            core.handle([_accept(message)], 1000.0)
+        return messages
+
+    idle = feed("Notification", notification_type="idle_prompt", message="Claude is waiting")
+    _eq([(m.post.parts, m.post.silent, m.post.html, m.post.priority) for m in idle],
+        [(("⏳ Waiting for your input",), False, False, model.Priority.NOTICE)])
+    permission = feed("Notification", notification_type="permission_prompt", message="needs permission")
+    _eq([m.post.parts for m in permission], [("🔐 Waiting for permission",)])
+    _eq(feed("Notification", notification_type="other", message="x"), [])
+
+    failure = feed("StopFailure", error="rate_limit")
+    _eq([(m.post.parts, m.post.silent) for m in failure],
+        [(("⚠️ Error: rate_limit",), False)])
+
+    started = feed("PreCompact", trigger="manual")
+    _eq([(m.post.parts, m.post.silent) for m in started],
+        [(("🗜 Compacting the conversation",), True)])
+    # A doubled compaction start has no phase change, so it posts nothing.
+    _eq(feed("PreCompact", trigger="manual"), [])
+    ended = feed("PostCompact", trigger="manual")
+    _eq([(m.post.parts, m.post.silent) for m in ended],
+        [(("✅ Compaction finished",), True)])
+    _eq(feed("PostCompact", trigger="manual"), [])
+
+
+def _check_core_echo_skip(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    sid = model.SessionId(SID)
+
+    core.remember_prompt("hello", sid, 1000.0)
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hello")])], 1000.0)
+    _eq(_messages(effects), [])
+    _eq("tg echo skipped 41503308" in _names(log), True)
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hello")])], 1121.0)
+    _eq([m.post.parts for m in _messages(effects)], [tuple(conversation.echo_parts("hello"))])
+
+    core.remember_prompt("one\ntwo", sid, 2000.0)
+    wrapped = '\n\n<pasted_content id="7b2c">\none\ntwo\n</pasted_content>'
+    _eq(_messages(core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=wrapped)])], 2000.0)), [])
+
+    _eq(_messages(core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1",
+                                              prompt="<system-reminder>injected</system-reminder>")])], 2000.0)), [])
+
+
+def _check_core_messages_wait(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1"),
+                                   _hook("UserPromptSubmit", SID, pane="%1", prompt="early")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.CreateTopic])
+    create = effects.ops[0]
+
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostOpening])
+    _eq(_messages(effects), [])
+
+    opening = effects.ops[0]
+    effects = core.handle([_accept(opening, message_id=499)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostStatus])
+    _eq(_messages(effects), [])
+
+    status = effects.ops[0]
+    effects = core.handle([_accept(status, message_id=500)], 1000.0)
+    messages = _messages(effects)
+    _eq([(m.thread, m.post.parts) for m in messages], [(42, tuple(conversation.echo_parts("early")))])
+
+
+def _check_core_message_closed(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="late")])], 1000.0)
+    _eq(_messages(effects), [])
+    _eq("tg message skipped 41503308 closed" in _names(log), True)
+    _eq(core.messages, {})
+
+
+def _check_core_message_requeue(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    sid = model.SessionId(SID)
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="first")])], 1000.0)
+    echo = _messages(effects)[0]
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="second")])], 1000.0)
+    reply = _messages(effects)[0]
+
+    gone = core.handle([model.OpResult(echo, model.ThreadGone(42, 1006), None)], 1000.0)
+    _eq(sid in core.topics, False)
+    _eq("tg message requeued 41503308" in _names(log), True)
+    _eq(sorted(core.messages), [echo.message, reply.message])
+
+    recreate = next(op for op in gone.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([_accept(recreate, thread=56)], 1000.0)
+    opening = next(op for op in effects.ops if isinstance(op, model.PostOpening))
+    effects = core.handle([_accept(opening, message_id=201)], 1000.0)
+    status = next(op for op in effects.ops if isinstance(op, model.PostStatus))
+    effects = core.handle([_accept(status, message_id=202)], 1000.0)
+
+    resent = _messages(effects)
+    _eq([(m.thread, m.post.parts) for m in resent],
+        [(56, tuple(conversation.echo_parts("first"))), (56, ("second",))])
+    _eq([m.message for m in resent], sorted([echo.message, reply.message]))
+
+    # A gone answer that names the old thread keeps the recreated topic.
+    stale = model.PostMessage(sid, 42, reply.message, reply.post)
+    core.handle([model.OpResult(stale, model.ThreadGone(42, 1007), None)], 1000.0)
+    _eq(core.topics[sid].thread_id, 56)
+
+
+def _check_core_stale_status(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    sid = model.SessionId(SID)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    # Replace the topic before the old status edit fails.
+    gone = core.handle([model.OpResult(edit, model.ThreadGone(42), None)], 1000.0)
+    recreate = next(op for op in gone.ops if isinstance(op, model.CreateTopic))
+    core.handle([_accept(recreate, thread=56)], 1000.0)
+    # An edit of the old thread's status must not probe the topic that replaced it.
+    effects = core.handle([model.OpResult(model.EditStatus(sid, 42, 500, "x"),
+                                          model.Refused("message to edit not found"), None)], 1000.0)
+    _eq(any(isinstance(op, model.ProbeTopic) for op in effects.ops), False)
+    _eq(core.topics[sid].thread_id, 56)
+
+
+def _check_sender_stray(tmp: Path) -> None:
+    post = model.MessagePost(("quoted prompt",), True, False, model.Priority.REPLY)
+    op = model.PostMessage(model.SessionId(SID), 42, 1, post)
+
+    log = _CaptureLog()
+    api = _ScriptedApi([(model.ThreadGone(42, 302), None), (model.Ok(), {"ok": True})])
+    sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue(), log)
+    sender._outbox.put(op, 0.0)
+    entry, _ = sender._outbox.next_due(0.0)
+    result = sender._deliver(entry)
+    _eq(isinstance(result.result, model.ThreadGone), True)
+    _eq((result.result.misrouted, result.result.message_id), (42, 302))
+    strays = [pending.op for pending in sender._outbox.pending.values()
+              if isinstance(pending.op, model.DeleteStray)]
+    _eq(len(strays), 1)
+    _eq((strays[0].chat_id, strays[0].message_id, strays[0].sid8), (CHAT, 302, SID[:8]))
+    _eq(telegram.calls_for(strays[0], CHAT),
+        (("deleteMessage", {"chat_id": CHAT, "message_id": 302}),))
+    _eq(topics.priority(strays[0]), model.Priority.ASK)
+
+    stray_entry = next(iter(sender._outbox.pending.values()))
+    _eq(sender._deliver(stray_entry), None)
+    _eq("tg stray deleted 41503308 message=302" in _names(log), True)
+
+    refused = _CaptureLog()
+    api = _ScriptedApi([(model.Refused("Bad Request: message can't be deleted"), None)])
+    sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue(), refused)
+    sender._outbox.put(model.DeleteStray(CHAT, 303, SID[:8]), 0.0)
+    entry, _ = sender._outbox.next_due(0.0)
+    sender._deliver(entry)
+    _eq("tg stray delete failed 41503308 reason=refused" in _names(refused), True)
+
+
+def _check_outbox_tier_order() -> None:
+    sid = model.SessionId(SID)
+    echo = model.PostMessage(sid, 42, 1, model.MessagePost(("echo",), True, False, model.Priority.REPLY))
+    reply = model.PostMessage(sid, 42, 2, model.MessagePost(("y",), False, True, model.Priority.REPLY))
+    status = model.PostStatus(sid, 42, "done")
+    box = telegram.Outbox()
+    box.put(echo, 0.0)
+    box.put(reply, 0.0)
+    box.put(status, 0.0)
+    order = []
+    at = 0.0
+    for _ in range(3):
+        entry, _ = box.next_due(at)
+        if entry is None:
+            break
+        order.append(entry.op)
+        box.record_call(at, topics.status_topic(entry.op))
+        box.succeeded(entry)
+        at += 1.1
+    _eq(order, [echo, reply, status])
+
+    # A reply waiting on backoff holds the later reply-priority op behind it.
+    box = telegram.Outbox()
+    blocked = model.PostMessage(sid, 42, 1, model.MessagePost(("a",), False, True, model.Priority.REPLY))
+    later = model.PostMessage(sid, 42, 2, model.MessagePost(("b",), False, True, model.Priority.REPLY))
+    ask = model.AnswerPress("cb", "expired")
+    box.put(blocked, 0.0)
+    box.pending[topics.op_key(blocked)].not_before = 50.0
+    box.put(later, 0.0)
+    box.put(ask, 0.0)
+    entry, _ = box.next_due(0.0)
+    _eq(entry.op, ask)
+    entry, wait = box.next_due(0.0)
+    _eq(entry, None)
+    _eq(wait > 0, True)
+    entry, _ = box.next_due(50.0)
+    _eq(entry.op, blocked)
+    entry, _ = box.next_due(51.1)
+    _eq(entry.op, later)
+
+    # A reply larger than the non-ask window spends one slot per part, so the split keeps it fitting.
+    parts = tuple(str(index) for index in range(19))
+    post = model.MessagePost(parts, False, True, model.Priority.REPLY)
+    _eq(topics.cost(model.PostMessage(sid, 42, 3, post)), 19)
+
+
+def _check_echo_parts() -> None:
+    header = "<b>Your prompt</b>\n<blockquote expandable>"
+    _eq(conversation.echo_parts("hello"), [header + "hello</blockquote>"])
+    _eq(conversation.echo_parts("a < b & c\nd"), [header + "a &lt; b &amp; c\nd</blockquote>"])
+    long = conversation.echo_parts("x" * 5000)
+    _eq(len(long), 2)
+    _eq(long[0].startswith(header), True)
+    _eq(long[1].startswith("<blockquote expandable>"), True)
+    _eq(all(part.endswith("</blockquote>") for part in long), True)
+    _eq("<b>" in long[1], False)
+
+
+def _check_golden_echo(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "echo").glob("*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            _eq(conversation.echo_parts(document["prompt"]), document["parts"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden echo {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden echo {path.stem} ({len(document['parts'])} parts)")
+    return passed, failed
+
+
+def _check_golden_conversation(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    samples = root.parent / "hook-samples"
+    for path in sorted((root / "conversation").glob("*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            fixture = json.loads((samples / document["sample"]).read_text(encoding="utf-8"))
+            event = reducer.decode(fixture.get("body", fixture))
+            posts = conversation.posts_for(event)
+            got = [{"parts": list(post.parts), "silent": post.silent, "html": post.html} for post in posts]
+            _eq(got, document["posts"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden conversation {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden conversation {path.stem} ({len(document['posts'])} posts)")
+    return passed, failed
 
 
 def _check_state_topics(tmp: Path) -> None:
@@ -1547,6 +1858,16 @@ def main(argv: list[str]) -> int:
             ("a failed status edit probes the topic before any re-post", lambda: _check_core_probe(tmp)),
             ("a send that lands in General counts as a gone topic", _check_misroute),
             ("a misrouted send logs the topic and drops it", lambda: _check_core_misroute(tmp)),
+            ("a reply, an echo, and one-liners post under the Mac's gates", lambda: _check_core_reply_and_echo(tmp)),
+            ("one-liners cover idle, permission, failure, and compaction", lambda: _check_core_one_liners(tmp)),
+            ("a delivered prompt is not echoed, with a 120 s expiry", lambda: _check_core_echo_skip(tmp)),
+            ("the echo is a header and a quoted, escaped prompt", _check_echo_parts),
+            ("a message waits for the opening and the pinned status", lambda: _check_core_messages_wait(tmp)),
+            ("a message for a closed topic is skipped", lambda: _check_core_message_closed(tmp)),
+            ("a gone message is requeued and resent in order", lambda: _check_core_message_requeue(tmp)),
+            ("a stale status edit does not probe the replacement topic", lambda: _check_core_stale_status(tmp)),
+            ("the Sender deletes a stray General message and logs it", lambda: _check_sender_stray(tmp)),
+            ("the outbox keeps a tier in order behind a held op", _check_outbox_tier_order),
             ("the opening posts once, fills once, and a cd or restart renames nothing", lambda: _check_core_opening(tmp)),
             ("state.json round-trips topics, notes, names, archived, panes", lambda: _check_state_topics(tmp)),
             ("the outbox merges by key and the newest text wins", _check_outbox_merge),
@@ -1568,7 +1889,8 @@ def main(argv: list[str]) -> int:
                 passed += 1
                 print(f"PASS {name}")
     if golden_root is not None:
-        for check in (_check_golden, _check_golden_topics, _check_golden_html):
+        for check in (_check_golden, _check_golden_topics, _check_golden_html, _check_golden_echo,
+                      _check_golden_conversation):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed
             failed += golden_failed

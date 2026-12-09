@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : true,
+      "parts" : [
+        "PONG-B"
+      ],
+      "silent" : false
+    }
+  ],
+  "sample" : "remote-010-Stop.json"
+}

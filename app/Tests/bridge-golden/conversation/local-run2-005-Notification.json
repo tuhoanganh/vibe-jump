@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : false,
+      "parts" : [
+        "⏳ Waiting for your input"
+      ],
+      "silent" : false
+    }
+  ],
+  "sample" : "local-run2-005-Notification.json"
+}

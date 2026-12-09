@@ -71,6 +71,23 @@ extension SelfTest {
         check("echo: remembering prunes the expired entry",
               !echoes.matches("hello world", for: key, at: now.addingTimeInterval(200)))
         check("echo: the pruned set keeps the new entry", echoes.matches("fresh", for: key, at: now.addingTimeInterval(200)))
+
+        let short = PromptEchoes.htmlParts("hello")
+        check("echo html: a short prompt is a header and one quote",
+              short == ["<b>Your prompt</b>\n<blockquote expandable>hello</blockquote>"], "\(short)")
+        let escaped = PromptEchoes.htmlParts("a < b & c\nd")
+        check("echo html: <, &, and a newline are escaped inside the quote",
+              escaped == ["<b>Your prompt</b>\n<blockquote expandable>a &lt; b &amp; c\nd</blockquote>"],
+              "\(escaped)")
+        let long = PromptEchoes.htmlParts(String(repeating: "x", count: 5000))
+        check("echo html: a long prompt splits with the header on the first part only",
+              long.count == 2
+                && long[0].hasPrefix("<b>Your prompt</b>\n<blockquote expandable>")
+                && long[0].hasSuffix("</blockquote>")
+                && long[1].hasPrefix("<blockquote expandable>") && long[1].hasSuffix("</blockquote>")
+                && !long[1].contains("<b>")
+                && long.allSatisfy { balanced($0) && visible($0) <= TelegramHTML.limit },
+              "\(long.map(\.count))")
     }
 
     private static func checkTelegramHookPlumbing() {
@@ -194,17 +211,18 @@ extension SelfTest {
         // Echo before reply, both at reply priority so a status edit cannot overtake them.
         bridge.handle(.telegram(.prompt(key, text: "hello", raw: "hello")))
         let echoOp = recorder.take().first
+        let helloEcho = PromptEchoes.htmlParts("hello")
         check("messages: a prompt posts one silent echo",
               echoOp == .postMessage(key, threadId: 55,
-                                     post: MessagePost(parts: ["🧑 hello"], silent: true, html: false,
+                                     post: MessagePost(parts: helloEcho, silent: true, html: true,
                                                        priority: .reply, sequence: 1)),
               "\(String(describing: echoOp))")
         let echoCalls = echoOp?.calls(chatId: -100) ?? []
         let echoFields = echoCalls.first.flatMap { (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] } ?? [:]
-        check("messages: the echo carries the prompt, silent, plain",
-              echoFields["text"] as? String == "🧑 hello"
+        check("messages: the echo quotes the prompt behind a header, silent, HTML",
+              echoFields["text"] as? String == "<b>Your prompt</b>\n<blockquote expandable>hello</blockquote>"
                 && echoFields["disable_notification"] as? Bool == true
-                && echoFields["parse_mode"] == nil
+                && echoFields["parse_mode"] as? String == "HTML"
                 && (echoFields["message_thread_id"] as? NSNumber)?.intValue == 55,
               "\(echoFields)")
         if let echoOp { bridge.finish(echoOp, .ok(TelegramReply(messageId: 101))) }
@@ -246,7 +264,7 @@ extension SelfTest {
 
         // The queue itself keeps the echo ahead of the reply and both ahead of a status edit.
         var box = TelegramOutbox()
-        let echoPost = MessagePost(parts: ["🧑 hello"], silent: true, html: false, priority: .reply, sequence: 1)
+        let echoPost = MessagePost(parts: helloEcho, silent: true, html: true, priority: .reply, sequence: 1)
         let replyPost = MessagePost(parts: ["<b>PONG-A</b>"], silent: false, html: true, priority: .reply, sequence: 2)
         let queueEcho = TopicOp.postMessage(key, threadId: 55, post: echoPost).telegramOp(chatId: -100) { _ in }
         let queueReply = TopicOp.postMessage(key, threadId: 55, post: replyPost).telegramOp(chatId: -100) { _ in }
@@ -347,7 +365,8 @@ extension SelfTest {
               afterStatus.map(\.kind) == [.pin, .message], "\(afterStatus.map(\.kind))")
         check("messages: the held prompt flushes after the status is pinned",
               afterStatus.last == .postMessage(earlyKey, threadId: 77,
-                                               post: MessagePost(parts: ["🧑 early"], silent: true, html: false,
+                                               post: MessagePost(parts: PromptEchoes.htmlParts("early"),
+                                                                 silent: true, html: true,
                                                                  priority: .reply, sequence: 1)),
               "\(String(describing: afterStatus.last))")
     }
@@ -391,7 +410,8 @@ extension SelfTest {
         bridge.handle(.telegram(.finished(key, text: "second")))
         let sent = recorder.take().filter { $0.kind == .message }
         guard sent.count == 2 else { check("requeue: the echo and the reply go out", false, "\(sent)"); return }
-        let echoPost = MessagePost(parts: ["🧑 first"], silent: true, html: false, priority: .reply, sequence: 1)
+        let echoPost = MessagePost(parts: PromptEchoes.htmlParts("first"), silent: true, html: true,
+                                   priority: .reply, sequence: 1)
         let replyPost = MessagePost(parts: ["second"], silent: false, html: true, priority: .reply, sequence: 2)
 
         bridge.finish(sent[0], .threadGone)

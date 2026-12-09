@@ -56,6 +56,16 @@ def _tick_seconds() -> float:
     return min(max(value, 0.2), 3600.0)
 
 
+def _budget() -> int | None:
+    """A test bridge may widen the 20-per-minute window, exactly as the Mac test instance does."""
+    raw = os.environ.get("VJ_BRIDGE_TG_BUDGET")
+    try:
+        value = int(raw) if raw else 0
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 def _primary_ipv4() -> str:
     try:
         address = socket.gethostbyname(socket.gethostname())
@@ -156,7 +166,7 @@ def run() -> int:
     poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log, pins=saved.pins,
                              usernames=loaded.usernames)
     threading.Thread(target=poller.run, name="poller", daemon=True).start()
-    sender = telegram.Sender(api, cfg, ops, inbox, log)
+    sender = telegram.Sender(api, cfg, ops, inbox, log, budget=_budget())
     threading.Thread(target=sender.run, name="sender", daemon=True).start()
 
     stopping = threading.Event()

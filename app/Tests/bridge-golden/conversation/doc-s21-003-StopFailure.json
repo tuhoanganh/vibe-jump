@@ -1,0 +1,12 @@
+{
+  "posts" : [
+    {
+      "html" : false,
+      "parts" : [
+        "⚠️ Error: rate_limit"
+      ],
+      "silent" : false
+    }
+  ],
+  "sample" : "doc-s21-003-StopFailure.json"
+}

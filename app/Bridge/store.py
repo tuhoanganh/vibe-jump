@@ -174,7 +174,9 @@ class Saved:
     panes: dict[str, str] = field(default_factory=dict)
     panes_gone: list[str] = field(default_factory=list)
     notes: list[list] = field(default_factory=list)
+    messages: list[list] = field(default_factory=list)
     next_note: int = 1
+    next_message: int = 1
     pins: dict[str, int] = field(default_factory=dict)
 
 
@@ -251,7 +253,9 @@ def load_state(path: Path) -> Saved:
         panes=_stored_names(parsed.get("panes", {})),
         panes_gone=_stored_list(parsed.get("panes_gone", [])),
         notes=_stored_notes(parsed.get("notes", [])),
+        messages=_stored_notes(parsed.get("messages", [])),
         next_note=_stored_int(parsed.get("next_note", 1)),
+        next_message=_stored_int(parsed.get("next_message", 1)),
         pins=_stored_pins(parsed.get("pins", {})),
     )
 
@@ -339,7 +343,9 @@ def save_state(path: Path, saved: Saved) -> None:
         "panes": _ordered(saved.panes),
         "panes_gone": sorted(saved.panes_gone),
         "notes": saved.notes,
+        "messages": saved.messages,
         "next_note": saved.next_note,
+        "next_message": saved.next_message,
         "pins": _ordered(saved.pins),
     }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")

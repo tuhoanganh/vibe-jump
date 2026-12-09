@@ -4,6 +4,15 @@ extension SelfTest {
     static func checkTelegramHTML() {
         checkHTMLUnits()
         writeHTMLGolden()
+        writeEchoGolden()
+    }
+
+    private static func echoCases() -> [(String, String)] {
+        [
+            ("short", "hello"),
+            ("escape", "a < b & c\nd"),
+            ("split", String(repeating: "x", count: 5000)),
+        ]
     }
 
     private static func htmlCases() -> [(String, String)] {
@@ -157,6 +166,27 @@ extension SelfTest {
             }
         }
         check("telegram html golden writes one file per case", written == cases.count, "wrote \(written) of \(cases.count)")
+    }
+
+    /// The prompt echo's exact HTML, so the VM bridge's formatter is held to the same output.
+    private static func writeEchoGolden() {
+        guard let engine = ProcessInfo.processInfo.environment["VIBE_JUMP_ENGINE"] else { return }
+        let outDir = URL(fileURLWithPath: engine).deletingLastPathComponent().appendingPathComponent("bridge-golden/echo")
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let cases = echoCases()
+        var written = 0
+        for (name, prompt) in cases {
+            let document: [String: Any] = ["prompt": prompt, "parts": PromptEchoes.htmlParts(prompt)]
+            do {
+                let data = try JSONSerialization.data(withJSONObject: document,
+                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                try (data + Data("\n".utf8)).write(to: outDir.appendingPathComponent("\(name).json"), options: .atomic)
+                written += 1
+            } catch {
+                check("telegram echo golden \(name)", false, "\(error)")
+            }
+        }
+        check("telegram echo golden writes one file per case", written == cases.count, "wrote \(written) of \(cases.count)")
     }
 
     /// UTF-16 units of the text Telegram shows, after tags are removed and entities are decoded.

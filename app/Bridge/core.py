@@ -17,15 +17,16 @@ import re
 from dataclasses import dataclass, replace
 from typing import Sequence
 
+import conversation
 import reducer
 import store
 import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
-                   Drop, DropReason, EditOpening, EditStatus, Ended, EventKind, Live, MetaSeen,
+                   Drop, DropReason, EditOpening, EditStatus, Ended, EventKind, Live, MessagePost, MetaSeen,
                    NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneId, PanesSeen, Pinned,
-                   PostOpening, PostStatus, Press, Priority, ProbeTopic, RecordKind, Refused, ReopenTopic,
-                   RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts,
-                   TopicOp, TopicRecord, TopicView, Update)
+                   PostMessage, PostOpening, PostStatus, Press, Priority, ProbeTopic, RecordKind, Refused,
+                   ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone,
+                   TitleFacts, TopicOp, TopicRecord, TopicView, Update)
 
 SPOOL_TICK_S = 0.25
 
@@ -69,6 +70,13 @@ class Note:
 
 
 @dataclass(frozen=True)
+class HeldMessage:
+    """One unsent conversation message, persisted until Telegram confirms it or the topic closes."""
+    session_id: SessionId
+    post: MessagePost
+
+
+@dataclass(frozen=True)
 class Effects:
     """What one handle() asks the shell to do, in this order. The order is the commit point."""
     commit: bool
@@ -85,6 +93,7 @@ class Core:
         self.sessions: dict[SessionId, Session] = {}
         self.topics: dict[SessionId, TopicRecord] = {}
         self.notes: dict[int, Note] = {}
+        self.messages: dict[int, HeldMessage] = {}
         self.inflight: set[tuple] = set()
         self.create_refused: set[SessionId] = set()
         self.drops = {reason: 0 for reason in DropReason}
@@ -93,10 +102,13 @@ class Core:
         self.bot_id = saved.bot_id
         self.pins = dict(saved.pins)
         self.next_note = saved.next_note
+        self.next_message = saved.next_message
+        self.echoes = conversation.Echoes()
         self.last_stats = Stats()
         self.dropped = 0
         self.replays = 0
         self._pending_ops: list[TopicOp] = []
+        self._dirty = False
         self._restore(saved)
         if metas:
             for session_id, meta in metas.items():
@@ -143,16 +155,23 @@ class Core:
                 self.notes[parsed[0]] = parsed[1]
         if self.notes:
             self.next_note = max(self.next_note, max(self.notes) + 1)
+        for item in saved.messages:
+            parsed = _held_from(item)
+            if parsed is not None:
+                self.messages[parsed[0]] = parsed[1]
+        if self.messages:
+            self.next_message = max(self.next_message, max(self.messages) + 1)
 
     def handle(self, msgs: Sequence[object], now: float) -> Effects:
         changed = False
         saw_update = False
         self.last_stats = Stats()
         self._pending_ops = []
+        self._dirty = False
         for msg in msgs:
             if isinstance(msg, SpoolBatch):
                 before = self.cursor
-                self._merge_stats(self._apply_batch(msg))
+                self._merge_stats(self._apply_batch(msg, now))
                 if self.cursor != before:
                     changed = True
             elif isinstance(msg, Update):
@@ -172,7 +191,7 @@ class Core:
             self.inflight.add(topics.op_key(op))
         ops.extend(self._reconcile(now))
         acked = self.last_update_id if saw_update else None
-        return Effects(commit=changed, acked=acked, ops=tuple(ops))
+        return Effects(commit=changed or self._dirty, acked=acked, ops=tuple(ops))
 
     def snapshot(self) -> store.Saved:
         sessions = {str(sid): reducer.to_state(reducer.redact(session.live))
@@ -196,6 +215,9 @@ class Core:
         panes_gone = [str(sid) for sid, s in self.sessions.items() if s.pane_gone]
         notes = [[nid, note.session_id, note.html, note.silent, int(note.priority)]
                  for nid, note in self.notes.items()]
+        messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
+                     held.post.html, int(held.post.priority)]
+                    for mid, held in self.messages.items()]
         return store.Saved(
             last_update_id=self.last_update_id,
             bot_id=self.bot_id,
@@ -208,7 +230,9 @@ class Core:
             panes=panes,
             panes_gone=panes_gone,
             notes=notes,
+            messages=messages,
             next_note=self.next_note,
+            next_message=self.next_message,
             pins=dict(self.pins),
         )
 
@@ -223,12 +247,12 @@ class Core:
         self.replays = 0
         return current
 
-    def _apply_batch(self, batch: SpoolBatch) -> Stats:
+    def _apply_batch(self, batch: SpoolBatch, now: float) -> Stats:
         stats = Stats(torn=batch.torn)
         for record in batch.records:
             stats.records += 1
             try:
-                word, phase, session_id = self._on_record(record)
+                word, phase, session_id = self._on_record(record, now)
             except Exception:
                 stats.poison += 1
                 if self._logger is not None:
@@ -244,15 +268,15 @@ class Core:
         self.cursor = batch.cursor
         return stats
 
-    def _on_record(self, record) -> tuple[str, str | None, SessionId | None]:
+    def _on_record(self, record, now: float) -> tuple[str, str | None, SessionId | None]:
         if record.kind is RecordKind.HOOK:
-            return self._on_hook(record)
+            return self._on_hook(record, now)
         if record.kind is RecordKind.NOTIFY:
             self._on_notify(record)
             return "notify", None, None
         return "skipped", None, None
 
-    def _on_hook(self, record) -> tuple[str, str | None, SessionId | None]:
+    def _on_hook(self, record, now: float) -> tuple[str, str | None, SessionId | None]:
         event = reducer.decode(record.body)
         if event is None:
             raise _Poison()
@@ -273,8 +297,44 @@ class Core:
             self.create_refused.discard(session_id)
         elif event.kind in (EventKind.USER_PROMPT_SUBMIT, EventKind.PERMISSION_REQUEST):
             session.archived = False
+        self._conversation(event, change, session_id, now)
         phase = reducer.phase_kind(change.new) if change is not None else None
         return "hook", phase, session_id
+
+    def _conversation(self, event, change, session_id: SessionId, now: float) -> None:
+        """Hold the reply, echo, or one-liner a hook event produces, under the Mac's gates."""
+        if event.agent is not None:
+            return
+        kind = event.kind
+        if kind is EventKind.USER_PROMPT_SUBMIT:
+            posts = conversation.posts_for(event)
+            if not posts:
+                return
+            if self.echoes.matches(event.prompt or "", session_id, now):
+                self._log(f"tg echo skipped {_sid8(session_id)}")
+                return
+            for post in posts:
+                self._hold(session_id, post)
+            return
+        if kind is EventKind.STOP:
+            if change is None or not change.finishes:
+                return
+        elif kind in (EventKind.PRE_COMPACT, EventKind.POST_COMPACT):
+            if change is None:
+                return
+        elif kind not in (EventKind.NOTIFICATION, EventKind.STOP_FAILURE):
+            return
+        for post in conversation.posts_for(event):
+            self._hold(session_id, post)
+
+    def _hold(self, session_id: SessionId, post: MessagePost) -> None:
+        message_id = self.next_message
+        self.next_message += 1
+        self.messages[message_id] = HeldMessage(session_id, post)
+
+    def remember_prompt(self, text: str, session_id: SessionId, now: float) -> None:
+        """The prompt path records the text it pasted, so the echo it causes is not posted back."""
+        self.echoes.remember(text, session_id, now)
 
     def _on_notify(self, record) -> None:
         body = record.body
@@ -359,21 +419,29 @@ class Core:
                     self._log("tg topic misrouted", sid=_sid8(session_id), thread=result.result.misrouted)
             if isinstance(op, ProbeTopic):
                 self._log("tg topic probe", sid=_sid8(op.session_id), thread=op.thread, state="gone")
+            if isinstance(op, PostMessage):
+                self._log(f"tg message requeued {_sid8(op.session_id)}")
             return self._forget(op)
         if isinstance(result.result, (Ok, NotModified)):
             return self._apply(op, result.reply, refused=False)
         return self._apply(op, result.reply, refused=True)
 
     def _forget(self, op: TopicOp) -> bool:
+        """Drop the record the op addressed. A gone answer or failed edit that names an older
+        thread says nothing about the topic that replaced it, so it is ignored."""
         session_id = _op_session(op)
         if session_id is None:
             return False
         record = self.topics.get(session_id)
-        thread = record.thread_id if record is not None else getattr(op, "thread", None)
-        changed = self.topics.pop(session_id, None) is not None
+        if record is None:
+            return False
+        op_thread = getattr(op, "thread", None)
+        if op_thread is not None and op_thread != record.thread_id:
+            return False
+        self.topics.pop(session_id, None)
         self._drop_session_inflight(session_id)
-        self._log("tg topic gone", sid=_sid8(session_id), thread=thread if thread is not None else "-")
-        return changed
+        self._log("tg topic gone", sid=_sid8(session_id), thread=record.thread_id)
+        return True
 
     def _drop_session_inflight(self, session_id: SessionId) -> None:
         drop = set()
@@ -384,10 +452,14 @@ class Core:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "note" and _note_session(self.notes.get(key[1])) == session_id:
                 drop.add(key)
+            elif len(key) == 2 and key[0] == "message":
+                held = self.messages.get(key[1])
+                if held is not None and held.session_id == session_id:
+                    drop.add(key)
         self.inflight -= drop
 
     def _apply(self, op: TopicOp, reply, refused: bool) -> bool:
-        if refused:
+        if refused and not isinstance(op, PostMessage):
             self._log("tg op failed", kind=_kind_word(op))
         if isinstance(op, CreateTopic):
             return self._apply_create(op, reply, refused)
@@ -426,6 +498,10 @@ class Core:
             if record is None:
                 return False
             if refused:
+                # A failed edit of a replaced topic's status says nothing about the topic that
+                # replaced it; reconciling plans the new topic's status instead of probing.
+                if record.thread_id != op.thread:
+                    return False
                 self._pending_ops.append(ProbeTopic(op.session_id, record.thread_id, record.title, op.text))
                 return False
             self.topics[op.session_id] = replace(record, status_text=op.text)
@@ -467,6 +543,12 @@ class Core:
                 del self.notes[op.note]
                 return True
             return False
+        if isinstance(op, PostMessage):
+            if refused:
+                self.messages.pop(op.message, None)
+                self._log(f"tg message failed {_sid8(op.session_id)}")
+                return True
+            return self.messages.pop(op.message, None) is not None
         return False
 
     def _apply_create(self, op: CreateTopic, reply, refused: bool) -> bool:
@@ -543,6 +625,24 @@ class Core:
                 thread = record.thread_id
             ops.append(SendNote(note.session_id, thread, note_id, note.html, note.silent,
                                 note.priority))
+        for message_id in sorted(self.messages):
+            if ("message", message_id) in self.inflight:
+                continue
+            held = self.messages[message_id]
+            record = self.topics.get(held.session_id)
+            if record is None:
+                continue
+            if record.closed is not None:
+                del self.messages[message_id]
+                self._dirty = True
+                self._log(f"tg message skipped {_sid8(held.session_id)} closed")
+                continue
+            # The topic's first two messages stay the opening and the pinned status.
+            if isinstance(record.opening, OpeningOwed) or record.status_message_id is None:
+                continue
+            self._log(f"tg message post {_sid8(held.session_id)} thread={record.thread_id} "
+                      f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else ""))
+            ops.append(PostMessage(held.session_id, record.thread_id, message_id, held.post))
         for op in ops:
             self.inflight.add(topics.op_key(op))
         return ops
@@ -568,7 +668,7 @@ def _effective_ask(session: Session) -> bool:
 
 def _op_session(op: TopicOp) -> SessionId | None:
     if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
-                       ProbeTopic, CloseTopic, ReopenTopic)):
+                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)
@@ -598,6 +698,8 @@ def _kind_word(op: TopicOp) -> str:
         return "reopen"
     if isinstance(op, SendNote):
         return "note"
+    if isinstance(op, PostMessage):
+        return "message"
     return "press"
 
 
@@ -662,6 +764,27 @@ def _note_from(item: object) -> tuple[int, Note] | None:
     except ValueError:
         return None
     return note_id, Note(session_id, html, silent, level)
+
+
+def _held_from(item: object) -> tuple[int, HeldMessage] | None:
+    if not isinstance(item, list) or len(item) != 6:
+        return None
+    message_id, session_id, parts, silent, html, priority = item
+    if isinstance(message_id, bool) or not isinstance(message_id, int):
+        return None
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    if not isinstance(parts, list) or not parts or any(not isinstance(part, str) for part in parts):
+        return None
+    if not isinstance(silent, bool) or not isinstance(html, bool):
+        return None
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        return None
+    try:
+        level = Priority(priority)
+    except ValueError:
+        return None
+    return message_id, HeldMessage(SessionId(session_id), MessagePost(tuple(parts), silent, html, level))
 
 
 def _sid8(session_id: SessionId) -> str:

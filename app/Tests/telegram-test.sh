@@ -481,7 +481,7 @@ DELETED_SENDS="$(grep -c "\"method\":\"sendMessage\".*\"thread\":$DELETED_THREAD
 DELETED_GENERAL="$(grep -c '"general":true' "$STUBLOG")"
 DELETED_REPOSTS="$(grep -c "tg status repost 33f2544e" "$LOG2")"
 DELETED_CREATES="$(Q count createForumTopic ok)"
-ECHO6_LEN=$(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; print(len(("🧑 "+b["prompt"]).encode()))' "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json")
+ECHO6_LEN=$(python3 -I -c 'import json,sys; sys.path.insert(0,sys.argv[2]); import conversation; b=json.load(open(sys.argv[1]))["body"]; print(len(conversation.echo_parts(b["prompt"])[0].encode()))' "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json" "$ROOT/app/Bridge")
 print -r -- "deleted:$DELETED_THREAD" > "$MODE"
 post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
 wait_for "tg topic misrouted 33f2544e thread=$DELETED_THREAD" "$LOG2" && pass "the echo send discovers the deleted topic" || fail "the echo send discovers the deleted topic"
@@ -565,7 +565,7 @@ HOOK_DIR="$SUPPORT_CONV"
 session_start startup
 wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "the conversation session gets a pinned status" || fail "the conversation session gets a pinned status"
 CONV_THREAD="$(Q last-thread)"
-ECHO_LEN=$(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; print(len(("🧑 "+b["prompt"]).encode()))' "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json")
+ECHO_LEN=$(python3 -I -c 'import json,sys; sys.path.insert(0,sys.argv[2]); import conversation; b=json.load(open(sys.argv[1]))["body"]; print(len(conversation.echo_parts(b["prompt"])[0].encode()))' "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json" "$ROOT/app/Bridge")
 IDLE_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "⏳ Waiting for your input")
 CSTART_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "🗜 Compacting the conversation")
 CEND_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "✅ Compaction finished")
@@ -575,7 +575,7 @@ post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
 wait_sends $CONV_THREAD 3 && pass "a prompt posts an echo into the topic" || fail "a prompt posts an echo into the topic"
 CONV_ECHO="$(Q sends $CONV_THREAD | awk '{print $3}')"
 same "the echo lands in the session thread" "$(Q thread-of $CONV_ECHO)" "$CONV_THREAD"
-same "the echo carries the prompt behind the person marker" "$(Q len $CONV_ECHO)" "$ECHO_LEN"
+same "the echo quotes the prompt behind a header" "$(Q len $CONV_ECHO)" "$ECHO_LEN"
 same "the echo is silent" "$(Q silent $CONV_THREAD | awk '{print $3}')" "$CONV_ECHO"
 
 post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
