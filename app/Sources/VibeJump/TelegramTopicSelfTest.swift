@@ -37,6 +37,8 @@ extension SelfTest {
         checkTopicStatusMerge()
         checkTopicCrashWindow()
         checkTopicDropAndGate()
+        checkTopicOpeningPlan()
+        checkTopicOpeningBridge()
     }
 
     private static func topicDir(_ name: String) -> URL {
@@ -57,26 +59,68 @@ extension SelfTest {
     private static func number(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue }
 
     private static func checkTopicNaming() {
-        check("a topic title joins folder and session prefix",
-              TopicNaming.title(cwd: "/Users/x/proj", sessionId: "abcdef1234567890", custom: nil, listed: nil) == "proj · abcdef12")
-        check("a custom name replaces the session prefix",
-              TopicNaming.title(cwd: "/Users/x/proj", sessionId: "abcdef1234567890", custom: "My Session", listed: nil) == "proj · My Session")
-        check("a custom name equal to the folder falls back to the session prefix",
-              TopicNaming.title(cwd: "/Users/x/proj", sessionId: "abcdef1234567890", custom: "proj", listed: nil) == "proj · abcdef12")
-        check("a listed name applies when there is no custom name",
-              TopicNaming.title(cwd: "/Users/x/proj", sessionId: "abcdef1234567890", custom: nil, listed: "worker") == "proj · worker")
-        check("a missing folder uses the session prefix alone",
-              TopicNaming.title(cwd: "", sessionId: "abcdef1234567890", custom: nil, listed: nil) == "abcdef12")
+        let home = "/Users/x"
+        check("naming: the home folder abbreviates to ~", TopicNaming.abbreviate("/Users/x", home: home) == "~")
+        check("naming: a folder under home abbreviates",
+              TopicNaming.abbreviate("/Users/x/Downloads/ai-artifacts", home: home) == "~/Downloads/ai-artifacts")
+        check("naming: a sibling sharing the home prefix stays absolute",
+              TopicNaming.abbreviate("/Users/xavier/proj", home: home) == "/Users/xavier/proj")
+        check("naming: a home with a trailing slash still abbreviates",
+              TopicNaming.abbreviate("/Users/x/proj", home: "/Users/x/") == "~/proj")
+        check("naming: a folder outside home stays absolute",
+              TopicNaming.abbreviate("/private/tmp/scratch", home: home) == "/private/tmp/scratch")
 
+        check("naming: the title is the full start path, then the name",
+              TopicNaming.title(path: "~/Downloads/ai-artifacts", name: "f80bd79a") == "~/Downloads/ai-artifacts · f80bd79a")
+        check("naming: a custom name wins over Claude's session name",
+              TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: "Mine", sessionName: "Casual greeting") == "Mine")
+        check("naming: Claude's session name wins over the session id",
+              TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: nil, sessionName: "Casual greeting") == "Casual greeting")
+        check("naming: blank names fall back to the session-id prefix",
+              TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: "  ", sessionName: nil) == "f80bd79a")
+        check("naming: a missing path leaves the name alone", TopicNaming.title(path: "", name: "f80bd79a") == "f80bd79a")
+
+        let deep = "~/Downloads/a/b/c/deep/folder"
+        let hundred = String(repeating: "n", count: 100)
+        let middle = TopicNaming.title(path: deep, name: hundred)
+        check("naming: a long title drops middle folders and keeps the name",
+              middle == "~/Downloads/…/deep/folder · " + hundred && middle.unicodeScalars.count == 128, middle)
+        let tight = TopicNaming.title(path: deep, name: String(repeating: "n", count: 118))
+        check("naming: a path with no room for a folder pair keeps the tail of the last one",
+              tight == "…folder · " + String(repeating: "n", count: 118), tight)
+        let absolute = TopicNaming.title(path: "/private/var/folders/sq/T/vjs19/work/proj", name: hundred)
+        check("naming: an absolute path keeps its first folder", absolute == "/private/…/work/proj · " + hundred, absolute)
         let long = String(repeating: "x", count: 200)
-        let cut = TopicNaming.title(cwd: "/x/\(long)", sessionId: "abcdef12", custom: long, listed: nil)
-        check("a topic title is cut to 128 code points", cut.unicodeScalars.count == 128, "\(cut.unicodeScalars.count)")
-
+        check("naming: a name too long for any path is cut at 128 code points",
+              TopicNaming.title(path: deep, name: long) == String(repeating: "x", count: 128))
         let family = "👨‍👩‍👧‍👦"
-        let emoji = TopicNaming.title(cwd: "/x/proj", sessionId: "abcdef12",
-                                     custom: String(repeating: "b", count: 124) + family, listed: nil)
-        check("a title with a multi-scalar emoji is cut by code points",
-              emoji.unicodeScalars.count == 128 && emoji.hasPrefix("proj · "), "\(emoji.unicodeScalars.count)")
+        let emojiName = String(repeating: "b", count: 100) + family
+        let emoji = TopicNaming.title(path: deep, name: emojiName)
+        check("naming: the budget counts code points, not characters",
+              emoji == "~/…/c/deep/folder · " + emojiName && emoji.unicodeScalars.count == 127, emoji)
+
+        let shown = TitleFacts(path: "/Users/x/proj", sessionName: "Shown name")
+        check("naming: the statusLine's project dir and session name win",
+              TopicNaming.facts(projectDir: "/Users/x/start", sessionName: "Live name", shown: shown, cwd: "/Users/x/start/sub")
+                == TitleFacts(path: "/Users/x/start", sessionName: "Live name"))
+        check("naming: without a statusLine the facts the topic shows stand in",
+              TopicNaming.facts(projectDir: nil, sessionName: nil, shown: shown, cwd: "/Users/x/proj/sub") == shown)
+        check("naming: with nothing shown the hook cwd is the start folder",
+              TopicNaming.facts(projectDir: nil, sessionName: nil, shown: TitleFacts(), cwd: "/Users/x/proj")
+                == TitleFacts(path: "/Users/x/proj", sessionName: nil))
+
+        let full = TopicOpening(version: "2.1.339", model: "claude-combo-opus-5-5", effort: "xhigh", path: "~/Downloads/ai-artifacts")
+        check("opening: version, model with effort, then the start path",
+              full.text == "Claude Code v2.1.339\nclaude-combo-opus-5-5 with xhigh effort\n~/Downloads/ai-artifacts" && full.complete,
+              full.text)
+        let bare = TopicOpening(version: nil, model: nil, effort: nil, path: "~/proj")
+        check("opening: before any statusLine it is the header and the path", bare.text == "Claude Code\n~/proj" && !bare.complete)
+        let noEffort = TopicOpening(version: "2.1.337", model: "Sonnet 5.5", effort: nil, path: "~/proj")
+        check("opening: a model without effort is shown alone and is complete",
+              noEffort.text == "Claude Code v2.1.337\nSonnet 5.5\n~/proj" && noEffort.complete, noEffort.text)
+        let effortOnly = TopicOpening(version: nil, model: nil, effort: "high", path: "~/proj")
+        check("opening: an effort from a hook alone is not complete",
+              effortOnly.text == "Claude Code\nhigh effort\n~/proj" && !effortOnly.complete, effortOnly.text)
     }
 
     private static func checkTopicPlan() {
@@ -86,7 +130,8 @@ extension SelfTest {
 
         let create = TopicPlan.diff(views: [key: open], map: map, inflight: [])
         check("an empty map plans one create",
-              create == [.create(key, title: "proj · abcdef12", iconColor: TelegramTopicStyle.macIconColor)], "\(create)")
+              create == [.create(key, title: "proj · abcdef12", facts: TitleFacts(), iconColor: TelegramTopicStyle.macIconColor)],
+              "\(create)")
         check("a create in flight is not sent twice",
               TopicPlan.diff(views: [key: open], map: map,
                              inflight: [TopicOpKey(kind: .create, topic: key)]).isEmpty)
@@ -104,7 +149,7 @@ extension SelfTest {
         let renamed = TopicView(title: "proj · Renamed", state: .open)
         let rename = TopicPlan.diff(views: [key: renamed], map: map, inflight: [])
         check("a title change plans one rename",
-              rename == [.rename(key, threadId: 7, title: "proj · Renamed")], "\(rename)")
+              rename == [.rename(key, threadId: 7, title: "proj · Renamed", facts: TitleFacts())], "\(rename)")
         check("a rename in flight is not sent twice",
               TopicPlan.diff(views: [key: renamed], map: map,
                              inflight: [TopicOpKey(kind: .rename, topic: key)]).isEmpty)
@@ -149,10 +194,11 @@ extension SelfTest {
         defer { try? FileManager.default.removeItem(at: dir) }
         let key = SessionKey(host: SessionKey.local, sessionId: "abcdef1234567890")
         var map = TopicMap()
-        map[key] = TopicRecord(threadId: 12, title: "proj · abcdef12", state: .open,
-                               updatedAt: Date(timeIntervalSince1970: 1_800_000_000), statusMessageId: nil)
+        map[key] = TopicRecord(threadId: 12, title: "~/proj · Casual greeting", state: .open,
+                               updatedAt: Date(timeIntervalSince1970: 1_800_000_000), statusMessageId: nil,
+                               facts: TitleFacts(path: "/Users/x/proj", sessionName: "Casual greeting"))
         try? TopicPersistence.save(map, to: dir)
-        check("the topic map round-trips", TopicPersistence.load(from: dir) == map)
+        check("the topic map round-trips with the title's facts", TopicPersistence.load(from: dir) == map)
         let path = dir.appendingPathComponent(TopicPersistence.fileName)
         let mode = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.posixPermissions] as? NSNumber
         check("the topic map is 0600", mode?.intValue == 0o600, "\(mode?.intValue ?? -1)")
@@ -167,7 +213,7 @@ extension SelfTest {
         let recorder = TopicTransportRecorder()
         let log = TopicLogRecorder()
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, log: { log.append($0) })
+                                    transport: recorder, home: "/Users/x", log: { log.append($0) })
         bridge.start()
         check("an empty store plans nothing", recorder.take().isEmpty)
 
@@ -176,16 +222,24 @@ extension SelfTest {
         hook(store, sid, cwd: "/private/tmp/vj-s01-scratch", kind: .sessionStart(source: "startup"))
         bridge.handle(.live)
         let creates = recorder.take()
+        let scratch = TitleFacts(path: "/private/tmp/vj-s01-scratch", sessionName: nil)
         check("a SessionStart plans one create",
-              creates == [.create(key, title: "vj-s01-scratch · 33f2544e", iconColor: TelegramTopicStyle.macIconColor)],
+              creates == [.create(key, title: "/private/tmp/vj-s01-scratch · 33f2544e", facts: scratch,
+                                  iconColor: TelegramTopicStyle.macIconColor)],
               "\(creates)")
         check("the create is not logged before it is confirmed", log.all.isEmpty)
         bridge.finish(creates.first!, .ok(TelegramReply(threadId: 42)))
         check("a confirmed create records the thread", bridge.map[key]?.threadId == 42)
         check("a confirmed create is logged", log.all == ["tg topic create 33f2544e thread=42"], "\(log.all)")
         check("the map is persisted after a create", TopicPersistence.load(from: dir)[key]?.threadId == 42)
+        let openings = recorder.take()
+        check("a confirmed create plans the opening and holds the status",
+              openings == [.postOpening(key, threadId: 42, text: "Claude Code\n/private/tmp/vj-s01-scratch", complete: false)],
+              "\(openings)")
+        bridge.finish(openings.first!, .ok(TelegramReply(messageId: 98)))
+        check("a posted opening is logged", log.all.last == "tg opening post 33f2544e thread=42", "\(log.all)")
         let statusPosts = recorder.take()
-        check("a confirmed create plans one status post",
+        check("a posted opening plans one status post",
               statusPosts == [.postStatus(key, threadId: 42, text: "starting")], "\(statusPosts)")
         bridge.finish(statusPosts.first!, .ok(TelegramReply(messageId: 99)))
         check("a confirmed status post records its message id",
@@ -222,10 +276,11 @@ extension SelfTest {
         bridge.handle(.names)
         let renames = recorder.take()
         check("a panel rename plans one rename",
-              renames == [.rename(key, threadId: 42, title: "vj-s01-scratch · Renamed")], "\(renames)")
+              renames == [.rename(key, threadId: 42, title: "/private/tmp/vj-s01-scratch · Renamed", facts: scratch)],
+              "\(renames)")
         bridge.finish(renames.first!, .ok(TelegramReply()))
         check("a rename updates the map and the log",
-              bridge.map[key]?.title == "vj-s01-scratch · Renamed" && log.all.last == "tg topic rename 33f2544e thread=42")
+              bridge.map[key]?.title == "/private/tmp/vj-s01-scratch · Renamed" && log.all.last == "tg topic rename 33f2544e thread=42")
 
         hook(store, sid, cwd: "/private/tmp/vj-s01-scratch", kind: .sessionEnd(reason: "prompt_input_exit"))
         bridge.handle(.live)
@@ -273,6 +328,11 @@ extension SelfTest {
         let recreated = recorder.take()
         check("threadGone recreates the topic on the next diff",
               recreated.count == 1 && recreated.first?.key == key && recreated.first?.kind == .create, "\(recreated)")
+        bridge.finish(recreated.first!, .ok(TelegramReply(threadId: 43)))
+        let reopening = recorder.take()
+        check("a recreated topic gets its opening again",
+              reopening == [.postOpening(key, threadId: 43, text: "Claude Code\n/private/tmp/vj-s01-scratch", complete: false)],
+              "\(reopening)")
     }
 
     private static func checkTopicStatusText() {
@@ -436,8 +496,12 @@ extension SelfTest {
         check("status bridge: a SessionStart plans one create",
               creates.count == 1 && creates.first?.kind == .create, "\(creates)")
         bridge.finish(creates.first!, .ok(TelegramReply(threadId: 55)))
+        let opening = recorder.take()
+        check("status bridge: a confirmed create plans the opening first",
+              opening.count == 1 && opening.first?.kind == .opening, "\(opening)")
+        bridge.finish(opening.first!, .ok(TelegramReply(messageId: 98)))
         let posts = recorder.take()
-        check("status bridge: a confirmed create plans one status post",
+        check("status bridge: a posted opening plans one status post",
               posts == [.postStatus(key, threadId: 55, text: "starting")], "\(posts)")
         bridge.finish(posts.first!, .ok(TelegramReply(messageId: 99)))
         check("status bridge: a confirmed post stores the message id",
@@ -518,6 +582,7 @@ extension SelfTest {
         hook(store, sid, cwd: "/tmp/merge", kind: .sessionStart(source: "startup"))
         bridge.handle(.live)
         bridge.finish(recorder.take().first!, .ok(TelegramReply(threadId: 66)))
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(messageId: 199)))
         bridge.finish(recorder.take().first!, .ok(TelegramReply(messageId: 200)))
         bridge.finish(recorder.take().first!, .ok(TelegramReply()))
 
@@ -616,6 +681,160 @@ extension SelfTest {
         enabled = true
         offBridge.reconcile()
         check("enabling the switch reconciles the map", offRecorder.take().count == 1)
+    }
+
+    private static func checkTopicOpeningPlan() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "abcdef1234567890")
+        let incomplete = TopicOpening(version: nil, model: nil, effort: nil, path: "~/proj")
+        let complete = TopicOpening(version: "2.1.339", model: "Opus 5.5", effort: "high", path: "~/proj")
+        func view(_ opening: TopicOpening) -> TopicView {
+            TopicView(title: "~/proj · abcdef12", state: .open, statusText: "starting", opening: opening)
+        }
+        func map(_ opening: OpeningWork?, state: TopicState = .open) -> TopicMap {
+            var map = TopicMap()
+            map[key] = TopicRecord(threadId: 7, title: "~/proj · abcdef12", state: state, updatedAt: Date(),
+                                   statusMessageId: nil, opening: opening)
+            return map
+        }
+
+        let due = TopicPlan.diff(views: [key: view(incomplete)], map: map(.owed), inflight: [])
+        check("opening plan: a new topic posts the opening and holds the status",
+              due == [.postOpening(key, threadId: 7, text: "Claude Code\n~/proj", complete: false)], "\(due)")
+        check("opening plan: an opening in flight still holds the status",
+              TopicPlan.diff(views: [key: view(incomplete)], map: map(.owed),
+                             inflight: [TopicOpKey(kind: .opening, topic: key)]).isEmpty)
+        let adopted = TopicPlan.diff(views: [key: view(complete)], map: map(nil), inflight: [])
+        check("opening plan: a topic with no opening owed posts only the status",
+              adopted == [.postStatus(key, threadId: 7, text: "starting")], "\(adopted)")
+        let waiting = TopicPlan.diff(views: [key: view(incomplete)], map: map(.awaitingFill(messageId: 5)), inflight: [])
+        check("opening plan: an unfilled opening waits for the version and model",
+              waiting == [.postStatus(key, threadId: 7, text: "starting")], "\(waiting)")
+        let fill = TopicPlan.diff(views: [key: view(complete)], map: map(.awaitingFill(messageId: 5)), inflight: [])
+        check("opening plan: the version and model fill the opening with one edit",
+              fill.first == .editOpening(key, messageId: 5, text: complete.text), "\(fill)")
+        check("opening plan: a closed topic owes no opening work",
+              TopicPlan.diff(views: [key: TopicView(title: "~/proj · abcdef12", state: .archived, opening: complete)],
+                             map: map(.owed, state: .archived), inflight: []).isEmpty)
+
+        let post = TopicOp.postOpening(key, threadId: 7, text: "Claude Code\n~/proj", complete: false)
+        let postCalls = post.calls(chatId: -100)
+        let postFields = postCalls.first.map(fields) ?? [:]
+        check("opening plan: the opening is one silent sendMessage in the thread",
+              postCalls.map(\.method) == ["sendMessage"] && number(postFields["message_thread_id"]) == 7
+                && postFields["disable_notification"] as? Bool == true && postFields["text"] as? String == "Claude Code\n~/proj",
+              "\(postFields)")
+        let editCalls = TopicOp.editOpening(key, messageId: 5, text: complete.text).calls(chatId: -100)
+        let editFields = editCalls.first.map(fields) ?? [:]
+        check("opening plan: the fill is one editMessageText on the opening",
+              editCalls.map(\.method) == ["editMessageText"] && number(editFields["message_id"]) == 5, "\(editFields)")
+        let create = TopicOp.create(key, title: "t", facts: TitleFacts(), iconColor: 1)
+        let status = TopicOp.postStatus(key, threadId: 7, text: "s")
+        check("opening plan: the opening ranks below creation and above status",
+              create.queuePriority < post.queuePriority && post.queuePriority < status.queuePriority)
+    }
+
+    private static func checkTopicOpeningBridge() {
+        let dir = topicDir("opening")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = TopicTransportRecorder()
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, home: "/Users/x", log: { _ in })
+        bridge.start()
+        let sid = "f80bd79a-5dc6-4513-b162-dd6f365c2b43"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        func meta(model: String, sessionName: String? = nil) {
+            store.applyStatusline(StatuslinePost(host: SessionKey.local, usage: nil, meta: SessionMeta(
+                sessionId: sid, model: model, effort: "xhigh", version: "2.1.339",
+                projectDir: "/Users/x/Downloads/ai-artifacts", sessionName: sessionName)))
+            bridge.handle(.live)
+        }
+
+        hook(store, sid, cwd: "/Users/x/Downloads/ai-artifacts", kind: .sessionStart(source: "startup"))
+        bridge.handle(.live)
+        let create = recorder.take()
+        check("opening bridge: a SessionStart creates the topic under its start path",
+              create == [.create(key, title: "~/Downloads/ai-artifacts · f80bd79a",
+                                 facts: TitleFacts(path: "/Users/x/Downloads/ai-artifacts", sessionName: nil),
+                                 iconColor: TelegramTopicStyle.macIconColor)], "\(create)")
+        bridge.finish(create.first!, .ok(TelegramReply(threadId: 70)))
+        let opening = recorder.take()
+        check("opening bridge: the opening is the first message, before the status",
+              opening == [.postOpening(key, threadId: 70, text: "Claude Code\n~/Downloads/ai-artifacts", complete: false)],
+              "\(opening)")
+        bridge.finish(opening.first!, .ok(TelegramReply(messageId: 71)))
+        let status = recorder.take()
+        check("opening bridge: the status follows the opening", status.map(\.kind) == [.status], "\(status)")
+        bridge.finish(status.first!, .ok(TelegramReply(messageId: 72)))
+        bridge.finish(recorder.take().first!, .ok(TelegramReply()))
+
+        meta(model: "claude-combo-opus-5-5")
+        let filled = recorder.take()
+        let fill = filled.filter { $0.kind == .opening }
+        check("opening bridge: the first statusLine fills the opening with one edit",
+              fill == [.editOpening(key, messageId: 71, text:
+                "Claude Code v2.1.339\nclaude-combo-opus-5-5 with xhigh effort\n~/Downloads/ai-artifacts")], "\(filled)")
+        check("opening bridge: the statusLine's project dir matches, so no rename", !filled.contains { $0.kind == .rename })
+        filled.forEach { bridge.finish($0, .ok(TelegramReply())) }
+
+        meta(model: "Opus 5.5")
+        let changed = recorder.take()
+        check("opening bridge: a later model change does not edit the opening again",
+              !changed.contains { $0.kind == .opening }, "\(changed)")
+        changed.forEach { bridge.finish($0, .ok(TelegramReply())) }
+
+        hook(store, sid, cwd: "/Users/x/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump", kind: .userPromptSubmit(prompt: "go"))
+        bridge.handle(.live)
+        let afterCd = recorder.take()
+        check("opening bridge: a cd keeps the start folder in the title", !afterCd.contains { $0.kind == .rename }, "\(afterCd)")
+        afterCd.forEach { bridge.finish($0, .ok(TelegramReply())) }
+
+        meta(model: "Opus 5.5", sessionName: "Casual greeting")
+        let named = recorder.take().filter { $0.kind == .rename }
+        let namedFacts = TitleFacts(path: "/Users/x/Downloads/ai-artifacts", sessionName: "Casual greeting")
+        check("opening bridge: Claude's session name renames the topic once",
+              named == [.rename(key, threadId: 70, title: "~/Downloads/ai-artifacts · Casual greeting", facts: namedFacts)],
+              "\(named)")
+        named.forEach { bridge.finish($0, .ok(TelegramReply())) }
+        _ = recorder.take()
+
+        let relaunched = SessionStore(engine: Engine(path: "/nonexistent"))
+        let again = TelegramBridge(store: relaunched, supportDir: dir, isEnabled: { true },
+                                   transport: recorder, home: "/Users/x", log: { _ in })
+        again.start()
+        hook(relaunched, sid, cwd: "/Users/x/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump",
+             kind: .userPromptSubmit(prompt: "again"))
+        again.handle(.live)
+        let launch = recorder.take()
+        check("opening bridge: a relaunch posts no opening and creates nothing",
+              !launch.contains { $0.kind == .opening || $0.kind == .create }, "\(launch)")
+        check("opening bridge: before its first statusLine a relaunch keeps the title",
+              !launch.contains { $0.kind == .rename }, "\(launch)")
+        check("opening bridge: a relaunch re-edits the status once", launch.map(\.kind) == [.status], "\(launch)")
+    }
+
+    static func checkTopicListedNames() async {
+        let store = SessionStore(engine: .resolve())
+        store.refresh()
+        while let task = store.refreshTask { await task.value }
+        let dir = topicDir("listed")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let recorder = TopicTransportRecorder()
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, home: "/Users/x", log: { _ in })
+        bridge.start()
+        hook(store, "interactive-0001", cwd: "/work/inter", kind: .sessionStart(source: "startup"))
+        hook(store, "0badf00d-aaaa-bbbb-cccc-000000000001", cwd: "/work/bg-one", kind: .sessionStart(source: "startup"))
+        let views = bridge.views()
+        check("listed names: the fake engine lists both sessions",
+              store.agents["interactive-0001"]?.name == "listed-interactive"
+                && store.agents["0badf00d-aaaa-bbbb-cccc-000000000001"]?.name == "nightly-sweep")
+        check("listed names: an interactive session's listed name is not its title",
+              views[SessionKey(host: SessionKey.local, sessionId: "interactive-0001")]?.title == "/work/inter · interact",
+              "\(String(describing: views[SessionKey(host: SessionKey.local, sessionId: "interactive-0001")]?.title))")
+        check("listed names: a background session's listed name is not its title either",
+              views[SessionKey(host: SessionKey.local, sessionId: "0badf00d-aaaa-bbbb-cccc-000000000001")]?.title
+                == "/work/bg-one · 0badf00d")
     }
 
     private struct NotifyCall: Equatable {

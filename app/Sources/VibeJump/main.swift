@@ -91,6 +91,9 @@ if CommandLine.arguments.contains("--telegram-serve") {
                 await MainActor.run { store.apply(request) }
                 return .empty
             },
+            statusline: { post in
+                await MainActor.run { store.applyStatusline(post) }
+            },
             onReject: { _, _, _ in },
             onState: { state in
                 guard case .listening = state else { return }

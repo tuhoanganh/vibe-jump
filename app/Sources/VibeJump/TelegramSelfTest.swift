@@ -90,6 +90,7 @@ extension SelfTest {
         checkTelegramTopics()
         await checkBridgeNotify()
         await checkRuntimeReadiness()
+        await checkTopicListedNames()
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],

@@ -16,35 +16,72 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 import reducer
-from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, EditStatus, Live, PostStatus,
-                   Priority, RenameTopic, ReopenTopic, SendNote, SessionId, StatusMeta, TopicOp,
-                   TopicRecord, TopicView)
+from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, EditOpening, EditStatus, Live,
+                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostOpening, PostStatus, Priority, RenameTopic,
+                   ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts, TopicOp, TopicRecord,
+                   TopicView)
 
 TITLE_MAX_CODEPOINTS = 128
+SEPARATOR = " · "
 
 
-def title(cwd: str, name: str | None, session_id: SessionId) -> str:
-    """`<folder> · <name>`, cut to 128 code points.
-
-    The folder is the last non-empty component of cwd, or the session-id prefix when cwd is
-    bare. A name that is missing or equals the folder falls back to the prefix, so
-    `claude-kubespray` in `kubespray` titles as `kubespray · 41503308`.
-    """
-    folder = _folder(cwd)
-    short = session_id[:8]
-    folder = folder or short
-    clean = (name or "").strip() or None
-    if clean is None or clean == folder:
-        clean = short
-    full = folder if folder == clean else f"{folder} · {clean}"
-    return full[:TITLE_MAX_CODEPOINTS]
+def title(path: str, name: str) -> str:
+    budget = TITLE_MAX_CODEPOINTS - len(SEPARATOR) - len(name)
+    if not path or budget < 2:
+        return name[:TITLE_MAX_CODEPOINTS]
+    return shorten(path, budget) + SEPARATOR + name
 
 
-def _folder(cwd: str) -> str:
-    for part in reversed((cwd or "").split("/")):
-        if part:
-            return part
-    return ""
+def name(session_id: SessionId, custom: str | None, session_name: str | None) -> str:
+    for candidate in (custom, session_name):
+        clean = (candidate or "").strip()
+        if clean:
+            return clean
+    return session_id[:8]
+
+
+def facts(project_dir: str | None, session_name: str | None, shown: TitleFacts, cwd: str) -> TitleFacts:
+    path = next((p for p in (project_dir, shown.path, cwd) if p), None)
+    return TitleFacts(path, session_name if session_name is not None else shown.session_name)
+
+
+def abbreviate(path: str, home: str) -> str:
+    root = home[:-1] if len(home) > 1 and home.endswith("/") else home
+    if not root or root == "/":
+        return path
+    if path == root:
+        return "~"
+    if path.startswith(root + "/"):
+        return "~" + path[len(root):]
+    return path
+
+
+def shorten(path: str, budget: int) -> str:
+    if len(path) <= budget:
+        return path
+    parts = path.split("/")
+    for head in (2, 1):
+        if len(parts) - head < 2:
+            continue
+        lead = "/".join(parts[:head])
+        for tail in range(len(parts) - head - 1, 0, -1):
+            candidate = lead + "/…/" + "/".join(parts[-tail:])
+            if len(candidate) <= budget:
+                return candidate
+    return "…" + path[-(budget - 1):]
+
+
+def opening(version: str | None, model: str | None, effort: str | None, path: str) -> OpeningView:
+    lines = [f"Claude Code v{version}" if version is not None else "Claude Code"]
+    if model is not None and effort is not None:
+        lines.append(f"{model} with {effort} effort")
+    elif model is not None:
+        lines.append(model)
+    elif effort is not None:
+        lines.append(f"{effort} effort")
+    if path:
+        lines.append(path)
+    return OpeningView("\n".join(lines), version is not None and model is not None)
 
 
 def status_text(live: Live, meta: StatusMeta | None, read_only: bool, now: float) -> str:
@@ -112,6 +149,8 @@ def op_key(op: TopicOp) -> tuple:
         return ("topic", "reopen", op.session_id)
     if isinstance(op, RenameTopic):
         return ("topic", "rename", op.session_id)
+    if isinstance(op, (PostOpening, EditOpening)):
+        return ("opening", op.session_id)
     if isinstance(op, (PostStatus, EditStatus)):
         return ("status", op.session_id)
     if isinstance(op, SendNote):
@@ -128,6 +167,8 @@ def priority(op: TopicOp) -> Priority:
         return Priority.LIFECYCLE
     if isinstance(op, SendNote):
         return op.priority
+    if isinstance(op, (PostOpening, EditOpening)):
+        return Priority.NOTICE
     if isinstance(op, (PostStatus, EditStatus)):
         return Priority.STATUS
     if isinstance(op, AnswerPress):
@@ -156,7 +197,7 @@ def diff(views: Mapping[SessionId, TopicView], records: Mapping[SessionId, Topic
 
     Never emits an op whose key is in `inflight`. A view with no record creates one and emits
     nothing else for that session. A status post or edit is emitted only for an open view, and
-    an edit only when the rendered text changed. A closed view emits no status work.
+    an edit only when the rendered text changed.
     """
     ops: list[TopicOp] = []
     for session_id in sorted(views):
@@ -164,15 +205,24 @@ def diff(views: Mapping[SessionId, TopicView], records: Mapping[SessionId, Topic
         record = records.get(session_id)
         if record is None:
             if view.closed is None:
-                _append(ops, CreateTopic(session_id, view.title), inflight)
+                _append(ops, CreateTopic(session_id, view.title, view.facts), inflight)
             continue
         if record.closed is None and view.closed is not None:
             _append(ops, CloseTopic(session_id, record.thread_id, view.closed), inflight)
         elif record.closed is not None and view.closed is None:
             _append(ops, ReopenTopic(session_id, record.thread_id), inflight)
         if record.title != view.title:
-            _append(ops, RenameTopic(session_id, record.thread_id, view.title), inflight)
-        if view.closed is None:
+            _append(ops, RenameTopic(session_id, record.thread_id, view.title, view.facts), inflight)
+        if view.closed is not None:
+            continue
+        if record.closed is None and view.opening is not None:
+            if isinstance(record.opening, OpeningOwed):
+                _append(ops, PostOpening(session_id, record.thread_id, view.opening.text,
+                                         view.opening.complete), inflight)
+            elif isinstance(record.opening, OpeningAwaitingFill) and view.opening.complete:
+                _append(ops, EditOpening(session_id, record.thread_id, record.opening.message_id,
+                                         view.opening.text), inflight)
+        if not isinstance(record.opening, OpeningOwed):
             if record.status_message_id is None:
                 _append(ops, PostStatus(session_id, record.thread_id, view.status_text), inflight)
             elif record.status_text != view.status_text:

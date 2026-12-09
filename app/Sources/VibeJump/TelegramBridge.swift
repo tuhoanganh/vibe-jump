@@ -15,6 +15,18 @@ struct TopicRecord: Equatable, Sendable {
     var statusMessageId: Int?
     /// The last status text sent or attempted this run. Not persisted, so a launch re-edits every live topic once.
     var statusText: String? = nil
+    var facts = TitleFacts()
+    var opening: OpeningWork? = nil
+}
+
+struct TitleFacts: Equatable, Sendable {
+    var path: String? = nil
+    var sessionName: String? = nil
+}
+
+enum OpeningWork: Equatable, Sendable {
+    case owed
+    case awaitingFill(messageId: Int)
 }
 
 struct TopicMap: Equatable, Sendable {
@@ -32,10 +44,12 @@ struct TopicView: Equatable, Sendable {
     var title: String
     var state: TopicState
     var statusText: String? = nil
+    var facts = TitleFacts()
+    var opening: TopicOpening? = nil
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin
+    case create, close, reopen, rename, status, pin, opening
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -44,17 +58,20 @@ struct TopicOpKey: Hashable, Sendable {
 }
 
 enum TopicOp: Equatable, Sendable {
-    case create(SessionKey, title: String, iconColor: Int)
-    case rename(SessionKey, threadId: Int, title: String)
+    case create(SessionKey, title: String, facts: TitleFacts, iconColor: Int)
+    case rename(SessionKey, threadId: Int, title: String, facts: TitleFacts)
     case close(SessionKey, threadId: Int, state: TopicState)
     case reopen(SessionKey, threadId: Int)
+    case postOpening(SessionKey, threadId: Int, text: String, complete: Bool)
+    case editOpening(SessionKey, messageId: Int, text: String)
     case postStatus(SessionKey, threadId: Int, text: String)
     case editStatus(SessionKey, threadId: Int, messageId: Int, text: String)
     case pinStatus(SessionKey, messageId: Int)
 
     var key: SessionKey {
         switch self {
-        case .create(let key, _, _), .rename(let key, _, _), .close(let key, _, _), .reopen(let key, _),
+        case .create(let key, _, _, _), .rename(let key, _, _, _), .close(let key, _, _), .reopen(let key, _),
+             .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _):
             key
         }
@@ -66,6 +83,7 @@ enum TopicOp: Equatable, Sendable {
         case .rename: .rename
         case .close: .close
         case .reopen: .reopen
+        case .postOpening, .editOpening: .opening
         case .postStatus, .editStatus: .status
         case .pinStatus: .pin
         }
@@ -79,7 +97,7 @@ enum TopicOp: Equatable, Sendable {
             "status:\(key.host):\(key.sessionId)"
         case .pinStatus(_, let messageId):
             "statuspin:\(messageId)"
-        case .create, .rename, .close, .reopen:
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening:
             "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
         }
     }
@@ -87,6 +105,7 @@ enum TopicOp: Equatable, Sendable {
     var queuePriority: TelegramPriority {
         switch self {
         case .postStatus, .editStatus, .pinStatus: .status
+        case .postOpening, .editOpening: .notice
         case .create, .rename, .close, .reopen: .lifecycle
         }
     }
@@ -94,7 +113,7 @@ enum TopicOp: Equatable, Sendable {
     var statusFloorThread: Int? {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
-        case .pinStatus, .create, .rename, .close, .reopen: nil
+        case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening: nil
         }
     }
 
@@ -102,16 +121,21 @@ enum TopicOp: Equatable, Sendable {
     var dedupe: Bool {
         switch self {
         case .postStatus, .editStatus, .pinStatus: true
-        case .create, .rename, .close, .reopen: false
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening: false
         }
     }
 
     func calls(chatId: Int64) -> [TelegramCall] {
         switch self {
-        case .create(_, let title, let iconColor):
+        case .create(_, let title, _, let iconColor):
             return [.json("createForumTopic", ["chat_id": chatId, "name": title, "icon_color": iconColor])]
-        case .rename(_, let threadId, let title):
+        case .rename(_, let threadId, let title, _):
             return [.json("editForumTopic", ["chat_id": chatId, "message_thread_id": threadId, "name": title])]
+        case .postOpening(_, let threadId, let text, _):
+            return [.json("sendMessage", ["chat_id": chatId, "message_thread_id": threadId,
+                                          "text": text, "disable_notification": true])]
+        case .editOpening(_, let messageId, let text):
+            return [.json("editMessageText", ["chat_id": chatId, "message_id": messageId, "text": text])]
         case .close(_, let threadId, let state):
             var calls: [TelegramCall] = []
             if state == .ended {
@@ -176,28 +200,42 @@ enum TelegramTopicStyle {
 
 enum TopicNaming {
     static let limit = 128
+    static let separator = " · "
 
-    static func title(cwd: String, sessionId: String, custom: String?, listed: String?) -> String {
-        let short = String(sessionId.prefix(8))
-        let folder = folder(cwd) ?? short
-        let name = name(cwd: cwd, sessionId: sessionId, custom: custom, listed: listed)
-        let full = folder == name ? folder : "\(folder) · \(name)"
-        return cut(full, to: limit)
+    static func title(path: String, name: String) -> String {
+        let budget = limit - count(separator) - count(name)
+        guard !path.isEmpty, budget >= 2 else { return cut(name, to: limit) }
+        return shorten(path, to: budget) + separator + name
     }
 
-    /// The name part of the title: the custom name, then the listed name, then the session-id prefix when the name is missing or equals the folder.
-    static func name(cwd: String, sessionId: String, custom: String?, listed: String?) -> String {
-        let short = String(sessionId.prefix(8))
-        let folder = folder(cwd) ?? short
-        var name = trimmed(custom) ?? trimmed(listed)
-        if name == nil || name == folder { name = short }
-        return name!
+    static func name(sessionId: String, custom: String?, sessionName: String?) -> String {
+        trimmed(custom) ?? trimmed(sessionName) ?? String(sessionId.prefix(8))
     }
 
-    static func folder(_ cwd: String) -> String? {
-        guard let last = cwd.split(separator: "/", omittingEmptySubsequences: true).last else { return nil }
-        let name = String(last)
-        return name.isEmpty ? nil : name
+    static func facts(projectDir: String?, sessionName: String?, shown: TitleFacts, cwd: String) -> TitleFacts {
+        TitleFacts(path: [projectDir, shown.path, cwd].compactMap { $0 }.first { !$0.isEmpty },
+                   sessionName: sessionName ?? shown.sessionName)
+    }
+
+    static func abbreviate(_ path: String, home: String) -> String {
+        let root = home.count > 1 && home.hasSuffix("/") ? String(home.dropLast()) : home
+        guard !root.isEmpty, root != "/" else { return path }
+        if path == root { return "~" }
+        if path.hasPrefix(root + "/") { return "~" + path.dropFirst(root.count) }
+        return path
+    }
+
+    static func shorten(_ path: String, to budget: Int) -> String {
+        guard count(path) > budget else { return path }
+        let parts = path.components(separatedBy: "/")
+        for head in [2, 1] where parts.count - head >= 2 {
+            let lead = parts.prefix(head).joined(separator: "/")
+            for tail in stride(from: parts.count - head - 1, through: 1, by: -1) {
+                let candidate = lead + "/…/" + parts.suffix(tail).joined(separator: "/")
+                if count(candidate) <= budget { return candidate }
+            }
+        }
+        return "…" + String(String.UnicodeScalarView(path.unicodeScalars.suffix(budget - 1)))
     }
 
     static func cut(_ text: String, to limit: Int) -> String {
@@ -208,9 +246,29 @@ enum TopicNaming {
         return result
     }
 
+    private static func count(_ text: String) -> Int { text.unicodeScalars.count }
+
     private static func trimmed(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
+    }
+}
+
+struct TopicOpening: Equatable, Sendable {
+    let text: String
+    let complete: Bool
+
+    init(version: String?, model: String?, effort: String?, path: String) {
+        var lines = [version.map { "Claude Code v\($0)" } ?? "Claude Code"]
+        switch (model, effort) {
+        case let (model?, effort?): lines.append("\(model) with \(effort) effort")
+        case let (model?, nil): lines.append(model)
+        case let (nil, effort?): lines.append("\(effort) effort")
+        case (nil, nil): break
+        }
+        if !path.isEmpty { lines.append(path) }
+        text = lines.joined(separator: "\n")
+        complete = version != nil && model != nil
     }
 }
 
@@ -222,7 +280,7 @@ enum TopicPlan {
         for (key, view) in ordered {
             guard let record = map[key] else {
                 if !inflight.contains(TopicOpKey(kind: .create, topic: key)) {
-                    ops.append(.create(key, title: view.title, iconColor: iconColor))
+                    ops.append(.create(key, title: view.title, facts: view.facts, iconColor: iconColor))
                 }
                 continue
             }
@@ -236,9 +294,20 @@ enum TopicPlan {
                 }
             }
             if record.title != view.title, !inflight.contains(TopicOpKey(kind: .rename, topic: key)) {
-                ops.append(.rename(key, threadId: record.threadId, title: view.title))
+                ops.append(.rename(key, threadId: record.threadId, title: view.title, facts: view.facts))
             }
-            if record.state.isOpen, view.state.isOpen, let statusText = view.statusText,
+            guard record.state.isOpen, view.state.isOpen else { continue }
+            if let opening = view.opening, !inflight.contains(TopicOpKey(kind: .opening, topic: key)) {
+                switch record.opening {
+                case .owed?:
+                    ops.append(.postOpening(key, threadId: record.threadId, text: opening.text, complete: opening.complete))
+                case .awaitingFill(let messageId)? where opening.complete:
+                    ops.append(.editOpening(key, messageId: messageId, text: opening.text))
+                default:
+                    break
+                }
+            }
+            if record.opening != .owed, let statusText = view.statusText,
                record.statusText != statusText, !inflight.contains(TopicOpKey(kind: .status, topic: key)) {
                 if let messageId = record.statusMessageId {
                     ops.append(.editStatus(key, threadId: record.threadId, messageId: messageId, text: statusText))
@@ -267,6 +336,8 @@ enum TopicPersistence {
         var state: TopicState
         var updatedAt: Double
         var statusMessageId: Int?
+        var path: String?
+        var sessionName: String?
     }
 
     static func load(from dir: URL) -> TopicMap {
@@ -278,7 +349,8 @@ enum TopicPersistence {
             map.records[SessionKey(host: topic.host, sessionId: topic.sessionId)] =
                 TopicRecord(threadId: topic.threadId, title: topic.title, state: topic.state,
                             updatedAt: Date(timeIntervalSince1970: topic.updatedAt),
-                            statusMessageId: topic.statusMessageId)
+                            statusMessageId: topic.statusMessageId,
+                            facts: TitleFacts(path: topic.path, sessionName: topic.sessionName))
         }
         return map
     }
@@ -291,7 +363,8 @@ enum TopicPersistence {
                 WireTopic(host: $0.key.host, sessionId: $0.key.sessionId, threadId: $0.value.threadId,
                           title: $0.value.title, state: $0.value.state,
                           updatedAt: $0.value.updatedAt.timeIntervalSince1970,
-                          statusMessageId: $0.value.statusMessageId)
+                          statusMessageId: $0.value.statusMessageId,
+                          path: $0.value.facts.path, sessionName: $0.value.facts.sessionName)
             }
         let data = try JSONEncoder().encode(Wire(version: 1, topics: topics))
         try HookInstaller.writeAtomically(data, to: dir.appendingPathComponent(fileName), mode: 0o600)
@@ -346,6 +419,7 @@ final class TelegramBridge {
     private let transport: TopicTransport
     private let log: @Sendable (String) -> Void
     private let clock: @Sendable () -> Date
+    private let home: String
 
     private(set) var map: TopicMap
     private var inflight: Set<TopicOpKey> = []
@@ -356,6 +430,7 @@ final class TelegramBridge {
     init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.macIconColor,
          threads: TopicThreads = TopicThreads(), isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
+         home: String = NSHomeDirectory(),
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -364,6 +439,7 @@ final class TelegramBridge {
         self.isEnabled = isEnabled
         self.transport = transport
         self.clock = clock
+        self.home = home
         self.log = log
         map = TopicPersistence.load(from: supportDir)
     }
@@ -415,6 +491,8 @@ final class TelegramBridge {
             forget(op)
         case .failed where op.kind == .status:
             statusFailed(op)
+        case .failed where op.kind == .opening:
+            openingFailed(op)
         default:
             break
         }
@@ -425,14 +503,17 @@ final class TelegramBridge {
         for (key, live) in store.live.records where key.host == SessionKey.local {
             let state: TopicState = live.phase.isEnded ? .ended : (store.archived.contains(key) ? .archived : .open)
             let custom = store.names.session(NameKey.hook(host: key.host, sessionId: key.sessionId))
-            let listed = store.agents[key.sessionId]?.name
-            let statusText = state.isOpen
-                ? TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
-                                   readOnly: TopicStatus.readOnly(live), now: clock())
-                : nil
-            views[key] = TopicView(title: TopicNaming.title(cwd: live.cwd, sessionId: key.sessionId,
-                                                            custom: custom, listed: listed),
-                                   state: state, statusText: statusText)
+            let facts = TopicNaming.facts(projectDir: live.projectDir, sessionName: live.sessionName,
+                                          shown: map[key]?.facts ?? TitleFacts(), cwd: live.cwd)
+            let name = TopicNaming.name(sessionId: key.sessionId, custom: custom, sessionName: facts.sessionName)
+            let shown = facts.path.map { TopicNaming.abbreviate($0, home: home) } ?? ""
+            var view = TopicView(title: TopicNaming.title(path: shown, name: name), state: state, facts: facts)
+            if state.isOpen {
+                view.statusText = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
+                                                   readOnly: TopicStatus.readOnly(live), now: clock())
+                view.opening = TopicOpening(version: live.version, model: live.model, effort: live.effort, path: shown)
+            }
+            views[key] = view
         }
         for key in ended where views[key] == nil {
             guard let record = map[key] else { continue }
@@ -451,9 +532,12 @@ final class TelegramBridge {
     private func complete(_ op: TopicOp, _ reply: TelegramReply) {
         guard apply(op, reply) else { return }
         if let line = line(for: op) { log(line) }
-        if case .editStatus = op {
+        switch op {
+        case .editStatus, .postOpening, .editOpening:
             reconcile()
             return
+        default:
+            break
         }
         save()
         threads.replace(map.ownedThreads)
@@ -494,6 +578,14 @@ final class TelegramBridge {
         }
     }
 
+    private func openingFailed(_ op: TopicOp) {
+        guard var record = map[op.key] else { return }
+        record.opening = nil
+        map[op.key] = record
+        log("tg opening failed \(sid8(op.key))")
+        reconcile()
+    }
+
     private func forget(_ op: TopicOp) {
         guard let record = map[op.key] else { return }
         map[op.key] = nil
@@ -505,13 +597,14 @@ final class TelegramBridge {
 
     private func apply(_ op: TopicOp, _ reply: TelegramReply) -> Bool {
         switch op {
-        case .create(let key, let title, _):
+        case .create(let key, let title, let facts, _):
             guard let threadId = reply.threadId else { return false }
             map[key] = TopicRecord(threadId: threadId, title: title, state: .open,
-                                   updatedAt: Date(), statusMessageId: nil)
-        case .rename(let key, _, let title):
+                                   updatedAt: Date(), statusMessageId: nil, facts: facts, opening: .owed)
+        case .rename(let key, _, let title, let facts):
             guard var record = map[key] else { return false }
             record.title = title
+            record.facts = facts
             record.updatedAt = Date()
             map[key] = record
         case .close(let key, _, let state):
@@ -523,6 +616,14 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.state = .open
             record.updatedAt = Date()
+            map[key] = record
+        case .postOpening(let key, _, _, let complete):
+            guard var record = map[key] else { return false }
+            record.opening = complete ? nil : reply.messageId.map { .awaitingFill(messageId: $0) }
+            map[key] = record
+        case .editOpening(let key, _, _):
+            guard var record = map[key] else { return false }
+            record.opening = nil
             map[key] = record
         case .postStatus(let key, _, let text):
             guard let messageId = reply.messageId, var record = map[key] else { return false }
@@ -542,14 +643,18 @@ final class TelegramBridge {
     private func line(for op: TopicOp) -> String? {
         let id = sid8(op.key)
         switch op {
-        case .create(let key, _, _):
+        case .create(let key, _, _, _):
             return "tg topic create \(id) thread=\(map[key]?.threadId ?? 0)"
-        case .rename(_, let threadId, _):
+        case .rename(_, let threadId, _, _):
             return "tg topic rename \(id) thread=\(threadId)"
         case .close(_, let threadId, _):
             return "tg topic close \(id) thread=\(threadId)"
         case .reopen(_, let threadId):
             return "tg topic reopen \(id) thread=\(threadId)"
+        case .postOpening(_, let threadId, _, _):
+            return "tg opening post \(id) thread=\(threadId)"
+        case .editOpening:
+            return "tg opening fill \(id)"
         case .postStatus(_, let threadId, _):
             return "tg status post \(id) thread=\(threadId) message=\(map[op.key]?.statusMessageId ?? 0)"
         case .editStatus, .pinStatus:
@@ -681,7 +786,7 @@ final class TelegramRuntime {
         if connection?.key != key {
             let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
             let username = await TelegramPoller.username(client)
-            connection = (key, client, TelegramBotQueue(client: client), username)
+            if connection?.key != key { connection = (key, client, TelegramBotQueue(client: client), username) }
         }
         guard let connection else { return nil }
         return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,

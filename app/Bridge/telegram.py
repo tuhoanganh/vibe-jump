@@ -23,11 +23,13 @@ from model import (
     CreateTopic,
     Drop,
     DropReason,
+    EditOpening,
     EditStatus,
     NetworkDown,
     NotModified,
     Ok,
     OpResult,
+    PostOpening,
     PostStatus,
     Press,
     Priority,
@@ -327,6 +329,12 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
     if isinstance(op, CreateTopic):
         return (("createForumTopic",
                  {"chat_id": chat_id, "name": op.title, "icon_color": icon_color}),)
+    if isinstance(op, PostOpening):
+        return (("sendMessage", {"chat_id": chat_id, "message_thread_id": op.thread,
+                                 "text": op.text, "disable_notification": True}),)
+    if isinstance(op, EditOpening):
+        return (("editMessageText",
+                 {"chat_id": chat_id, "message_id": op.message_id, "text": op.text}),)
     if isinstance(op, PostStatus):
         calls = [("sendMessage", {"chat_id": chat_id, "message_thread_id": op.thread,
                                   "text": op.text, "disable_notification": True})]

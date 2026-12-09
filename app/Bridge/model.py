@@ -353,7 +353,8 @@ class CloseReason(enum.Enum):
 @dataclass(frozen=True)
 class StatusMeta:
     """One session's statusLine values, from meta/<sid>.json. Used percentages are 0..100;
-    resets are epoch seconds. Every field but the id may be absent."""
+    resets are epoch seconds. Every field but the id may be absent. project_dir is the folder the
+    session started in."""
     session_id: SessionId
     model: str | None = None
     effort: str | None = None
@@ -361,6 +362,31 @@ class StatusMeta:
     usage_7d: int | None = None
     reset_5h: float | None = None
     reset_7d: float | None = None
+    version: str | None = None
+    project_dir: str | None = None
+    session_name: str | None = None
+
+
+@dataclass(frozen=True)
+class TitleFacts:
+    path: str | None = None
+    session_name: str | None = None
+
+
+@dataclass(frozen=True)
+class OpeningOwed:
+    pass
+
+
+@dataclass(frozen=True)
+class OpeningAwaitingFill:
+    message_id: int
+
+
+@dataclass(frozen=True)
+class OpeningView:
+    text: str
+    complete: bool
 
 
 @dataclass(frozen=True)
@@ -371,6 +397,8 @@ class TopicRecord:
     status_message_id: int | None = None
     status_text: str | None = None
     closed: CloseReason | None = None
+    facts: TitleFacts = TitleFacts()
+    opening: OpeningOwed | OpeningAwaitingFill | None = None
 
 
 @dataclass(frozen=True)
@@ -380,6 +408,8 @@ class TopicView:
     title: str
     closed: CloseReason | None
     status_text: str
+    facts: TitleFacts = TitleFacts()
+    opening: OpeningView | None = None
 
 
 class Priority(IntEnum):
@@ -395,6 +425,23 @@ class Priority(IntEnum):
 class CreateTopic:
     session_id: SessionId
     title: str
+    facts: TitleFacts = TitleFacts()
+
+
+@dataclass(frozen=True)
+class PostOpening:
+    session_id: SessionId
+    thread: int
+    text: str
+    complete: bool
+
+
+@dataclass(frozen=True)
+class EditOpening:
+    session_id: SessionId
+    thread: int
+    message_id: int
+    text: str
 
 
 @dataclass(frozen=True)
@@ -417,6 +464,7 @@ class RenameTopic:
     session_id: SessionId
     thread: int
     title: str
+    facts: TitleFacts = TitleFacts()
 
 
 @dataclass(frozen=True)
@@ -449,8 +497,8 @@ class AnswerPress:
     text: str
 
 
-TopicOp = Union[CreateTopic, PostStatus, EditStatus, RenameTopic, CloseTopic, ReopenTopic, SendNote,
-                AnswerPress]
+TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, CloseTopic,
+                ReopenTopic, SendNote, AnswerPress]
 
 
 @dataclass(frozen=True)
@@ -480,4 +528,4 @@ class MetaSeen:
 class PanesSeen:
     """A `tmux list-panes` scan. ok gates closing topics for absent panes."""
     ok: bool
-    panes: tuple[tuple[PaneId, str], ...] = ()
+    panes: tuple[PaneId, ...] = ()

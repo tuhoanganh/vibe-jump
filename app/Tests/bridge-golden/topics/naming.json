@@ -1,0 +1,135 @@
+{
+  "case" : "naming",
+  "openings" : [
+    {
+      "complete" : true,
+      "effort" : "xhigh",
+      "model" : "claude-combo-opus-5-5",
+      "path" : "~/Downloads/ai-artifacts",
+      "text" : "Claude Code v2.1.339\nclaude-combo-opus-5-5 with xhigh effort\n~/Downloads/ai-artifacts",
+      "version" : "2.1.339"
+    },
+    {
+      "complete" : false,
+      "effort" : null,
+      "model" : null,
+      "path" : "~/proj",
+      "text" : "Claude Code\n~/proj",
+      "version" : null
+    },
+    {
+      "complete" : true,
+      "effort" : null,
+      "model" : "Sonnet 5.5",
+      "path" : "~/proj",
+      "text" : "Claude Code v2.1.337\nSonnet 5.5\n~/proj",
+      "version" : "2.1.337"
+    },
+    {
+      "complete" : false,
+      "effort" : "high",
+      "model" : null,
+      "path" : "/private/tmp/scratch",
+      "text" : "Claude Code\nhigh effort\n/private/tmp/scratch",
+      "version" : null
+    },
+    {
+      "complete" : false,
+      "effort" : "medium",
+      "model" : null,
+      "path" : "",
+      "text" : "Claude Code v2.1.337\nmedium effort",
+      "version" : "2.1.337"
+    }
+  ],
+  "titles" : [
+    {
+      "custom" : null,
+      "home" : "/Users/x",
+      "path" : "/Users/x/Downloads/ai-artifacts",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "~/Downloads/ai-artifacts · f80bd79a"
+    },
+    {
+      "custom" : "Mine",
+      "home" : "/Users/x",
+      "path" : "/Users/x",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : "Casual greeting",
+      "title" : "~ · Mine"
+    },
+    {
+      "custom" : null,
+      "home" : "/Users/x",
+      "path" : "/Users/xavier/proj",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : "Casual greeting",
+      "title" : "/Users/xavier/proj · Casual greeting"
+    },
+    {
+      "custom" : "  ",
+      "home" : "/Users/x/",
+      "path" : "/Users/x/proj",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "~/proj · f80bd79a"
+    },
+    {
+      "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "home" : "/home/juniper",
+      "path" : "/home/juniper/a/b/c/deep/folder",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "~/a/b/c/deep/folder · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "home" : "/home/juniper",
+      "path" : "/home/juniper/a/b/c/deep/folder",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "…folder · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "custom" : "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "home" : "/home/juniper",
+      "path" : "/private/var/folders/sq/T/vjs19/work/proj",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "/private/…/work/proj · nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "custom" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "home" : "/home/juniper",
+      "path" : "/home/juniper/a/b/c/deep/folder",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "custom" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb👨‍👩‍👧‍👦",
+      "home" : "/home/juniper",
+      "path" : "/home/juniper/a/b/c/deep/folder",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "~/a/…/deep/folder · bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb👨‍👩‍👧‍👦"
+    },
+    {
+      "custom" : null,
+      "home" : "/home/juniper",
+      "path" : "/home/juniper/Downloads/ai-artifacts/vibe-jump/app/Sources/VibeJump/Telegram/Bridge/Topics/Naming/Golden",
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : "Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu",
+      "title" : "~/Downloads/…/Topics/Naming/Golden · Kết nối USB-C trên TV Samsung qua cổng HDMI và cách khắc phục lỗi không nhận tín hiệu"
+    },
+    {
+      "custom" : null,
+      "home" : "/home/juniper",
+      "path" : null,
+      "session_id" : "f80bd79a-5dc6-4513-b162-dd6f365c2b43",
+      "session_name" : null,
+      "title" : "f80bd79a"
+    }
+  ]
+}

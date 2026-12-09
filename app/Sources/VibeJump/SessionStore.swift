@@ -403,14 +403,11 @@ final class SessionStore: ObservableObject {
         answerFieldFocused = false
     }
 
-    /// Emits the name part the topic title resolves to, so both hosts render the title the same way.
     private func notifyRename(_ target: RenameTarget) {
         guard case .session(let nameKey) = target,
               let key = sessionKey(forNameKey: nameKey),
-              let live = live.records[key] else { return }
-        let name = TopicNaming.name(cwd: live.cwd, sessionId: key.sessionId,
-                                    custom: names.session(nameKey), listed: nil)
-        changeFeed.send(.renamed(key, name: name))
+              live.records[key] != nil else { return }
+        changeFeed.send(.renamed(key, name: names.session(nameKey) ?? ""))
     }
 
     private func sessionKey(forNameKey raw: String) -> SessionKey? {

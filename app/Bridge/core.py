@@ -12,6 +12,7 @@ leaves only when Telegram confirms it.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, replace
 from typing import Sequence
@@ -20,10 +21,11 @@ import reducer
 import store
 import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
-                   Drop, DropReason, EditStatus, Ended, EventKind, Live, MetaSeen, NotModified, Ok,
-                   OpResult, PaneId, PanesSeen, PostStatus, Press, Priority, RecordKind, Refused,
-                   ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text,
-                   ThreadGone, TopicOp, TopicRecord, TopicView, Update)
+                   Drop, DropReason, EditOpening, EditStatus, Ended, EventKind, Live, MetaSeen,
+                   NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneId, PanesSeen, PostOpening,
+                   PostStatus, Press, Priority, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote,
+                   SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp,
+                   TopicRecord, TopicView, Update)
 
 SPOOL_TICK_S = 0.25
 
@@ -49,7 +51,6 @@ class Session:
     id: SessionId
     live: Live
     pane: PaneId | None = None
-    tmux_name: str | None = None
     name: str | None = None
     archived: bool = False
     pane_gone: bool = False
@@ -76,8 +77,10 @@ class Effects:
 
 
 class Core:
-    def __init__(self, saved: store.Saved, metas: dict | None = None, log=None) -> None:
+    def __init__(self, saved: store.Saved, metas: dict | None = None, log=None,
+                 home: str | None = None) -> None:
         self._logger = log
+        self.home = home if home is not None else os.path.expanduser("~")
         self.sessions: dict[SessionId, Session] = {}
         self.topics: dict[SessionId, TopicRecord] = {}
         self.notes: dict[int, Note] = {}
@@ -98,8 +101,9 @@ class Core:
                     session.meta = meta
 
     @classmethod
-    def start(cls, saved: store.Saved, metas: dict | None = None, log=None) -> "Core":
-        return cls(saved, metas, log)
+    def start(cls, saved: store.Saved, metas: dict | None = None, log=None,
+              home: str | None = None) -> "Core":
+        return cls(saved, metas, log, home)
 
     def _restore(self, saved: store.Saved) -> None:
         for raw_sid, obj in saved.sessions.items():
@@ -129,10 +133,6 @@ class Core:
             session = self.sessions.get(SessionId(raw_sid))
             if session is not None:
                 session.pane_gone = True
-        for raw_sid, name in saved.tmux.items():
-            session = self.sessions.get(SessionId(raw_sid))
-            if session is not None:
-                session.tmux_name = name
         for item in saved.notes:
             parsed = _note_from(item)
             if parsed is not None:
@@ -180,6 +180,9 @@ class Core:
                 "status_message_id": record.status_message_id,
                 "status_text": record.status_text,
                 "closed": record.closed.value if record.closed is not None else None,
+                "path": record.facts.path,
+                "session_name": record.facts.session_name,
+                "opening": _opening_to(record.opening),
             }
             for sid, record in self.topics.items()
         }
@@ -187,7 +190,6 @@ class Core:
         archived = [str(sid) for sid, s in self.sessions.items() if s.archived]
         panes = {str(sid): s.pane.value for sid, s in self.sessions.items() if s.pane is not None}
         panes_gone = [str(sid) for sid, s in self.sessions.items() if s.pane_gone]
-        tmux = {str(sid): s.tmux_name for sid, s in self.sessions.items() if s.tmux_name is not None}
         notes = [[nid, note.session_id, note.html, note.silent, int(note.priority)]
                  for nid, note in self.notes.items()]
         return store.Saved(
@@ -200,7 +202,6 @@ class Core:
             archived=archived,
             panes=panes,
             panes_gone=panes_gone,
-            tmux=tmux,
             notes=notes,
             next_note=self.next_note,
         )
@@ -345,7 +346,7 @@ class Core:
         for key in self.inflight:
             if len(key) == 3 and key[0] == "topic" and key[2] == session_id:
                 drop.add(key)
-            elif len(key) == 2 and key[0] == "status" and key[1] == session_id:
+            elif len(key) == 2 and key[0] in ("status", "opening") and key[1] == session_id:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "note" and _note_session(self.notes.get(key[1])) == session_id:
                 drop.add(key)
@@ -356,6 +357,24 @@ class Core:
             self._log("tg op failed", kind=_kind_word(op))
         if isinstance(op, CreateTopic):
             return self._apply_create(op, reply, refused)
+        if isinstance(op, PostOpening):
+            record = self.topics.get(op.session_id)
+            if record is None:
+                return False
+            message_id = reply.message_id if reply is not None else None
+            fill = None if refused or op.complete or message_id is None else OpeningAwaitingFill(message_id)
+            self.topics[op.session_id] = replace(record, opening=fill)
+            if not refused:
+                self._log("tg opening post", sid=_sid8(op.session_id), thread=op.thread)
+            return True
+        if isinstance(op, EditOpening):
+            record = self.topics.get(op.session_id)
+            if record is None:
+                return False
+            self.topics[op.session_id] = replace(record, opening=None)
+            if not refused:
+                self._log("tg opening fill", sid=_sid8(op.session_id))
+            return True
         if isinstance(op, PostStatus):
             record = self.topics.get(op.session_id)
             if record is None:
@@ -379,7 +398,7 @@ class Core:
             record = self.topics.get(op.session_id)
             if record is None:
                 return False
-            self.topics[op.session_id] = replace(record, title=op.title)
+            self.topics[op.session_id] = replace(record, title=op.title, facts=op.facts)
             self._log("tg topic rename", sid=_sid8(op.session_id), thread=op.thread)
             return True
         if isinstance(op, CloseTopic):
@@ -412,7 +431,7 @@ class Core:
             self.create_refused.add(op.session_id)
             self._log("tg op failed", kind="create")
             return False
-        self.topics[op.session_id] = TopicRecord(thread, op.title)
+        self.topics[op.session_id] = TopicRecord(thread, op.title, facts=op.facts, opening=OpeningOwed())
         self.create_refused.discard(op.session_id)
         self._log("tg topic create", sid=_sid8(op.session_id), thread=thread)
         return True
@@ -427,16 +446,12 @@ class Core:
         return self._apply_panes(seen.panes)
 
     def _apply_panes(self, panes: tuple) -> bool:
-        present = {pane: name for pane, name in panes}
+        present = set(panes)
         changed = False
         for session in self.sessions.values():
             if session.pane is None or isinstance(session.live.phase, Ended):
                 continue
-            if session.pane in present:
-                if session.tmux_name != present[session.pane]:
-                    session.tmux_name = present[session.pane]
-                    changed = True
-            elif not session.pane_gone:
+            if session.pane not in present and not session.pane_gone:
                 session.pane_gone = True
                 changed = True
         return changed
@@ -452,9 +467,16 @@ class Core:
                 closed = CloseReason.ARCHIVED
             else:
                 closed = None
-            title = topics.title(session.live.cwd, _display_name(session), session_id)
-            text = topics.status_text(session.live, session.meta, session.pane is None, now)
-            views[session_id] = TopicView(session_id, title, closed, text)
+            meta = session.meta
+            record = self.topics.get(session_id)
+            facts = topics.facts(meta.project_dir if meta else None, meta.session_name if meta else None,
+                                 record.facts if record else TitleFacts(), session.live.cwd)
+            shown = topics.abbreviate(facts.path, self.home) if facts.path else ""
+            name = topics.name(session_id, session.name, facts.session_name)
+            text = topics.status_text(session.live, meta, session.pane is None, now)
+            opening = topics.opening(meta.version if meta else None, meta.model if meta else None,
+                                     meta.effort if meta else None, shown)
+            views[session_id] = TopicView(session_id, topics.title(shown, name), closed, text, facts, opening)
         return views
 
     def _reconcile(self, now: float) -> list[TopicOp]:
@@ -497,17 +519,9 @@ def _effective_ask(session: Session) -> bool:
     return session.ask is None or session.ask.resolution is None
 
 
-def _display_name(session: Session) -> str | None:
-    if session.name:
-        return session.name
-    name = session.tmux_name
-    if name is not None and name.startswith("claude-"):
-        return name[len("claude-"):]
-    return name
-
-
 def _op_session(op: TopicOp) -> SessionId | None:
-    if isinstance(op, (CreateTopic, PostStatus, EditStatus, RenameTopic, CloseTopic, ReopenTopic)):
+    if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
+                       CloseTopic, ReopenTopic)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)
@@ -523,6 +537,8 @@ def _note_session(note: Note | None) -> SessionId | None:
 def _kind_word(op: TopicOp) -> str:
     if isinstance(op, CreateTopic):
         return "create"
+    if isinstance(op, (PostOpening, EditOpening)):
+        return "opening"
     if isinstance(op, (PostStatus, EditStatus)):
         return "status"
     if isinstance(op, RenameTopic):
@@ -556,7 +572,28 @@ def _topic_from(obj: object) -> TopicRecord | None:
             closed = CloseReason(raw_closed)
         except ValueError:
             return None
-    return TopicRecord(thread, title, message_id, text, closed)
+    path = obj.get("path")
+    session_name = obj.get("session_name")
+    if any(value is not None and not isinstance(value, str) for value in (path, session_name)):
+        return None
+    raw_opening = obj.get("opening")
+    if raw_opening is None:
+        opening = None
+    elif raw_opening == "owed":
+        opening = OpeningOwed()
+    elif isinstance(raw_opening, int) and not isinstance(raw_opening, bool):
+        opening = OpeningAwaitingFill(raw_opening)
+    else:
+        return None
+    return TopicRecord(thread, title, message_id, text, closed, TitleFacts(path, session_name), opening)
+
+
+def _opening_to(opening: OpeningOwed | OpeningAwaitingFill | None) -> str | int | None:
+    if isinstance(opening, OpeningOwed):
+        return "owed"
+    if isinstance(opening, OpeningAwaitingFill):
+        return opening.message_id
+    return None
 
 
 def _note_from(item: object) -> tuple[int, Note] | None:

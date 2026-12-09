@@ -160,7 +160,6 @@ class Saved:
     archived: list[str] = field(default_factory=list)
     panes: dict[str, str] = field(default_factory=dict)
     panes_gone: list[str] = field(default_factory=list)
-    tmux: dict[str, str] = field(default_factory=dict)
     notes: list[list] = field(default_factory=list)
     next_note: int = 1
 
@@ -226,7 +225,6 @@ def load_state(path: Path) -> Saved:
         archived=_stored_list(parsed.get("archived", [])),
         panes=_stored_names(parsed.get("panes", {})),
         panes_gone=_stored_list(parsed.get("panes_gone", [])),
-        tmux=_stored_names(parsed.get("tmux", {})),
         notes=_stored_notes(parsed.get("notes", [])),
         next_note=_stored_int(parsed.get("next_note", 1)),
     )
@@ -247,7 +245,6 @@ def save_state(path: Path, saved: Saved) -> None:
         "archived": sorted(saved.archived),
         "panes": _ordered(saved.panes),
         "panes_gone": sorted(saved.panes_gone),
-        "tmux": _ordered(saved.tmux),
         "notes": saved.notes,
         "next_note": saved.next_note,
     }
@@ -288,7 +285,9 @@ def _parse_meta(obj: object, stem: str) -> StatusMeta | None:
         effort = effort.lower()
     five_used, five_reset = _window(obj.get("five_hour"))
     seven_used, seven_reset = _window(obj.get("seven_day"))
-    return StatusMeta(SessionId(session_id), model, effort, five_used, seven_used, five_reset, seven_reset)
+    return StatusMeta(SessionId(session_id), model, effort, five_used, seven_used, five_reset, seven_reset,
+                      _clean(obj.get("version"), 32), _path(obj.get("project_dir")),
+                      _clean(obj.get("session_name"), 128))
 
 
 def _clip(value: object, limit: int) -> str | None:
@@ -296,6 +295,23 @@ def _clip(value: object, limit: int) -> str | None:
         return None
     text = value.strip()
     return text[:limit] if text else None
+
+
+def _clean(value: object, limit: int) -> str | None:
+    if not isinstance(value, str) or _has_control(value):
+        return None
+    text = value.strip()
+    return text[:limit] if text else None
+
+
+def _path(value: object) -> str | None:
+    if not isinstance(value, str) or not value.startswith("/") or len(value) > 1024 or _has_control(value):
+        return None
+    return value
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in text)
 
 
 def _window(obj: object) -> tuple[int | None, float | None]:

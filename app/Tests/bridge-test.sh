@@ -66,7 +66,7 @@ ck "the bridge starts and reaches the fake Bot API" wait_for "grep -q 'bridge up
 
 TAB=$'\t'
 pane_of() { tmux list-panes -a -F "#{pane_id}${TAB}#{session_name}" | awk -F"$TAB" -v s="$1" '$2 == s { print $1; exit }'; }
-SCRATCH="$T/vjprobe-test"; mkdir -p "$SCRATCH"
+SCRATCH="$H/vjprobe-test"; mkdir -p "$SCRATCH"
 tmux new-session -d -s vjprobe-test -c "$SCRATCH" "$ROOT/app/Tests/stub-claude.sh"
 wait_for "tmux has-session -t =vjprobe-test"
 PANE="$(pane_of vjprobe-test)"
@@ -124,6 +124,25 @@ elif op == "field":
     for r in rows:
         if r.get("method") == sys.argv[3]:
             print(r.get(sys.argv[4], "")); break
+elif op == "sends":
+    tid = int(sys.argv[3])
+    print(" ".join(str(r.get("message_id")) for r in rows if r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid))
+elif op == "order":
+    tid = int(sys.argv[3])
+    sends = [i for i, r in enumerate(rows) if r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid]
+    pins = [i for i, r in enumerate(rows) if r.get("method") == "pinChatMessage" and r.get("ok")]
+    if len(sends) < 2:
+        print("no")
+    else:
+        first, second = rows[sends[0]], rows[sends[1]]
+        status_pins = [i for i in pins if rows[i].get("message_id") == second.get("message_id")]
+        opening_pinned = any(rows[i].get("message_id") == first.get("message_id") for i in pins)
+        silent = first.get("silent") and second.get("silent")
+        print("yes" if status_pins and sends[1] < status_pins[0] and silent and not opening_pinned else "no")
+elif op == "edits":
+    mid = int(sys.argv[3])
+    lens = [str(r.get("text_len")) for r in rows if r.get("method") == "editMessageText" and r.get("ok") and r.get("message_id") == mid]
+    print(" ".join(lens))
 Q_PY
 Q() { python3 -I "$T/q.py" "$T/calls.log" "$@"; }
 hook() { printf '%s\n' "$2" | TMUX_PANE="$1" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
@@ -135,17 +154,26 @@ hook "$PANE" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID\",\"tr
 
 ck "SessionStart creates the topic" wait_for "[ -n \"\$(Q created)\" ]"
 T1="$(Q created | awk '{print $1}')"
-ck "the topic is named <folder> · <sid8>" [ "$(Q name createForumTopic)" = "vjprobe-test · 41503308" ]
-ck "the status message is sent into the new topic" wait_for "[ \"\$(Q thread-op sendMessage $T1)\" = yes ]"
-ck "the status message has text" [ "$(Q field sendMessage text_len)" -gt 0 ]
+ck "the topic is named <start path with ~> · <sid8>" [ "$(Q name createForumTopic)" = "~/vjprobe-test · 41503308" ]
 ck "the status message is pinned" wait_for "[ \"\$(Q has pinChatMessage)\" = yes ]"
-ck "the pin targets a real message" [ "$(Q field pinChatMessage message_id)" -gt 0 ]
-ck "SessionStart creates, sends, then pins, in order" [ "$(Q ordered createForumTopic sendMessage pinChatMessage)" = yes ]
+ck "SessionStart creates, then sends the opening, then the status, then pins the status" [ "$(Q order $T1)" = yes ]
+OPENING="$(Q sends $T1 | awk '{print $1}')"
+BARE="Claude Code
+~/vjprobe-test"
+ck "the opening before any meta is the header and the start path" [ "$(Q field sendMessage text_len)" = "${#BARE}" ]
+mkdir -p "$D/meta"; chmod 700 "$D/meta"
+printf '{"session_id":"%s","model":"Sonnet 5.5","effort":"xhigh","five_hour":null,"seven_day":null,"version":"2.1.339","project_dir":"%s","session_name":null}\n' "$SID" "$SCRATCH" > "$D/meta/$SID.json"
+FULL="Claude Code v2.1.339
+Sonnet 5.5 with xhigh effort
+~/vjprobe-test"
+ck "the first meta read fills the opening with one edit" wait_for "[ \"\$(Q edits $OPENING)\" = ${#FULL} ]"
 
-hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"prompt\":\"PROMPT_SECRET_MARKER_7Q2Z\"}"
+hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH/sub\",\"prompt\":\"PROMPT_SECRET_MARKER_7Q2Z\"}"
 E0="$(Q count editMessageText)"
 hook "$PANE" "{\"hook_event_name\":\"Stop\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"last_assistant_message\":\"done\"}"
 ck "Stop edits the pinned status past the 20 s floor" wait_long "[ \"\$(Q count editMessageText)\" -gt $E0 ]"
+ck "a cd and the tmux session name rename nothing" [ "$(Q count editForumTopic)" = 0 ]
+ck "the opening is filled once" [ "$(Q edits $OPENING)" = "${#FULL}" ]
 
 notify "{\"sessionId\":\"$SID\",\"rename\":\"kubespray2\"}"
 ck "a rename notify renames the topic" wait_for "[ -n \"\$(Q last-edit-name)\" ]"
@@ -155,18 +183,27 @@ ck "an archive notify closes the topic" wait_for "[ \"\$(Q thread-op closeForumT
 notify "{\"sessionId\":\"$SID\",\"unarchive\":true}"
 ck "an unarchive notify reopens the topic" wait_for "[ \"\$(Q thread-op reopenForumTopic $T1)\" = yes ]"
 
+kill $BR 2>/dev/null; wait $BR 2>/dev/null
+S0="$(Q count sendMessage)"; C0="$(Q count createForumTopic)"; E1="$(Q count editMessageText)"
+HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+BR=$!
+ck "the bridge restarts" wait_for "[ \"\$(grep -c 'bridge up' $D/bridge.log)\" -ge 2 ]"
+hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH/sub\",\"prompt\":\"again\"}"
+ck "a restart edits the status" wait_long "[ \"\$(Q count editMessageText)\" -gt $E1 ]"
+ck "a restart posts no second opening and creates nothing" [ "$(Q count sendMessage)" = "$S0" -a "$(Q count createForumTopic)" = "$C0" ]
+
 N0="$(Q rows)"
 hook "$PANE" "{\"hook_event_name\":\"SessionEnd\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"reason\":\"exit\"}"
 ck "SessionEnd posts the end message then closes the topic" wait_long "[ \"\$(Q since-ordered $N0 sendMessage closeForumTopic)\" = yes ]"
 
-SCRATCH2="$T/vjprobe-dead"; mkdir -p "$SCRATCH2"
+SCRATCH2="$H/vjprobe-dead"; mkdir -p "$SCRATCH2"
 tmux new-session -d -s vjprobe-dead -c "$SCRATCH2" "$ROOT/app/Tests/stub-claude.sh"
 wait_for "tmux has-session -t =vjprobe-dead"
 PANE2="$(pane_of vjprobe-dead)"
 hook "$PANE2" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID2\",\"transcript_path\":\"$T/t2.jsonl\",\"cwd\":\"$SCRATCH2\",\"source\":\"startup\"}"
 ck "a second session creates its own topic" wait_for "[ \"\$(Q count createForumTopic)\" -ge 2 ]"
 T2="$(Q created | awk '{print $2}')"
-ck "the second topic is named for its folder and sid8" [ "$(Q last-create-name)" = "vjprobe-dead · 51503308" ]
+ck "the second topic is named for its start path and sid8" [ "$(Q last-create-name)" = "~/vjprobe-dead · 51503308" ]
 tmux kill-session -t '=vjprobe-dead'
 ck "a dead pane closes its topic on the next tick" wait_dead "[ \"\$(Q thread-op closeForumTopic $T2)\" = yes ]"
 

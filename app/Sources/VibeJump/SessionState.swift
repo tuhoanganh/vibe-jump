@@ -191,6 +191,9 @@ struct LiveSession: Equatable, Identifiable {
     var deferredFinish = false
     var model: String? = nil
     var effort: String? = nil
+    var version: String? = nil
+    var projectDir: String? = nil
+    var sessionName: String? = nil
     var work = SessionWork()
 
     var id: SessionKey { key }
@@ -264,6 +267,9 @@ struct SessionTable {
         var updated = record
         if let model = meta.model { updated.model = model }
         if let effort = meta.effort { updated.effort = effort }
+        if let version = meta.version { updated.version = version }
+        if let projectDir = meta.projectDir { updated.projectDir = projectDir }
+        if let sessionName = meta.sessionName { updated.sessionName = sessionName }
         guard updated != record else { return false }
         records[key] = updated
         return true

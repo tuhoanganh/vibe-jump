@@ -152,17 +152,73 @@ for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT2/hook.curlrc" ]] && break; sleep 0
 [[ -f "$SUPPORT2/hook.curlrc" ]] && pass "the serve instance starts its hook server" || fail "the serve instance starts its hook server"
 
 SAMPLE="$ROOT/app/Tests/hook-samples/local-011-SessionEnd.json"
+START="/private/tmp/vj-s01-scratch"
 HOOK_DIR="$SUPPORT2"
 post_body() { curl -sS -K "$HOOK_DIR/hook.curlrc" --data-binary @- >/dev/null 2>&1; }
 post_sample() {
   python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["body"],sys.stdout)' "$1" | post_body
 }
+post_cwd() {
+  python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; b["cwd"]=sys.argv[2]; json.dump(b,sys.stdout)' "$1" "$2" | post_body
+}
+post_statusline() { curl -sS -K "$HOOK_DIR/hook.curlrc" -H "X-VJ-Kind: statusline" --data-binary @- >/dev/null 2>&1; }
+cat > "$T/q.py" <<'Q_PY'
+import json, sys
+
+rows = []
+for line in open(sys.argv[1]):
+    try:
+        rows.append(json.loads(line))
+    except ValueError:
+        pass
+op = sys.argv[2]
+sends = lambda tid: [i for i, r in enumerate(rows) if r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid]
+edits = lambda mid: [r for r in rows if r.get("method") == "editMessageText" and r.get("ok") and r.get("message_id") == mid]
+if op == "sends":
+    print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3]))))
+elif op == "order":
+    found = sends(int(sys.argv[3]))
+    if len(found) < 2:
+        print("no")
+    else:
+        first, second = (rows[i] for i in found[:2])
+        pins = [i for i, r in enumerate(rows) if r.get("method") == "pinChatMessage" and r.get("ok")]
+        status_pins = [i for i in pins if rows[i].get("message_id") == second.get("message_id")]
+        opening_pinned = any(rows[i].get("message_id") == first.get("message_id") for i in pins)
+        silent = first.get("silent") and second.get("silent")
+        print("yes" if status_pins and found[1] < status_pins[0] and silent and not opening_pinned else "no")
+elif op == "edits":
+    print(len(edits(int(sys.argv[3]))))
+elif op == "len":
+    mid = int(sys.argv[3])
+    print(next((r.get("text_len") for r in rows if r.get("method") == "sendMessage" and r.get("message_id") == mid), ""))
+elif op == "edit-len":
+    found = edits(int(sys.argv[3]))
+    print(found[0].get("text_len") if found else "")
+elif op == "count":
+    print(sum(1 for r in rows if r.get("method") == sys.argv[3] and r.get("ok") == (sys.argv[4] == "ok")))
+elif op == "last-thread":
+    threads = [r.get("thread") for r in rows if r.get("method") == "createForumTopic" and r.get("ok")]
+    print(threads[-1] if threads else "")
+Q_PY
+Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
+until_q() {
+  local want=$1 i; shift
+  for (( i=0; i<240; i++ )); do [[ "$(Q "$@")" == "$want" ]] && return 0; sleep 0.05; done
+  return 1
+}
+until_more() {
+  local base=$1 i; shift
+  for (( i=0; i<240; i++ )); do (( $(Q "$@") > base )) && return 0; sleep 0.05; done
+  return 1
+}
 session_start() {
   python3 -I -c 'import json,sys
 b=json.load(open(sys.argv[1]))["body"]
 b["hook_event_name"]="SessionStart"; b["source"]=sys.argv[2]
+b["session_id"]=sys.argv[3] if len(sys.argv)>3 else b["session_id"]
 for k in ("reason","prompt_id"): b.pop(k,None)
-json.dump(b,sys.stdout)' "$SAMPLE" "$1" | post_body
+json.dump(b,sys.stdout)' "$SAMPLE" "$@" | post_body
 }
 
 session_start startup
@@ -173,23 +229,20 @@ for line in open(sys.argv[1]):
     if entry.get("method")=="createForumTopic":
         print(entry.get("thread","")); break' "$STUBLOG")"
 [[ -n "$THREAD" ]] && pass "the created topic has a thread id" || fail "the created topic has a thread id"
-has "the topic is named folder · session" "$STUBLOG" '"name":"vj-s01-scratch · 33f2544e"'
+has "the topic is named start path · session" "$STUBLOG" "\"name\":\"$START · 33f2544e\""
 has "the topic uses the Mac bot's icon color" "$STUBLOG" '"icon_color":7322096'
 
 wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "a SessionStart pins the status message" || fail "a SessionStart pins the status message"
-STATUS_MSG="$(python3 -I -c 'import json,sys
-for line in open(sys.argv[1]):
-    e=json.loads(line)
-    if e.get("method")=="sendMessage" and e.get("silent") and e.get("text_len",0)>13:
-        print(e.get("message_id","")); break' "$STUBLOG")"
-[[ -n "$STATUS_MSG" ]] && pass "the status message has a message id" || fail "the status message has a message id"
-grep '"method":"sendMessage"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the status message lands in the created thread" || fail "the status message lands in the created thread"
-grep '"method":"sendMessage"' "$STUBLOG" | grep -q '"silent":true' && pass "the status message is silent" || fail "the status message is silent"
-python3 -I -c 'import json,sys
-sys.exit(0 if any(json.loads(l).get("method")=="sendMessage" and json.loads(l).get("silent") and json.loads(l).get("text_len",0)>13 for l in open(sys.argv[1])) else 1)' "$STUBLOG" \
-  && pass "the status text is longer than the end notice" || fail "the status text is longer than the end notice"
+OPENING_MSG="$(Q sends $THREAD | awk '{print $1}')"
+STATUS_MSG="$(Q sends $THREAD | awk '{print $2}')"
+[[ -n "$OPENING_MSG" && -n "$STATUS_MSG" ]] && pass "the opening and the status message have message ids" || fail "the opening and the status message have message ids"
+same "the silent opening comes first, then the silent status, then the pin of the status" "$(Q order $THREAD)" "yes"
+BARE="Claude Code
+$START"
+same "the opening before any statusLine is the header and the start path" "$(Q len $OPENING_MSG)" "${#BARE}"
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$STATUS_MSG" && pass "the pin targets the status message" || fail "the pin targets the status message"
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q '"silent":true' && pass "the pin is silent" || fail "the pin is silent"
+wait_for "tg opening post 33f2544e thread=$THREAD" "$LOG2" && pass "the opening is logged" || fail "the opening is logged"
 
 post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
 wait_for '"method":"editMessageText"' "$STUBLOG" && pass "a prompt edits the status message" || fail "a prompt edits the status message"
@@ -200,14 +253,8 @@ wait_count '"method":"editMessageText"' "$STUBLOG" 2 && pass "a Stop edits the s
 
 print -r -- editnotfound > "$MODE"
 post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
-wait_count '"method":"sendMessage"' "$STUBLOG" 2 && pass "a missing status message is re-posted" || fail "a missing status message is re-posted"
-NEW_STATUS="$(python3 -I -c 'import json,sys
-ids=[]
-for line in open(sys.argv[1]):
-    e=json.loads(line)
-    if e.get("method")=="sendMessage" and e.get("silent") and e.get("text_len",0)>13:
-        ids.append(e.get("message_id"))
-print(ids[1] if len(ids)>1 else "")' "$STUBLOG")"
+wait_count '"method":"sendMessage"' "$STUBLOG" 3 && pass "a missing status message is re-posted" || fail "a missing status message is re-posted"
+NEW_STATUS="$(Q sends $THREAD | awk '{print $3}')"
 [[ -n "$NEW_STATUS" && "$NEW_STATUS" != "$STATUS_MSG" ]] && pass "the re-post gets a new message id" || fail "the re-post gets a new message id"
 for (( i=0; i<240; i++ )); do grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && break; sleep 0.05; done
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && pass "the re-post is pinned" || fail "the re-post is pinned"
@@ -217,9 +264,23 @@ post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
 for (( i=0; i<240; i++ )); do grep '"method":"editMessageText"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && break; sleep 0.05; done
 grep '"method":"editMessageText"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && pass "the Stop edits the re-posted status" || fail "the Stop edits the re-posted status"
 
+E0="$(Q edits $NEW_STATUS)"
+print -r -- "{\"session_id\":\"$SID\",\"version\":\"2.1.339\",\"model\":{\"display_name\":\"claude-combo-opus-5-5\"},\"effort\":{\"level\":\"xhigh\"},\"cwd\":\"$START\",\"workspace\":{\"current_dir\":\"$START\",\"project_dir\":\"$START\"}}" | post_statusline
+until_q 1 edits $OPENING_MSG && pass "the first statusLine fills the opening with one edit" || fail "the first statusLine fills the opening with one edit"
+FULL="Claude Code v2.1.339
+claude-combo-opus-5-5 with xhigh effort
+$START"
+same "the filled opening carries the version, model with effort, and the start path" "$(Q edit-len $OPENING_MSG)" "${#FULL}"
+until_more $E0 edits $NEW_STATUS || fail "the statusLine edits the status"
+E1="$(Q edits $NEW_STATUS)"
+post_cwd "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json" "$START/app/Sources/VibeJump"
+until_more $E1 edits $NEW_STATUS && pass "a prompt after a cd edits the status" || fail "a prompt after a cd edits the status"
+hasnt "a cd keeps the start folder in the title" "$STUBLOG" '"method":"editForumTopic"'
+same "the opening is filled once" "$(Q edits $OPENING_MSG)" "1"
+
 print -r -- "rename $SID Test Rename" >&8
 wait_for '"method":"editForumTopic"' "$STUBLOG" && pass "a panel rename edits the topic" || fail "a panel rename edits the topic"
-has "the rename carries the panel name" "$STUBLOG" '"name":"vj-s01-scratch · Test Rename"'
+has "the rename carries the panel name" "$STUBLOG" "\"name\":\"$START · Test Rename\""
 grep '"method":"editForumTopic"' "$STUBLOG" | grep -q "\"thread\":$THREAD" && pass "the rename targets the created thread" || fail "the rename targets the created thread"
 
 SENDS_BEFORE="$(grep -c '"method":"sendMessage"' "$STUBLOG")"
@@ -244,8 +305,48 @@ same "two closes are logged" "$(grep -c "tg topic close 33f2544e thread=$THREAD"
 same "two reopens are logged" "$(grep -c "tg topic reopen 33f2544e thread=$THREAD" "$LOG2")" "2"
 has "the topic map records the thread" "$SUPPORT2/telegram-topics.json" "\"threadId\":$THREAD"
 has "the topic map keeps the session id" "$SUPPORT2/telegram-topics.json" "$SID"
-has "the topic map keeps the renamed title" "$SUPPORT2/telegram-topics.json" '"title":"vj-s01-scratch · Test Rename"'
+stored() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["topics"][0].get(sys.argv[2]))' "$SUPPORT2/telegram-topics.json" "$1"; }
+same "the topic map keeps the renamed title" "$(stored title)" "$START · Test Rename"
+same "the topic map keeps the start folder" "$(stored path)" "$START"
 same "the topic map is 0600" "$(stat -f '%Lp' "$SUPPORT2/telegram-topics.json")" "600"
+
+exec 8>&-
+CTL_OPEN=0
+kill $SERVE_PID 2>/dev/null
+wait $SERVE_PID 2>/dev/null
+SERVE_PID=0
+
+SENDS="$(Q count sendMessage ok)"
+CREATES="$(Q count createForumTopic ok)"
+LAUNCH_EDITS="$(Q edits $NEW_STATUS)"
+CTL2="$T/ctl2"
+SERVE2_LOG="$T/serve2.out"
+rm -f "$SUPPORT2/hook.curlrc"
+mkfifo "$CTL2"
+VIBE_JUMP_SUPPORT_DIR="$SUPPORT2" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG2" \
+  VIBE_JUMP_TG_STATUS_FLOOR=0 \
+  "$BIN" --telegram-serve --no-poll < "$CTL2" > "$SERVE2_LOG" 2>&1 &
+SERVE_PID=$!
+exec 8> "$CTL2"
+CTL_OPEN=1
+print -r -- "$TOKEN" >&8
+for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT2/hook.curlrc" ]] && break; sleep 0.05; done
+post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
+until_more $LAUNCH_EDITS edits $NEW_STATUS && pass "a relaunch edits the stored status" || fail "a relaunch edits the stored status"
+same "a relaunch posts no second opening" "$(Q count sendMessage ok)" "$SENDS"
+same "a relaunch creates no topic" "$(Q count createForumTopic ok)" "$CREATES"
+
+GONE_CREATES="$(Q count createForumTopic fail)"
+print -r -- threadgone > "$MODE"
+post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
+wait_for "tg topic gone 33f2544e" "$LOG2" && pass "a deleted topic is forgotten" || fail "a deleted topic is forgotten"
+until_more $GONE_CREATES count createForumTopic fail || fail "the recreate waits for the next event"
+: > "$MODE"
+post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
+until_more $CREATES count createForumTopic ok && pass "the next event recreates the topic" || fail "the next event recreates the topic"
+NEW_THREAD="$(Q last-thread)"
+for (( i=0; i<240; i++ )); do [[ "$(Q order $NEW_THREAD)" == yes ]] && break; sleep 0.05; done
+same "the recreated topic gets the opening first, then the pinned status" "$(Q order $NEW_THREAD)" "yes"
 
 exec 8>&-
 CTL_OPEN=0
@@ -274,6 +375,8 @@ for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT3/hook.curlrc" ]] && break; sleep 0
 HOOK_DIR="$SUPPORT3"
 
 session_start startup
+session_start startup 44f2544e-fb61-4cc9-811d-6f6f217ab16b
+session_start startup 55f2544e-fb61-4cc9-811d-6f6f217ab16b
 post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
 wait_for "tg idle reason=noAllowedUsers" "$LOG3" && pass "an empty allowlist logs why the bridge is idle" || fail "an empty allowlist logs why the bridge is idle"
 sleep 1
@@ -284,6 +387,11 @@ hasnt "an empty allowlist does not poll" "$STUBLOG" '"method":"getUpdates"'
 print -r -- "allow 2" >&8
 wait_for '"method":"createForumTopic"' "$STUBLOG" && pass "an allowed id creates the topic with no new hook event" || fail "an allowed id creates the topic with no new hook event"
 wait_for "tg ready" "$LOG3" && pass "the bridge logs ready" || fail "the bridge logs ready"
+until_q 3 count createForumTopic ok && pass "three sessions waiting on an idle bridge each get a topic" || fail "three sessions waiting on an idle bridge each get a topic" "$(Q count createForumTopic ok) created"
+for thread in $(python3 -I -c 'import json,sys
+print(" ".join(str(json.loads(l).get("thread")) for l in open(sys.argv[1]) if json.loads(l).get("method")=="createForumTopic" and json.loads(l).get("ok")))' "$STUBLOG"); do
+  until_q yes order $thread || fail "topic $thread gets the opening first, then the pinned status"
+done
 post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
 wait_for '"method":"createForumTopic"' "$STUBLOG"
 
@@ -295,7 +403,7 @@ hasnt "the finished id is not dropped as a stranger" "$LOG3" "tg drop reason=sen
 print -r -- '[]' > "$T/idle-updates.json"
 same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
 
-if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" 2>/dev/null; then
+if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$SERVE2_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

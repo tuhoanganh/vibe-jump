@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=11
+VJ_VERSION=12
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -502,7 +502,23 @@ def _text(value):
     return value or None
 
 
-# statusline.py meta: the bridge reads model, effort, and usage from meta/<sid>.json on its tick.
+def _control(value):
+    return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in value)
+
+
+def _clean(value, limit):
+    if not isinstance(value, str) or _control(value):
+        return None
+    value = value.strip()
+    return value[:limit] if value else None
+
+
+def _path(value):
+    if not isinstance(value, str) or not value.startswith("/") or len(value) > 1024 or _control(value):
+        return None
+    return value
+
+
 # Never prints, always exits 0, and rewrites the file only when its bytes change.
 def _meta():
     bridge = os.path.join(D, "bridge")
@@ -527,9 +543,13 @@ def _meta():
         effort_level = effort_level.lower()[:16]
     limits = obj.get("rate_limits")
     limits = limits if isinstance(limits, dict) else {}
+    workspace = obj.get("workspace")
+    project_dir = _path(workspace.get("project_dir")) if isinstance(workspace, dict) else None
     payload = {"session_id": sid, "model": model_name, "effort": effort_level,
                "five_hour": _window(limits.get("five_hour")),
-               "seven_day": _window(limits.get("seven_day"))}
+               "seven_day": _window(limits.get("seven_day")),
+               "version": _clean(obj.get("version"), 32), "project_dir": project_dir,
+               "session_name": _clean(obj.get("session_name"), 128)}
     data = (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
     meta_dir = os.path.join(bridge, "meta")
     target = os.path.join(meta_dir, sid + ".json")

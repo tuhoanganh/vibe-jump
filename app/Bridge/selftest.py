@@ -483,6 +483,8 @@ def _accept_all(core, effects, now: float, thread: int = 42, message_id: int = 5
     for op in effects.ops:
         if isinstance(op, model.CreateTopic):
             results.append(_accept(op, thread=thread))
+        elif isinstance(op, model.PostOpening):
+            results.append(_accept(op, message_id=message_id - 1))
         elif isinstance(op, model.PostStatus):
             results.append(_accept(op, message_id=message_id))
         else:
@@ -496,19 +498,71 @@ def _open_session(core, sid: str = SID, pane: str = "%1", now: float = 1000.0) -
     effects = core.handle([_batch([_hook("SessionStart", sid, pane=pane)])], now)
     create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
     effects = core.handle([_accept(create, thread=42)], now)
+    opening = next(op for op in effects.ops if isinstance(op, model.PostOpening))
+    effects = core.handle([_accept(opening, message_id=499)], now)
     post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
     core.handle([_accept(post, message_id=500)], now)
 
 
 def _check_title() -> None:
-    _eq(topics.title("/home/jun/proj", "kubespray", model.SessionId(SID)), "proj · kubespray")
-    _eq(topics.title("/home/jun/proj", None, model.SessionId(SID)), "proj · 41503308")
-    _eq(topics.title("/home/jun/proj", "proj", model.SessionId(SID)), "proj · 41503308")
-    _eq(topics.title("/", None, model.SessionId(SID)), "41503308")
-    long_name = "n" * 200
-    cut = topics.title("/a/b", long_name, model.SessionId(SID))
-    _eq(len(cut), 128)
-    _eq(cut, ("b · " + long_name)[:128])
+    home = "/Users/x"
+    _eq(topics.abbreviate("/Users/x", home), "~")
+    _eq(topics.abbreviate("/Users/x/Downloads/ai-artifacts", home), "~/Downloads/ai-artifacts")
+    _eq(topics.abbreviate("/Users/xavier/proj", home), "/Users/xavier/proj")
+    _eq(topics.abbreviate("/Users/x/proj", "/Users/x/"), "~/proj")
+    _eq(topics.title("~/Downloads/ai-artifacts", "f80bd79a"), "~/Downloads/ai-artifacts · f80bd79a")
+    sid = model.SessionId("f80bd79a-5dc6")
+    _eq(topics.name(sid, "Mine", "Casual greeting"), "Mine")
+    _eq(topics.name(sid, None, "Casual greeting"), "Casual greeting")
+    _eq(topics.name(sid, "  ", None), "f80bd79a")
+    _eq(topics.title("", "f80bd79a"), "f80bd79a")
+    deep = "~/Downloads/a/b/c/deep/folder"
+    _eq(topics.title(deep, "n" * 100), "~/Downloads/…/deep/folder · " + "n" * 100)
+    _eq(topics.title(deep, "n" * 118), "…folder · " + "n" * 118)
+    _eq(topics.title("/private/var/folders/sq/T/vjs19/work/proj", "n" * 100), "/private/…/work/proj · " + "n" * 100)
+    _eq(topics.title(deep, "x" * 200), "x" * 128)
+    emoji_name = "b" * 100 + "👨‍👩‍👧‍👦"
+    emoji = topics.title(deep, emoji_name)
+    _eq((emoji, len(emoji)), ("~/…/c/deep/folder · " + emoji_name, 127))
+    shown = model.TitleFacts("/Users/x/proj", "Shown name")
+    _eq(topics.facts("/Users/x/start", "Live name", shown, "/Users/x/start/sub"),
+        model.TitleFacts("/Users/x/start", "Live name"))
+    _eq(topics.facts(None, None, shown, "/Users/x/proj/sub"), shown)
+    _eq(topics.facts(None, None, model.TitleFacts(), "/Users/x/proj"), model.TitleFacts("/Users/x/proj", None))
+
+
+def _check_opening_text() -> None:
+    full = topics.opening("2.1.339", "claude-combo-opus-5-5", "xhigh", "~/Downloads/ai-artifacts")
+    _eq(full, model.OpeningView(
+        "Claude Code v2.1.339\nclaude-combo-opus-5-5 with xhigh effort\n~/Downloads/ai-artifacts", True))
+    _eq(topics.opening(None, None, None, "~/proj"), model.OpeningView("Claude Code\n~/proj", False))
+    _eq(topics.opening("2.1.337", "Sonnet 5.5", None, "~/proj"),
+        model.OpeningView("Claude Code v2.1.337\nSonnet 5.5\n~/proj", True))
+    _eq(topics.opening(None, None, "high", "~/proj"), model.OpeningView("Claude Code\nhigh effort\n~/proj", False))
+
+
+def _check_opening_diff() -> None:
+    sid = model.SessionId(SID)
+    partial = topics.opening(None, None, None, "~/proj")
+    full = topics.opening("2.1.339", "Opus 5.5", "high", "~/proj")
+    view = lambda opening: model.TopicView(sid, "~/proj · 41503308", None, "starting", opening=opening)
+    record = lambda opening, closed=None: model.TopicRecord(42, "~/proj · 41503308", None, None, closed,
+                                                           opening=opening)
+    owed = model.PostOpening(sid, 42, "Claude Code\n~/proj", False)
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningOwed())}, frozenset()), [owed])
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningOwed())}, frozenset({topics.op_key(owed)})), [])
+    _eq(topics.diff({sid: view(full)}, {sid: record(None)}, frozenset()), [model.PostStatus(sid, 42, "starting")])
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningAwaitingFill(5))}, frozenset()),
+        [model.PostStatus(sid, 42, "starting")])
+    _eq(topics.diff({sid: view(full)}, {sid: record(model.OpeningAwaitingFill(5))}, frozenset())[0],
+        model.EditOpening(sid, 42, 5, full.text))
+    closed = model.TopicView(sid, "~/proj · 41503308", model.CloseReason.ARCHIVED, "starting", opening=full)
+    _eq(topics.diff({sid: closed}, {sid: record(model.OpeningOwed(), model.CloseReason.ARCHIVED)}, frozenset()), [])
+    calls = telegram.calls_for(owed, CHAT)
+    _eq([call[0] for call in calls], ["sendMessage"])
+    _eq((calls[0][1]["message_thread_id"], calls[0][1]["disable_notification"]), (42, True))
+    edit = telegram.calls_for(model.EditOpening(sid, 42, 5, full.text), CHAT)
+    _eq([(call[0], call[1]["message_id"]) for call in edit], [("editMessageText", 5)])
 
 
 def _check_status_text() -> None:
@@ -576,15 +630,23 @@ def _check_op_keys() -> None:
     _eq(topics.cost(close), 2)
     _eq(topics.cost(model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)), 1)
     _eq(topics.cost(post), 2)
+    opening = model.PostOpening(sid, 42, "o", False)
+    _eq(topics.op_key(opening), ("opening", sid))
+    _eq(topics.op_key(model.EditOpening(sid, 42, 5, "o")), ("opening", sid))
+    _eq(topics.cost(opening), 1)
+    if not topics.priority(create) < topics.priority(opening) < topics.priority(post):
+        raise AssertionError("the opening does not rank between creation and status")
 
 
 def _check_core_create(tmp: Path) -> None:
-    core = core_module.Core.start(store.Saved())
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
     effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
     _eq([type(op) for op in effects.ops], [model.CreateTopic])
     create = effects.ops[0]
-    _eq(create.title, "proj · 41503308")
+    _eq(create.title, "~/proj · 41503308")
     effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq(effects.ops, (model.PostOpening(model.SessionId(SID), 42, "Claude Code\n~/proj", False),))
+    effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
     _eq([type(op) for op in effects.ops], [model.PostStatus])
     post = effects.ops[0]
     _eq(post.thread, 42)
@@ -632,13 +694,17 @@ def _check_core_resume(tmp: Path) -> None:
 
 
 def _check_core_notify(tmp: Path) -> None:
-    core = core_module.Core.start(store.Saved())
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
     _open_session(core)
     effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
     rename = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
     calls = telegram.calls_for(rename, CHAT)
     _eq([call[0] for call in calls], ["editForumTopic"])
-    _eq(calls[0][1]["name"], "proj · kubespray")
+    _eq(calls[0][1]["name"], "~/proj · kubespray")
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, rename="")])], 1000.0)
+    cleared = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
+    _eq(cleared.title, "~/proj · 41503308")
     _accept_all(core, effects, 1000.0)
     effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
     close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
@@ -682,10 +748,9 @@ def _check_core_reseen_pane(tmp: Path) -> None:
     close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
     _eq(close.reason, model.CloseReason.KILLED)
     _accept_all(core, effects, 1000.0)
-    effects = core.handle([model.PanesSeen(True, ((model.PaneId.parse("%1"), "claude-proj"),))], 1000.0)
+    effects = core.handle([model.PanesSeen(True, (model.PaneId.parse("%1"),))], 1000.0)
     _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
     _eq(core.sessions[sid].pane_gone, True)
-    _eq(core.sessions[sid].tmux_name, "claude-proj")
     effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hi")])], 1000.0)
     _eq(core.sessions[sid].pane_gone, False)
     _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), True)
@@ -707,6 +772,9 @@ def _check_core_refused_settles(tmp: Path) -> None:
     effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
     create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
     effects = core.handle([_accept(create, thread=42)], 1000.0)
+    opening = next(op for op in effects.ops if isinstance(op, model.PostOpening))
+    effects = core.handle([model.OpResult(opening, model.Refused("blocked"), None)], 1000.0)
+    _eq(core.topics[sid].opening, None)
     post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
     effects = core.handle([model.OpResult(post, model.Refused("blocked"), None)], 1000.0)
     record = core.topics[sid]
@@ -715,6 +783,80 @@ def _check_core_refused_settles(tmp: Path) -> None:
     _eq(record.status_text, post.text)
     _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
     _eq(any(isinstance(op, model.PostStatus) for op in core.handle([], 1000.0).ops), False)
+
+
+def _check_core_opening(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    start = "/home/jun/proj"
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
+
+    def meta(model_name: str, session_name: str | None = None) -> model.MetaSeen:
+        return model.MetaSeen({sid: model.StatusMeta(sid, model_name, "xhigh", version="2.1.337", project_dir=start,
+                                                     session_name=session_name)})
+
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1", cwd=start)])], 1000.0)
+    create = effects.ops[0]
+    _eq(create, model.CreateTopic(sid, "~/proj · 41503308", model.TitleFacts(start, None)))
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostOpening])
+    effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostStatus])
+    effects = _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([meta("Sonnet 5.5")], 1000.0)
+    fills = [op for op in effects.ops if isinstance(op, model.EditOpening)]
+    _eq(fills, [model.EditOpening(sid, 42, 499, "Claude Code v2.1.337\nSonnet 5.5 with xhigh effort\n~/proj")])
+    _eq(any(isinstance(op, model.RenameTopic) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([meta("Opus 5.5")], 1000.0)
+    _eq(any(isinstance(op, model.EditOpening) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", cwd=start + "/app/src", prompt="go")])],
+                          1000.0)
+    _eq(any(isinstance(op, model.RenameTopic) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([meta("Opus 5.5", "Casual greeting")], 1000.0)
+    renames = [op for op in effects.ops if isinstance(op, model.RenameTopic)]
+    _eq(renames, [model.RenameTopic(sid, 42, "~/proj · Casual greeting", model.TitleFacts(start, "Casual greeting"))])
+    _accept_all(core, effects, 1000.0)
+
+    path = tmp / "opening-state.json"
+    store.save_state(path, core.snapshot())
+    again = core_module.Core.start(store.load_state(path), home="/home/jun")
+    effects = again.handle([_batch([_hook("Stop", SID, pane="%1", cwd=start + "/app/src")])], 1000.0)
+    kinds = {type(op) for op in effects.ops}
+    _eq(kinds & {model.CreateTopic, model.PostOpening, model.EditOpening, model.RenameTopic}, set())
+
+    effects = again.handle([model.OpResult(model.EditStatus(sid, 42, 500, "x"), model.ThreadGone(), None)], 1000.0)
+    recreate = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = again.handle([_accept(recreate, thread=43)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostOpening])
+
+
+def _check_golden_topics(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "topics").glob("*.json")):
+        cases = 0
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            for case in document["titles"]:
+                cases += 1
+                shown = topics.abbreviate(case["path"], case["home"]) if case["path"] else ""
+                name = topics.name(model.SessionId(case["session_id"]), case["custom"], case["session_name"])
+                _eq(topics.title(shown, name), case["title"])
+            for case in document["openings"]:
+                cases += 1
+                _eq(topics.opening(case["version"], case["model"], case["effort"], case["path"]),
+                    model.OpeningView(case["text"], case["complete"]))
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden topics {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden topics {path.stem} ({cases} cases)")
+    return passed, failed
 
 
 class _CaptureLog:
@@ -752,7 +894,7 @@ def _check_state_topics(tmp: Path) -> None:
     _open_session(core)
     effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
     _accept_all(core, effects, 1000.0)
-    core.handle([model.PanesSeen(True, ((model.PaneId.parse("%1"), "claude-proj"),))], 1000.0)
+    core.handle([model.PanesSeen(True, (model.PaneId.parse("%1"),))], 1000.0)
     effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
     _accept_all(core, effects, 1000.0)
     core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
@@ -765,7 +907,7 @@ def _check_state_topics(tmp: Path) -> None:
     _eq(session.name, "kubespray")
     _eq(session.archived, True)
     _eq(session.pane, model.PaneId.parse("%1"))
-    _eq(session.tmux_name, "claude-proj")
+    _eq(again.topics[model.SessionId(SID)].opening, model.OpeningAwaitingFill(499))
     core.handle([model.PanesSeen(True, ())], 1000.0)
     store.save_state(path, core.snapshot())
     killed = core_module.Core.start(store.load_state(path))
@@ -945,6 +1087,19 @@ def _check_meta(tmp: Path) -> None:
     meta = metas[model.SessionId(SID)]
     _eq((meta.model, meta.effort), ("claude-opus-4-1", "xhigh"))
     _eq((meta.usage_5h, meta.reset_5h, meta.usage_7d, meta.reset_7d), (40, 50.0, 90, None))
+    _eq((meta.version, meta.project_dir, meta.session_name), (None, None, None))
+    started = dict(good, version=" 2.1.337 ", project_dir="/home/jun/proj", session_name=" Casual greeting ")
+    (meta_dir / f"{SID}.json").write_text(json.dumps(started))
+    meta = store.read_meta(directory)[model.SessionId(SID)]
+    _eq((meta.version, meta.project_dir, meta.session_name), ("2.1.337", "/home/jun/proj", "Casual greeting"))
+    for bad in ({"project_dir": "proj"}, {"project_dir": "/a\nb"}, {"project_dir": "/" + "p" * 1024},
+                {"session_name": "two\nlines"}):
+        (meta_dir / f"{SID}.json").write_text(json.dumps(dict(good, **bad)))
+        meta = store.read_meta(directory)[model.SessionId(SID)]
+        _eq((meta.project_dir, meta.session_name), (None, None))
+    (meta_dir / f"{SID}.json").write_text(json.dumps(dict(good, version="9" * 40, session_name="s" * 200)))
+    meta = store.read_meta(directory)[model.SessionId(SID)]
+    _eq((len(meta.version), len(meta.session_name)), (32, 128))
 
 
 def _check_core(tmp: Path) -> None:
@@ -1035,8 +1190,10 @@ def main(argv: list[str]) -> int:
             ("status_label reads done with background as working", _check_status_override),
             ("the state codec round-trips redacted Live", _check_state_codec),
             ("core counts poison, skipped, and advances the cursor", lambda: _check_core(tmp)),
-            ("read_meta accepts valid files and drops bad ones", lambda: _check_meta(tmp)),
-            ("a title is folder and name, with a session-id fallback and a 128 cut", _check_title),
+            ("read_meta accepts valid files, caps text, and drops bad paths", lambda: _check_meta(tmp)),
+            ("a title is the start path and name, shortened in the middle to 128 code points", _check_title),
+            ("the opening lists version, model with effort, and the start path", _check_opening_text),
+            ("an owed opening goes before the status and fills once", _check_opening_diff),
             ("status text carries state, model, usage, counts, and read-only", _check_status_text),
             ("diff creates, posts, edits, closes, reopens, renames, and archives", _check_diff),
             ("op keys separate kinds and priorities and costs match calls", _check_op_keys),
@@ -1052,6 +1209,7 @@ def main(argv: list[str]) -> int:
             ("a refused create and status settle without retrying", lambda: _check_core_refused_settles(tmp)),
             ("a phase change logs one sid-and-kind line with no text", lambda: _check_core_phase_log(tmp)),
             ("threadGone drops the topic and the next diff recreates it", lambda: _check_core_thread_gone(tmp)),
+            ("the opening posts once, fills once, and a cd or restart renames nothing", lambda: _check_core_opening(tmp)),
             ("state.json round-trips topics, notes, names, archived, panes", lambda: _check_state_topics(tmp)),
             ("the outbox merges by key and the newest text wins", _check_outbox_merge),
             ("the outbox sends lower priorities first", _check_outbox_priority),
@@ -1072,9 +1230,10 @@ def main(argv: list[str]) -> int:
                 passed += 1
                 print(f"PASS {name}")
     if golden_root is not None:
-        golden_passed, golden_failed = _check_golden(golden_root)
-        passed += golden_passed
-        failed += golden_failed
+        for check in (_check_golden, _check_golden_topics):
+            golden_passed, golden_failed = check(golden_root)
+            passed += golden_passed
+            failed += golden_failed
     print(f"{passed} passed, {failed} failed")
     if failed:
         return 1

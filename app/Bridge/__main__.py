@@ -57,7 +57,7 @@ def _scan_panes() -> tuple[bool, tuple]:
     so a broken tmux never closes a topic."""
     try:
         done = subprocess.run(
-            ["tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}"],
+            ["tmux", "list-panes", "-a", "-F", "#{pane_id}"],
             capture_output=True, text=True, timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -67,15 +67,8 @@ def _scan_panes() -> tuple[bool, tuple]:
         if "no server running" in output:
             return True, ()
         return False, ()
-    panes = []
-    for line in (done.stdout or "").splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        pane = PaneId.parse(parts[0])
-        if pane is not None:
-            panes.append((pane, parts[1]))
-    return True, tuple(panes)
+    panes = (PaneId.parse(line.strip()) for line in (done.stdout or "").splitlines())
+    return True, tuple(pane for pane in panes if pane is not None)
 
 
 def _save_or_exit(state_path, saved, log: store.SafeLog) -> None:
