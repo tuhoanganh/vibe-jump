@@ -120,14 +120,12 @@ extension SelfTest {
     /// Through the poller: the log line, the report's use times, a relaunch, and forgetting an account the roster forgot.
     private static func checkUseMemory() async {
         typealias F = RouterFixture
-        let suite = "local.vibejump.selftest-use-\(getpid())"
-        guard let defaults = UserDefaults(suiteName: suite) else { return check("a defaults suite for use memory", false) }
+        let defaults = SelfTestDefaults.make("use-memory").defaults
         let logPath = NSTemporaryDirectory() + "vj-selftest-use-\(getpid()).log"
         let previous = getenv("VIBE_JUMP_LOG").map { String(cString: $0) }
         try? FileManager.default.removeItem(atPath: logPath)
         setenv("VIBE_JUMP_LOG", logPath, 1)
         defer {
-            defaults.removePersistentDomain(forName: suite)
             if let previous { setenv("VIBE_JUMP_LOG", previous, 1) } else { unsetenv("VIBE_JUMP_LOG") }
             try? FileManager.default.removeItem(atPath: logPath)
         }
@@ -196,9 +194,7 @@ extension SelfTest {
 
     private static func checkPinsReload() {
         typealias F = RouterFixture
-        let suite = "local.vibejump.selftest-pins-\(getpid())"
-        guard let defaults = UserDefaults(suiteName: suite) else { return check("a defaults suite for pins", false) }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("pins").defaults
         let store = SessionStore(engine: .resolve(), defaults: defaults)
         for (id, pinned) in [(F.codex, true), (F.work, true), (F.team, true), ("gone-0000", true), (F.work, false), (F.personal, true), (F.codex, true)] {
             store.pinAccount(id, pinned)

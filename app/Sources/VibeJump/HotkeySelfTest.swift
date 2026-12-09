@@ -35,9 +35,8 @@ extension SelfTest {
         return manager
     }
 
-    private static func scratchDefaults(_ name: String) -> (UserDefaults, String) {
-        let suite = "local.vibejump.selftest.hotkey.\(name).\(UUID().uuidString)"
-        return (UserDefaults(suiteName: suite)!, suite)
+    private static func scratchDefaults(_ name: String) -> UserDefaults {
+        SelfTestDefaults.make("hotkey.\(name)").defaults
     }
 
     static func checkHotkeys(_ engine: Engine) async {
@@ -77,8 +76,7 @@ extension SelfTest {
     }
 
     private static func checkHotkeyBindings() {
-        let (defaults, suite) = scratchDefaults("bindings")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratchDefaults("bindings")
         let fresh = HotkeyBindings(defaults: defaults)
         check("by default only Open or close the panel is bound, to ⌥⌘J",
               fresh[.togglePanel] == optCmdJ && fresh[.jumpToAttention] == nil && fresh[.allow] == nil && fresh[.deny] == nil)
@@ -95,8 +93,7 @@ extension SelfTest {
 
         let presets: [(String, String)] = [("optCmdJ", "⌥⌘J"), ("ctrlOptJ", "⌃⌥J"), ("shiftCmdJ", "⇧⌘J"), ("optSpace", "⌥Space")]
         for (preset, label) in presets {
-            let (old, oldSuite) = scratchDefaults("preset")
-            defer { old.removePersistentDomain(forName: oldSuite) }
+            let old = scratchDefaults("preset")
             old.set(preset, forKey: "hotkeyPreset")
             let migrated = HotkeyBindings(defaults: old)
             check("the old \(preset) preset becomes Open or close the panel's \(label) and the old key is gone",
@@ -104,8 +101,7 @@ extension SelfTest {
                   migrated[.togglePanel]?.label ?? "nil")
         }
 
-        let (later, laterSuite) = scratchDefaults("migrated")
-        defer { later.removePersistentDomain(forName: laterSuite) }
+        let later = scratchDefaults("migrated")
         later.set("ctrlOptJ", forKey: "hotkeyPreset")
         var rebound = HotkeyBindings(defaults: later)
         rebound.set(ctrlOptK, for: .togglePanel, in: later)
@@ -118,8 +114,7 @@ extension SelfTest {
     }
 
     private static func checkHotkeyRules() {
-        let (defaults, suite) = scratchDefaults("rules")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratchDefaults("rules")
         let bindings = HotkeyBindings(defaults: defaults)
         func problem(_ code: Int, _ mods: Int, for action: HotkeyAction = .allow) -> String? {
             HotkeyRules.problem(with: KeyCombo(keyCode: code, modifiers: mods), for: action, bindings: bindings)
@@ -147,8 +142,7 @@ extension SelfTest {
     }
 
     private static func checkHotkeyManager() {
-        let (defaults, suite) = scratchDefaults("manager")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratchDefaults("manager")
         let system = FakeHotKeys(taken: [ctrlOptK])
         let manager = HotkeyManager(defaults: defaults, install: system.install)
         let optCmdY = KeyCombo(keyCode: kVK_ANSI_Y, modifiers: optionKey | cmdKey)
@@ -254,8 +248,7 @@ extension SelfTest {
     }
 
     private static func checkShortcutsPane() async {
-        let (defaults, suite) = scratchDefaults("pane")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = scratchDefaults("pane")
         SettingsPane.shortcuts.store(in: defaults)
         let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-shortcuts-\(getpid()).json")
         guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, hotkey: shortcutsFixture(defaults), step: .milliseconds(60)) else {

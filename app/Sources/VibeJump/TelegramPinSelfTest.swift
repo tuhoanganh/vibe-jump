@@ -67,9 +67,7 @@ extension SelfTest {
     }
 
     private static func checkAllowlistReadiness() {
-        let suite = "local.vibejump.selftest.telegram-pins.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram-pins").defaults
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
         settings.enabled = true
         settings.chatId = String(pinChat)
@@ -135,9 +133,7 @@ extension SelfTest {
     }
 
     private static func checkRepinAndPersistence() {
-        let suite = "local.vibejump.selftest.telegram-repin.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram-repin").defaults
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-pins-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent(TelegramPinFile.fileName)
@@ -171,9 +167,7 @@ extension SelfTest {
     }
 
     private static func checkPinFailClosed() {
-        let suite = "local.vibejump.selftest.telegram-failclosed.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram-failclosed").defaults
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-pin-failclosed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent(TelegramPinFile.fileName)

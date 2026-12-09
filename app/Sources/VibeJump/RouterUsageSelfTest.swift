@@ -290,9 +290,7 @@ extension SelfTest {
               row(labeled, F.work)?.name == "Work Max" && row(labeled, F.work)?.labeled == true && row(labeled, F.pro)?.labeled == false
               && UsageBoard(report: report(F.multi(now: routerNow))!, labels: AccountLabels([F.work: "Work Max"]), now: routerNow).accounts[1].name == "Claude Max 20x")
 
-        let suite = "local.vibejump.selftest.labels.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("labels").defaults
         let store = SessionStore(engine: .resolve(), defaults: defaults)
         store.applyRouterReport(report(F.multi(now: routerNow)))
         store.renameAccount(F.codex, to: "  Team Codex ")
@@ -351,14 +349,12 @@ extension SelfTest {
 
     private static func checkRouterPoller() async {
         typealias F = RouterFixture
-        let suite = "local.vibejump.selftest-router-\(getpid())"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        let defaults = SelfTestDefaults.make("router-poller").defaults
         let logPath = NSTemporaryDirectory() + "vj-selftest-router-\(getpid()).log"
         let previous = getenv("VIBE_JUMP_LOG").map { String(cString: $0) }
         try? FileManager.default.removeItem(atPath: logPath)
         setenv("VIBE_JUMP_LOG", logPath, 1)
         defer {
-            defaults.removePersistentDomain(forName: suite)
             if let previous { setenv("VIBE_JUMP_LOG", previous, 1) } else { unsetenv("VIBE_JUMP_LOG") }
             try? FileManager.default.removeItem(atPath: logPath)
         }

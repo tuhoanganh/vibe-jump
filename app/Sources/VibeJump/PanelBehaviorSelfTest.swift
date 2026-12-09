@@ -151,14 +151,13 @@ extension SelfTest {
     }
 
     private static func checkCloseDelaySetting() {
-        let suite = "local.vibejump.selftest-delay-\(getpid())"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
-        defer { defaults.removePersistentDomain(forName: suite) }
-        check("the close delay offers 3, 6, 10, 20 and 30 seconds and defaults to 6", AttentionPolicy.closeDelays == [3, 6, 10, 20, 30] && AttentionPolicy().closeDelay == 6 && AttentionPolicy(defaults: defaults).closeDelay == 6)
-        defaults.set(20.0, forKey: AttentionPolicy.closeDelayKey)
-        check("a stored close delay is used", AttentionPolicy(defaults: defaults).closeDelay == 20)
-        defaults.set(7.0, forKey: AttentionPolicy.closeDelayKey)
-        check("a stored delay that is not an option falls back to 6", AttentionPolicy(defaults: defaults).closeDelay == 6)
+        SelfTestDefaults.withTestDefaults("close-delay") { defaults in
+            check("the close delay offers 3, 6, 10, 20 and 30 seconds and defaults to 6", AttentionPolicy.closeDelays == [3, 6, 10, 20, 30] && AttentionPolicy().closeDelay == 6 && AttentionPolicy(defaults: defaults).closeDelay == 6)
+            defaults.set(20.0, forKey: AttentionPolicy.closeDelayKey)
+            check("a stored close delay is used", AttentionPolicy(defaults: defaults).closeDelay == 20)
+            defaults.set(7.0, forKey: AttentionPolicy.closeDelayKey)
+            check("a stored delay that is not an option falls back to 6", AttentionPolicy(defaults: defaults).closeDelay == 6)
+        }
     }
 
     private static func checkExpansion(_ engine: Engine) async {

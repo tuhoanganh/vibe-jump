@@ -968,9 +968,7 @@ extension SelfTest {
     }
 
     static func checkBridgeNotify() async {
-        let suite = "local.vibejump.selftest.notify.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("notify").defaults
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
         settings.enabled = true
         let store = SessionStore(engine: Engine(path: "/nonexistent"))
@@ -1031,9 +1029,7 @@ extension SelfTest {
 
     /// A pane-backed VM card renames under its tmux-session name key.
     private static func checkBridgeNotifyPaneKey() async {
-        let suite = "local.vibejump.selftest.notify-pane.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("notify-pane").defaults
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
         settings.enabled = true
         let store = SessionStore(engine: .resolve())
@@ -1057,9 +1053,7 @@ extension SelfTest {
     }
 
     static func checkRuntimeReadiness() async {
-        let suite = "local.vibejump.selftest.readiness.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("readiness").defaults
         let token = "424242:VJ-FAKE-TG-TOKEN"
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
         settings.enabled = true
