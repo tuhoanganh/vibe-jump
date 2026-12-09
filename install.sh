@@ -14,6 +14,32 @@ echo "installed ~/.local/bin/vibe-jump"
 
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
+# First valid "Apple Development" identity in a `security find-identity -v -p
+# codesigning` listing on stdin, as "HASH NAME"; prints nothing if there is none.
+apple_development_identity() {
+  sed -n 's/^[[:space:]]*[0-9][0-9]*) \([0-9A-Fa-f]\{40\}\) "\(Apple Development: [^"]*\)"[[:space:]]*$/\1 \2/p' | head -n 1
+}
+
+# Sets SIGN_ARG (what codesign -s takes) and SIGN_NAME (what we print). Prefer an
+# Apple Development certificate: its Team ID keeps the Keychain partition stable
+# across rebuilds. Then the self-signed identity, then ad hoc (empty SIGN_NAME).
+choose_signing_identity() {
+  local line=""
+  if [ -z "${VIBE_JUMP_SIGN_IDENTITY:-}" ]; then
+    line=$(security find-identity -v -p codesigning 2>/dev/null | apple_development_identity) || line=""
+  fi
+  if [ -n "$line" ]; then
+    SIGN_ARG="${line%% *}"
+    SIGN_NAME="${line#* }"
+    return 0
+  fi
+  SIGN_ARG="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
+  SIGN_NAME=""
+  if security find-certificate -c "$SIGN_ARG" >/dev/null 2>&1; then
+    SIGN_NAME="$SIGN_ARG"
+  fi
+}
+
 build_applet_fallback() {
   rm -rf "$APP"
   osacompile -o "$APP" VibeJump.applescript
@@ -29,11 +55,12 @@ build_applet_fallback() {
   "$PB" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibejump" "$PLIST"
   pset LSUIElement bool true
   pset NSAppleEventsUsageDescription string "VibeJump focuses iTerm2 tabs when you click a session in Vibe Island."
-  local sign_identity="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
-  if security find-certificate -c "$sign_identity" >/dev/null 2>&1; then
-    codesign --force --deep -s "$sign_identity" "$APP"
+  choose_signing_identity
+  if [ -n "$SIGN_NAME" ]; then
+    echo "signing with $SIGN_NAME"
+    codesign --force --deep -s "$SIGN_ARG" "$APP"
   else
-    echo "note: signing identity '$sign_identity' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
+    echo "note: signing identity '$SIGN_ARG' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
     codesign --force --deep -s - "$APP"
   fi
   "$LSREGISTER" -f "$APP"

@@ -48,11 +48,38 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 install -m 755 ../vibe-jump "$APP/Contents/Resources/vibe-jump"
-SIGN_IDENTITY="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
-if security find-certificate -c "$SIGN_IDENTITY" >/dev/null 2>&1; then
-  codesign --force --deep -s "$SIGN_IDENTITY" "$APP"
+# First valid "Apple Development" identity in a `security find-identity -v -p
+# codesigning` listing on stdin, as "HASH NAME"; prints nothing if there is none.
+apple_development_identity() {
+  sed -n 's/^[[:space:]]*[0-9][0-9]*) \([0-9A-Fa-f]\{40\}\) "\(Apple Development: [^"]*\)"[[:space:]]*$/\1 \2/p' | head -n 1
+}
+
+# Sets SIGN_ARG (what codesign -s takes) and SIGN_NAME (what we print). Prefer an
+# Apple Development certificate: its Team ID keeps the Keychain partition stable
+# across rebuilds. Then the self-signed identity, then ad hoc (empty SIGN_NAME).
+choose_signing_identity() {
+  local line=""
+  if [ -z "${VIBE_JUMP_SIGN_IDENTITY:-}" ]; then
+    line=$(security find-identity -v -p codesigning 2>/dev/null | apple_development_identity) || line=""
+  fi
+  if [ -n "$line" ]; then
+    SIGN_ARG="${line%% *}"
+    SIGN_NAME="${line#* }"
+    return 0
+  fi
+  SIGN_ARG="${VIBE_JUMP_SIGN_IDENTITY:-VibeJump Local Signing}"
+  SIGN_NAME=""
+  if security find-certificate -c "$SIGN_ARG" >/dev/null 2>&1; then
+    SIGN_NAME="$SIGN_ARG"
+  fi
+}
+
+choose_signing_identity
+if [ -n "$SIGN_NAME" ]; then
+  echo "signing with $SIGN_NAME"
+  codesign --force --deep -s "$SIGN_ARG" "$APP"
 else
-  echo "note: signing identity '$SIGN_IDENTITY' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
+  echo "note: signing identity '$SIGN_ARG' not found; the app is ad-hoc signed and the Keychain will ask for your password again after each install"
   codesign --force --deep -s - "$APP"
 fi
 echo "built $PWD/$APP"
