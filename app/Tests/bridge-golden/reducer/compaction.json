@@ -1,0 +1,94 @@
+{
+  "case" : "compaction",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/tmp/scratch",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "compact please",
+        "session_id" : "00000000-0000-4000-8000-000000000021",
+        "transcript_path" : "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "custom_instructions" : "SECRET-INSTRUCTIONS keep the plan",
+        "cwd" : "/tmp/scratch",
+        "hook_event_name" : "PreCompact",
+        "permission_mode" : "default",
+        "session_id" : "00000000-0000-4000-8000-000000000021",
+        "transcript_path" : "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl",
+        "trigger" : "manual"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "compacting(thinking)",
+        "running" : 0,
+        "status" : "compacting",
+        "tasks" : null
+      },
+      "sample" : "doc-s21-001-PreCompact.json"
+    },
+    {
+      "body" : {
+        "custom_instructions" : "SECRET-INSTRUCTIONS keep the plan",
+        "cwd" : "/tmp/scratch",
+        "hook_event_name" : "PreCompact",
+        "permission_mode" : "default",
+        "session_id" : "00000000-0000-4000-8000-000000000021",
+        "transcript_path" : "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl",
+        "trigger" : "manual"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "compacting(thinking)",
+        "running" : 0,
+        "status" : "compacting",
+        "tasks" : null
+      },
+      "sample" : "doc-s21-001-PreCompact.json"
+    },
+    {
+      "body" : {
+        "compact_summary" : "SECRET-SUMMARY the user asked for X and we did Y",
+        "cwd" : "/tmp/scratch",
+        "hook_event_name" : "PostCompact",
+        "permission_mode" : "default",
+        "session_id" : "00000000-0000-4000-8000-000000000021",
+        "transcript_path" : "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl",
+        "trigger" : "auto"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "doc-s21-002-PostCompact.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/tmp/scratch",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "ok",
+        "session_id" : "00000000-0000-4000-8000-000000000021",
+        "transcript_path" : "/home/user/.claude/projects/-tmp-scratch/00000000-0000-4000-8000-000000000021.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      }
+    }
+  ]
+}

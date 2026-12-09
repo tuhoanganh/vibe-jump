@@ -43,6 +43,24 @@ JSON
 JSON
     ;;
   --attach-bg) ;;
+  --bridge-notify)
+    cat >/dev/null
+    print VJ_NOTIFY_OK
+    ;;
+  --bridge-setup)
+    env_lines=( ${(f)"$(cat)"} )
+    print -r -- "$(date +%H:%M:%S) stdin ${(@)env_lines%%=*}" >> "$LOG"
+    if [[ "${FAKE_MODE:-ok}" == setupfail ]]; then
+      print "VJ_SETUP_OK version=11 tmux=unchanged curl=unchanged hooks=unchanged statusline=unchanged bridge=skipped-no-python3"
+      print "VJ_BRIDGE_FAIL bridge-not-running"
+      exit 1
+    fi
+    print "VJ_SETUP_OK version=11 tmux=unchanged curl=unchanged hooks=unchanged statusline=unchanged bridge=systemd"
+    ;;
+  --bridge-uninstall)
+    if [[ "${FAKE_MODE:-ok}" == uninstallfail ]]; then print "VJ_BRIDGE_UNINSTALL_FAIL unreachable"; exit 1; fi
+    print "VJ_BRIDGE_UNINSTALL_OK service=removed hooks=removed"
+    ;;
   --tunnel)
     print -r -- "pid $$ $*" >> "$LOG"
     case "$2" in

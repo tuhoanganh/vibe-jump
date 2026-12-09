@@ -165,6 +165,11 @@ enum HookDecodeError: Error, Equatable {
 }
 
 extension Dictionary where Key == String, Value == JSONValue {
+    func string(_ key: String) -> String? {
+        if case .string(let s)? = self[key] { return s }
+        return nil
+    }
+
     func nestedString(_ key: String, _ field: String) -> String? {
         if case .object(let inner)? = self[key], case .string(let s)? = inner[field] { return s }
         return nil

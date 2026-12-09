@@ -96,6 +96,7 @@ enum SelfTest {
         let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
         await checkSessions(engine, samplesDir: samplesDir)
         await checkHooks(samplesDir: samplesDir)
+        await checkBridgeGolden(samplesDir: samplesDir)
         await checkHookInstaller()
         await checkTunnels()
         await checkCards(engine)
@@ -127,6 +128,7 @@ enum SelfTest {
         await checkEditMenu()
         await checkNaming(engine)
         await checkHotkeys(engine)
+        await checkTelegram()
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1

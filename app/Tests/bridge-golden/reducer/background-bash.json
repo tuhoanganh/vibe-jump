@@ -1,0 +1,172 @@
+{
+  "case" : "background-bash",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "run the sleep in the background and end your turn",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "command" : "sleep 15; echo BG-DONE-4711",
+          "description" : "Sleep then print",
+          "run_in_background" : true
+        },
+        "tool_name" : "Bash",
+        "tool_use_id" : "call-bg-bash",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "working",
+        "running" : 0,
+        "status" : "working",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PostToolUse",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "command" : "sleep 15; echo BG-DONE-4711",
+          "description" : "Sleep then print",
+          "run_in_background" : true
+        },
+        "tool_name" : "Bash",
+        "tool_response" : {
+          "backgroundTaskId" : "bt1",
+          "stdout" : ""
+        },
+        "tool_use_id" : "call-bg-bash",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+          {
+            "command" : "sleep 15; echo BG-DONE-4711",
+            "description" : "Sleep then print",
+            "id" : "bt1",
+            "status" : "running",
+            "type" : "shell"
+          }
+        ],
+        "cwd" : "/work/project",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Started it.",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "done",
+        "running" : 1,
+        "status" : "working",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n<summary>Background command \"Sleep then print\" completed (exit code 0)</summary>\n</task-notification>",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 1,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "file_path" : "/work/tasks/bt1.output"
+        },
+        "tool_name" : "Read",
+        "tool_use_id" : "call-read",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "working",
+        "running" : 1,
+        "status" : "working",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PostToolUse",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "file_path" : "/work/tasks/bt1.output"
+        },
+        "tool_name" : "Read",
+        "tool_response" : {
+          "content" : "BG-DONE-4711"
+        },
+        "tool_use_id" : "call-read",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 1,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/work/project",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "It printed BG-DONE-4711.",
+        "session_id" : "a1b2c3d4-0000-4000-8000-000000000001",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      }
+    }
+  ]
+}
