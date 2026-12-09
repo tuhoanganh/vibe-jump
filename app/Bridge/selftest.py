@@ -1,0 +1,1487 @@
+"""Prints PASS/FAIL lines; exits 1 on any FAIL. argv[0], when given, is the golden dir.
+
+The golden files are written by the Swift self-test (BridgeGoldenSelfTest.swift) from
+app/Tests/hook-samples and synthesized payloads, and replayed here. The Swift side is the source of truth; the
+Python side never writes them.
+
+    bridge-golden/reducer/<case>.json
+      {"case": "...", "steps": [{"sample": "local-012-UserPromptSubmit.json",
+        "body": {...}, "expect": {"phase": "...", "status": "...", "finishes": false,
+        "running": 0, "tasks": null}}]}
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import tempfile
+from pathlib import Path
+
+import core as core_module
+import model
+import reducer
+import service
+import spool
+import store
+import telegram
+import topics
+from model import Allowlist, Command, CommandName, Config, Drop, DropReason, Pin, Pinned, Press, Text, Update
+
+TOKEN = "123456789:" + "a" * 32
+CHAT = -1001234567890
+ALLOW = Allowlist(frozenset({263847120, 263847121}), frozenset())
+ICON = 7322096
+
+
+def _mode(path: Path) -> int:
+    return os.stat(path).st_mode & 0o777
+
+
+def _eq(got, want) -> None:
+    if got != want:
+        raise AssertionError(f"{got!r} != {want!r}")
+
+
+def _raises(exc, fn, word: str | None = None) -> None:
+    try:
+        fn()
+    except exc as err:
+        if word is not None and str(err) != word:
+            raise AssertionError(f"reason {str(err)!r} != {word!r}") from None
+        return
+    raise AssertionError(f"did not raise {exc.__name__}")
+
+
+def _env_text(allow: str = "263847120,263847121", api_base: str = "https://api.telegram.org") -> str:
+    return "\n".join([
+        "# bridge env",
+        f"VJ_BRIDGE_TOKEN={TOKEN}",
+        f"VJ_BRIDGE_CHAT_ID={CHAT}",
+        f"VJ_BRIDGE_ALLOW={allow}",
+        "VJ_BRIDGE_HOST_LABEL=juniper@10.98.99.100",
+        f"VJ_BRIDGE_ICON_COLOR={ICON}",
+        f"VJ_BRIDGE_API_BASE={api_base}",
+    ]) + "\n"
+
+
+def _cfg() -> Config:
+    return Config(
+        api_base="https://api.telegram.org",
+        chat_id=CHAT,
+        allow=ALLOW,
+        host_label="juniper@10.98.99.100",
+        icon_color=ICON,
+        bot_username="ourbot",
+    )
+
+
+def _message(**overrides) -> dict:
+    base = {"message_id": 10, "chat": {"id": CHAT}, "from": {"id": 263847120}, "text": "hello"}
+    base.update(overrides)
+    return {"update_id": 1, "message": base}
+
+
+def _check_write(tmp: Path) -> None:
+    path = tmp / "sub" / "state.json"
+    store.write_private(path, "one")
+    store.write_private(path, "two")
+    _eq(path.read_text(), "two")
+    _eq(_mode(path), 0o600)
+    names = sorted(p.name for p in path.parent.iterdir())
+    _eq(names, ["state.json"])
+
+
+def _check_env(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text(), 0o600)
+    cfg, token = store.load_env(path)
+    _eq(token, TOKEN)
+    _eq(cfg.chat_id, CHAT)
+    _eq(cfg.allow, ALLOW)
+    _eq(cfg.host_label, "juniper@10.98.99.100")
+    _eq(cfg.icon_color, ICON)
+    _eq(cfg.api_base, "https://api.telegram.org")
+    os.chmod(path, 0o644)
+    _raises(store.ConfigError, lambda: store.load_env(path), "unsafe-permissions")
+    store.write_file(path, f"VJ_BRIDGE_CHAT_ID={CHAT}\nVJ_BRIDGE_ALLOW=1\n", 0o600)
+    _raises(store.ConfigError, lambda: store.load_env(path), "no-token")
+    store.write_file(path, _env_text(allow=" 1  -2 "), 0o600)
+    _raises(store.ConfigError, lambda: store.load_env(path), "bad-allow")
+
+
+def _check_api_base(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text(api_base="ftp://x"), 0o600)
+    _raises(store.ConfigError, lambda: store.load_env(path), "bad-api")
+    store.write_file(path, _env_text(api_base="http://127.0.0.1:8080"), 0o600)
+    cfg, _ = store.load_env(path)
+    _eq(cfg.api_base, "http://127.0.0.1:8080")
+
+
+def _check_env_icon(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text().replace(f"VJ_BRIDGE_ICON_COLOR={ICON}\n", ""), 0o600)
+    cfg, _ = store.load_env(path)
+    _eq(cfg.icon_color, store.DEFAULT_ICON_COLOR)
+    store.write_file(path, _env_text().replace(f"VJ_BRIDGE_ICON_COLOR={ICON}", "VJ_BRIDGE_ICON_COLOR=nope"), 0o600)
+    _raises(store.ConfigError, lambda: store.load_env(path), "bad-icon")
+
+
+def _check_state(tmp: Path) -> None:
+    path = tmp / "state.json"
+    _eq(store.load_state(path), store.Saved())
+    sessions = {"s1": {"phase": {"kind": "done", "message": None}}}
+    store.save_state(path, store.Saved(last_update_id=7, spool_inode=3, spool_offset=9, sessions=sessions))
+    _eq(_mode(path), 0o600)
+    saved = store.load_state(path)
+    _eq((saved.last_update_id, saved.spool_inode, saved.spool_offset), (7, 3, 9))
+    _eq(saved.sessions, sessions)
+    path.write_text('{"version":1,"last_update_id":2,"spool":{"inode":1,"offset":0}}')
+    _eq(store.load_state(path).sessions, {})
+    path.write_text("{not json")
+    _raises(store.StateError, lambda: store.load_state(path))
+    path.write_text('{"version":2}')
+    _raises(store.StateError, lambda: store.load_state(path))
+
+
+def _check_state_bad(tmp: Path) -> None:
+    bridge = tmp / "bad-state"
+    bridge.mkdir()
+    path = bridge / "state.json"
+    bad = bridge / "state.bad.json"
+    path.write_text("{not json")
+    first = store.load_state_or_set_aside(path)
+    _eq((first.usernames, first.unreadable, first.saved), (False, True, store.Saved()))
+    _eq((path.exists(), bad.read_text()), (False, "{not json"))
+    cfg = _username_cfg(frozenset({42}))
+    pins = first.saved.pins
+    _eq(telegram.admit(cfg.allow, {"id": 42, "username": "tuhoang0"}, pins, usernames=False),
+        telegram.Allowed(None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 555, "username": "tuhoang0"}}), cfg, pins,
+                              usernames=False), (Drop(DropReason.USERNAMES_OFF), None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 42}}), cfg, pins, usernames=False),
+        (Text(None, 10, None, "hello"), None))
+    batch, after = telegram.parse_batch(
+        [{"update_id": 801, "message": {"message_id": 801, "chat": {"id": CHAT},
+                                        "from": {"id": 555, "username": "tuhoang0"}, "text": "PIN-SENTINEL"}}],
+        cfg, pins, usernames=False)
+    _eq((batch[0].item, batch[0].pin, after), (Drop(DropReason.USERNAMES_OFF), None, {}))
+    again = store.load_state_or_set_aside(path)
+    _eq((again.usernames, again.unreadable), (False, False))
+    bad.unlink()
+    _eq(store.load_state_or_set_aside(path).usernames, True)
+
+
+def _check_bot_watermark(tmp: Path) -> None:
+    log = _CaptureLog()
+    saved = store.Saved(last_update_id=928235529, bot_id=111)
+    _eq(store.bind_bot(saved, 222, log), True)
+    _eq((saved.last_update_id, saved.bot_id), (0, 222))
+    _eq([name for name, _ in log.events], ["state bot changed"])
+    core = core_module.Core.start(saved)
+    effects = core.handle([Update(1001, Drop(DropReason.CHAT)),
+                           Update(1005, Drop(DropReason.CHAT))], 1000.0)
+    _eq((core.last_update_id, effects.acked, core.snapshot().bot_id), (1005, 1005, 222))
+    effects = core.handle([Update(1005, Drop(DropReason.CHAT))], 1000.0)
+    _eq((effects.commit, effects.acked, core.take_replays()), (False, 1005, 1))
+    same = store.Saved(last_update_id=7, bot_id=222)
+    _eq(store.bind_bot(same, 222, log), False)
+    _eq(same.last_update_id, 7)
+    path = tmp / "bot-state.json"
+    store.save_state(path, saved)
+    loaded = store.load_state(path)
+    _eq((loaded.bot_id, loaded.last_update_id), (222, 0))
+
+
+def _check_log(tmp: Path) -> None:
+    path = tmp / "bridge.log"
+    log = store.SafeLog(path, TOKEN)
+    log.event("bridge up", bot="@ourbot", pid=42, ok=True)
+    log.event("tg drop", **{"other-bot": 2, "none": None})
+    log.close()
+    _eq(_mode(path), 0o600)
+    text = path.read_text()
+    if "bridge up bot=@ourbot pid=42 ok=true" not in text:
+        raise AssertionError("normal event missing")
+    if "tg drop other-bot=2 none=-" not in text:
+        raise AssertionError("enum or none field missing")
+    if TOKEN in text:
+        raise AssertionError("token written")
+    log = store.SafeLog(path, TOKEN)
+    for bad in ("some free text", TOKEN):
+        try:
+            log.event("bad", field=bad)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad!r}")
+    log.close()
+    _eq(path.read_text().count("field="), 0)
+
+
+def _check_unit() -> None:
+    for needle in ("KillMode=process", "UMask=0077", "Restart=always", "Environment=PATH=%h/.local/bin"):
+        if needle not in service.UNIT:
+            raise AssertionError(f"UNIT missing {needle}")
+    for banned in ("PrivateTmp", "ProtectHome"):
+        if banned in service.UNIT:
+            raise AssertionError(f"UNIT has {banned}")
+    _eq(len(service.CRON_LINES), 2)
+    if not all(service.CRON_MARK in line for line in service.CRON_LINES):
+        raise AssertionError("cron line unmarked")
+    if not any(line.startswith("@reboot ") for line in service.CRON_LINES):
+        raise AssertionError("no @reboot line")
+    if not any("*/5 * * * *" in line for line in service.CRON_LINES):
+        raise AssertionError("no */5 line")
+
+
+def _item(raw: dict, cfg: Config) -> object:
+    item, pin = telegram.parse_update(raw, cfg, {})
+    _eq(pin, None)
+    return item
+
+
+def _check_parse() -> None:
+    cfg = _cfg()
+    _eq(_item(_message(chat={"id": -100999}), cfg), Drop(DropReason.CHAT))
+    _eq(_item(_message(**{"from": {"id": 999}}), cfg), Drop(DropReason.SENDER))
+    _eq(_item(_message(text=""), cfg), Drop(DropReason.SERVICE))
+    _eq(_item(_message(text=None), cfg), Drop(DropReason.SERVICE))
+    _eq(_item({"update_id": 1, "edited_message": {}}, cfg), Drop(DropReason.KIND))
+    _eq(_item(_message(text="/status@otherbot"), cfg), Drop(DropReason.OTHER_BOT))
+    _eq(_item(_message(), cfg), Text(None, 10, None, "hello"))
+    _eq(_item(_message(text="/status", message_thread_id=7), cfg),
+        Command(7, 10, CommandName.STATUS, ""))
+    _eq(_item(_message(text="/word now"), cfg), Text(None, 10, None, "/word now"))
+    ok_cb = {"update_id": 1, "callback_query": {
+        "id": "cb1", "from": {"id": 263847120},
+        "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "perm:tok:2"}}
+    _eq(_item(ok_cb, cfg), Press("cb1", 5, "perm", "tok", 2))
+    bad_cb = {"update_id": 1, "callback_query": {
+        "id": "cb1", "from": {"id": 263847120},
+        "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "nope"}}
+    _eq(_item(bad_cb, cfg), Drop(DropReason.KIND))
+
+
+OWNER = {"id": 263847120, "username": "TuHoang0"}
+OWNER_PIN = Pin("tuhoang0", 263847120)
+
+
+def _username_cfg(ids: frozenset = frozenset()) -> Config:
+    cfg = _cfg()
+    cfg.allow = Allowlist(ids, frozenset({"tuhoang0"}))
+    return cfg
+
+
+def _check_env_allow(tmp: Path) -> None:
+    path = tmp / "bridge.env"
+    store.write_file(path, _env_text(allow="263847120, @TuHoang0 tuhoang0,teammate_x"), 0o600)
+    cfg, _ = store.load_env(path)
+    _eq(cfg.allow, Allowlist(frozenset({263847120}), frozenset({"tuhoang0", "teammate_x"})))
+    store.write_file(path, _env_text(allow="@tuhoang0"), 0o600)
+    _eq(store.load_env(path)[0].allow, Allowlist(frozenset(), frozenset({"tuhoang0"})))
+    for bad in ("", " , ", "@abcd", "@tu-hoang", "-5", "0", "@" + "a" * 33, "263847120,@tuhoang0;x"):
+        store.write_file(path, _env_text(allow=bad), 0o600)
+        _raises(store.ConfigError, lambda: store.load_env(path), "bad-allow")
+
+
+def _check_pin_parse() -> None:
+    cfg = _username_cfg()
+    pinned = {"tuhoang0": 263847120}
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, message_thread_id=7), cfg, {}),
+        (Pinned(7, 10), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, text="/status"), cfg, {}), (Pinned(None, 10), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}, text=""), cfg, {}), (Drop(DropReason.SERVICE), OWNER_PIN))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), cfg, pinned), (Text(None, 10, None, "hello"), None))
+    impostor = {"id": 777, "username": "TUHOANG0"}
+    _eq(telegram.parse_update(_message(**{"from": impostor}), cfg, pinned), (Drop(DropReason.PIN_MISMATCH), None))
+    renamed = {"id": 263847120, "username": "someone_new"}
+    _eq(telegram.parse_update(_message(**{"from": renamed}), cfg, pinned), (Text(None, 10, None, "hello"), None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 263847120}}), cfg, pinned)[0], Text(None, 10, None, "hello"))
+    stranger = {"id": 42, "username": "stranger1"}
+    _eq(telegram.parse_update(_message(**{"from": stranger}), cfg, pinned), (Drop(DropReason.SENDER), None))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), _username_cfg(frozenset({263847120})), {}),
+        (Text(None, 10, None, "hello"), OWNER_PIN))
+    mixed_case = _cfg()
+    mixed_case.allow = Allowlist(frozenset(), frozenset({"TuHoang0"}))
+    _eq(telegram.parse_update(_message(**{"from": OWNER}), mixed_case, {}), (Pinned(None, 10), OWNER_PIN))
+    press = {"update_id": 1, "callback_query": {
+        "id": "cb1", "from": OWNER, "message": {"message_id": 5, "chat": {"id": CHAT}}, "data": "perm:tok:2"}}
+    _eq(telegram.parse_update(press, cfg, {}), (Drop(DropReason.SENDER), None))
+    _eq(telegram.parse_update(press, cfg, pinned), (Press("cb1", 5, "perm", "tok", 2), None))
+
+
+def _check_pin_batch() -> None:
+    def entry(update_id: int, sender: dict, text: str) -> dict:
+        return {"update_id": update_id, "message": {"message_id": update_id, "chat": {"id": CHAT},
+                                                    "from": sender, "text": text}}
+    before: dict[str, int] = {}
+    batch, after = telegram.parse_batch([entry(71, OWNER, "PIN-SENTINEL"),
+                                         entry(72, {"id": 777, "username": "tuhoang0"}, "IMPOSTOR-SENTINEL"),
+                                         entry(73, OWNER, "/status")], _username_cfg(), before)
+    _eq(batch, [Update(71, Pinned(None, 71), OWNER_PIN),
+                Update(72, Drop(DropReason.PIN_MISMATCH)),
+                Update(73, Command(None, 73, CommandName.STATUS, ""))])
+    _eq((before, after), ({}, {"tuhoang0": 263847120}))
+
+
+def _check_core_pin(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    effects = core.handle([Update(71, Pinned(None, 71), OWNER_PIN), Update(72, Drop(DropReason.PIN_MISMATCH))], 1000.0)
+    _eq((effects.commit, effects.acked), (True, 72))
+    notes = [op for op in effects.ops if isinstance(op, model.SendNote)]
+    _eq([(note.thread, note.html, note.silent) for note in notes], [(None, "Pinned, send it again", False)])
+    _eq(core.drops[DropReason.PIN_MISMATCH], 1)
+    _eq([fields for name, fields in log.events if name == "tg pin"], [{"user": "@tuhoang0", "id": 263847120}])
+    path = tmp / "pins-state.json"
+    store.save_state(path, core.snapshot())
+    saved = store.load_state(path)
+    _eq((saved.pins, saved.last_update_id), ({"tuhoang0": 263847120}, 72))
+    _eq(core_module.Core.start(saved).pins, {"tuhoang0": 263847120})
+    if "SENTINEL" in path.read_text():
+        raise AssertionError("message text reached state.json")
+    path.write_text('{"version":1,"pins":{"tuhoang0":"263847120"}}')
+    _raises(store.StateError, lambda: store.load_state(path))
+
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([Update(80, Pinned(42, 80), OWNER_PIN)], 1000.0)
+    note = next(op for op in effects.ops if isinstance(op, model.SendNote))
+    _eq((note.thread, note.html), (42, "Pinned, send it again"))
+
+
+def _check_pin_kept() -> None:
+    pins = {"tuhoang0": 263847120, "gone_name": 5}
+    _eq(Allowlist(frozenset(), frozenset({"tuhoang0"})).kept(pins), {"tuhoang0": 263847120})
+    _eq(Allowlist(frozenset({263847120}), frozenset()).kept(pins), {})
+
+
+def _record(kind: str, pane: str | None, body: dict) -> bytes:
+    return (b'{"kind":' + json.dumps(kind).encode() + b',"pane":' + json.dumps(pane).encode()
+            + b',"body":' + json.dumps(body, separators=(",", ":")).encode() + b"}")
+
+
+def _appended(*records: bytes) -> bytes:
+    return b"".join(b"\n" + record + b"\n" for record in records)
+
+
+def _spool_dir(tmp: Path, name: str) -> tuple[Path, Path]:
+    directory = tmp / name
+    directory.mkdir()
+    return directory, directory / spool.SPOOL_NAME
+
+
+def _check_spool_framing(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "framing")
+    first = _record("hook", "%1", {"hook_event_name": "Stop"})
+    second = _record("notify", None, {"sessionId": "x"})
+    raw = _appended(first, second)
+    path.write_bytes(raw)
+    reader = spool.SpoolReader(directory)
+    cursor = reader.initial()
+    _eq(cursor.offset, 0)
+    batch = reader.read(cursor)
+    _eq(len(batch.records), 2)
+    _eq(batch.records[0].seq, raw.index(first))
+    _eq(batch.records[1].seq, raw.index(second))
+    _eq(batch.records[0].kind, model.RecordKind.HOOK)
+    _eq(batch.records[0].pane, model.PaneId.parse("%1"))
+    _eq(batch.records[0].body, {"hook_event_name": "Stop"})
+    _eq(batch.records[1].pane, None)
+    _eq(batch.torn, 0)
+    _eq(batch.at_eof, True)
+    _eq(batch.cursor.offset, len(raw))
+    _eq(reader.size(), len(raw))
+    again = reader.read(batch.cursor)
+    _eq(again.records, ())
+    _eq(again.at_eof, True)
+
+
+def _check_spool_torn(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "torn")
+    good_first = _record("hook", "%2", {"a": 1})
+    bad = b'{"kind":"nope","pane":null,"body":{}}'
+    good_last = _record("hook", "%3", {"b": 2})
+    raw = _appended(good_first, bad, good_last)
+    path.write_bytes(raw)
+    reader = spool.SpoolReader(directory)
+    batch = reader.read(reader.initial())
+    _eq(len(batch.records), 2)
+    _eq(batch.torn, 1)
+    _eq(batch.cursor.offset, len(raw))
+    _eq(batch.at_eof, True)
+
+
+def _check_spool_partial(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "partial")
+    first = _record("hook", "%4", {"a": 1})
+    second = _record("hook", "%5", {"c": 3})
+    complete = _appended(first)
+    path.write_bytes(complete + second[:10])
+    reader = spool.SpoolReader(directory)
+    batch = reader.read(reader.initial())
+    _eq(len(batch.records), 1)
+    _eq(batch.cursor.offset, len(complete))
+    _eq(batch.at_eof, False)
+    path.write_bytes(complete + second + b"\n")
+    later = reader.read(batch.cursor)
+    _eq(len(later.records), 1)
+    _eq(later.records[0].body, {"c": 3})
+    _eq(later.records[0].seq, len(complete))
+    _eq(later.at_eof, True)
+
+
+def _check_spool_long_line(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "long-line")
+    saved_chunk = spool.READ_CHUNK
+    spool.READ_CHUNK = 64
+    try:
+        first = _record("hook", "%9", {"pad": "x" * 150})
+        second = _record("hook", "%10", {"tail": True})
+        if not (spool.READ_CHUNK < len(first) < spool.MAX_RECORD):
+            raise AssertionError("fixture is not between READ_CHUNK and MAX_RECORD")
+        raw = first + b"\n" + second + b"\n"
+        path.write_bytes(raw)
+        reader = spool.SpoolReader(directory)
+        batch = reader.read(reader.initial())
+        _eq(len(batch.records), 2)
+        _eq(batch.torn, 0)
+        _eq(batch.records[0].seq, raw.index(first))
+        _eq(batch.records[1].seq, raw.index(second))
+        _eq(batch.records[1].body, {"tail": True})
+        _eq(batch.cursor.offset, len(raw))
+        _eq(batch.at_eof, True)
+    finally:
+        spool.READ_CHUNK = saved_chunk
+
+
+def _check_spool_oversized(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "oversized")
+    saved_record = spool.MAX_RECORD
+    saved_chunk = spool.READ_CHUNK
+    spool.MAX_RECORD = 128
+    spool.READ_CHUNK = 64
+    try:
+        oversized = _record("hook", "%11", {"pad": "y" * 300})
+        good = _record("hook", "%12", {"after": True})
+        if len(oversized) <= spool.MAX_RECORD:
+            raise AssertionError("fixture is not oversized")
+        raw = oversized + b"\n" + good + b"\n"
+        path.write_bytes(raw)
+        reader = spool.SpoolReader(directory)
+        batch = reader.read(reader.initial())
+        _eq(batch.records, ())
+        _eq(batch.torn, 1)
+        _eq(batch.cursor.offset, len(oversized) + 1)
+        _eq(batch.at_eof, False)
+        later = reader.read(batch.cursor)
+        _eq(len(later.records), 1)
+        _eq(later.records[0].body, {"after": True})
+        _eq(later.records[0].seq, len(oversized) + 1)
+        _eq(later.torn, 0)
+        _eq(later.cursor.offset, len(raw))
+        _eq(later.at_eof, True)
+    finally:
+        spool.MAX_RECORD = saved_record
+        spool.READ_CHUNK = saved_chunk
+
+
+def _check_spool_reject(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "reject")
+    bad_kind = b'{"kind":"wat","pane":null,"body":{}}'
+    bad_pane = b'{"kind":"hook","pane":"abc","body":{}}'
+    path.write_bytes(_appended(bad_kind, bad_pane))
+    reader = spool.SpoolReader(directory)
+    batch = reader.read(reader.initial())
+    _eq(batch.records, ())
+    _eq(batch.torn, 2)
+
+
+def _check_spool_inode(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "inode")
+    first = _record("hook", "%6", {"first": True})
+    path.write_bytes(_appended(first))
+    reader = spool.SpoolReader(directory)
+    batch = reader.read(reader.initial())
+    _eq(len(batch.records), 1)
+    second = _record("hook", "%7", {"second": True})
+    replacement = directory / "spool.next"
+    replacement.write_bytes(_appended(second))
+    os.replace(replacement, path)
+    later = reader.read(batch.cursor)
+    _eq(len(later.records), 1)
+    _eq(later.records[0].body, {"second": True})
+    _eq(later.cursor.offset, len(_appended(second)))
+
+
+def _check_spool_rotation(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "rotation")
+    saved = spool.ROTATE_AT
+    spool.ROTATE_AT = 32
+    try:
+        raw = _appended(_record("hook", "%8", {"pad": "x" * 64}))
+        path.write_bytes(raw)
+        reader = spool.SpoolReader(directory)
+        batch = reader.read(reader.initial())
+        _eq(batch.at_eof, True)
+        rotated = reader.rotate_if_due(batch.cursor)
+        if rotated is None:
+            raise AssertionError("no rotation")
+        _eq(rotated.offset, 0)
+        if rotated.inode == batch.cursor.inode:
+            raise AssertionError("inode unchanged")
+        _eq(os.stat(path).st_size, 0)
+        _eq(_mode(path), 0o600)
+        _eq((directory / spool.ROTATED_NAME).read_bytes(), raw)
+        _eq(reader.rotate_if_due(rotated), None)
+    finally:
+        spool.ROTATE_AT = saved
+
+
+def _check_decode() -> None:
+    _eq(reducer.decode(b"{}"), None)
+    _eq(reducer.decode(b"not json"), None)
+    _eq(reducer.decode(b'{"hook_event_name":"Nope","session_id":"s","cwd":"/","transcript_path":"t"}'), None)
+    _eq(reducer.decode({"hook_event_name": "Stop"}), None)
+    _eq(reducer.decode({"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": "/",
+                        "transcript_path": "t"}), None)
+    payload = {"hook_event_name": "Stop", "session_id": "s", "cwd": "/", "transcript_path": "t",
+               "last_assistant_message": "hi"}
+    fixture = {"method": "POST", "path": "/hook", "headers": {}, "body": payload}
+    _eq(reducer.decode(payload), reducer.decode(fixture))
+    event = reducer.decode(payload)
+    _eq(event.kind, model.EventKind.STOP)
+    _eq(event.message, "hi")
+
+
+def _check_redact() -> None:
+    tool = model.ToolCall("Bash", "u1", {"command": "secret"})
+    done = model.Live(model.Done("secret reply"), model.TurnOrigin.USER, False, model.Work(), "/c", "/t")
+    redacted = reducer.redact(done)
+    _eq(redacted.phase, model.Done(None))
+    _eq(done.phase, model.Done("secret reply"))
+    permission = model.Live(model.NeedsPermission(tool), model.TurnOrigin.USER, False, model.Work(), "/c", "/t")
+    _eq(reducer.redact(permission).phase.tool.input is model.REDACTED, True)
+    nested = model.Live(model.Compacting(model.NeedsPermission(tool)), model.TurnOrigin.USER, False,
+                        model.Work(), "/c", "/t")
+    _eq(reducer.redact(nested).phase, model.Compacting(model.NeedsPermission(
+        model.ToolCall("Bash", "u1", model.REDACTED))))
+    failed = model.Live(model.Failed("rate_limit"), model.TurnOrigin.USER, False, model.Work(), "/c", "/t")
+    _eq(reducer.redact(failed).phase, model.Failed("rate_limit"))
+
+
+def _check_status_override() -> None:
+    running = model.Work(subagents=(model.SubagentRun("a", None, "agent", False, False),))
+    done = model.Live(model.Done("hi"), model.TurnOrigin.USER, False, running, "/c", "/t")
+    _eq(reducer.status_label(done), "working")
+    idle = model.Live(model.Done("hi"), model.TurnOrigin.USER, False, model.Work(), "/c", "/t")
+    _eq(reducer.status_label(idle), "done")
+    jobs = model.Work(background_jobs=frozenset({"bt1"}))
+    _eq(reducer.status_label(model.Live(model.Done(None), model.TurnOrigin.USER, False, jobs, "/c", "/t")),
+        "working")
+    _eq(reducer.status_label(model.Live(model.Failed("rate_limit"), model.TurnOrigin.SYSTEM, False,
+                                        model.Work(), "/c", "/t")), "rate-limited")
+    _eq(reducer.status_label(model.Live(model.Failed("tool_error"), model.TurnOrigin.SYSTEM, False,
+                                        model.Work(), "/c", "/t")), "error · tool error")
+
+
+def _check_state_codec() -> None:
+    tool = model.ToolCall("Bash", "u1", {"command": "secret"})
+    live = model.Live(
+        model.Compacting(model.AnsweringQuestion(tool, (model.Question("q", "h", ("a", "b"), True),))),
+        model.TurnOrigin.HAND_BACK, True,
+        model.Work((model.SubagentRun("a", None, "agent", True, False),),
+                   (("t1", model.TaskState.IN_PROGRESS),), frozenset({"bt1"})),
+        "/cwd", "/transcript",
+    )
+    redacted = reducer.redact(live)
+    _eq(reducer.from_state(reducer.to_state(redacted)), redacted)
+    _eq(reducer.from_state({"phase": {"kind": "nope"}}), None)
+    _eq(reducer.from_state(None), None)
+    _eq(reducer.from_state({"phase": {"kind": "thinking"}}), None)
+
+
+SID = "41503308-aaaa-bbbb"
+
+
+def _hook(kind: str, sid: str = SID, pane: str | None = None, cwd: str = "/home/jun/proj",
+          seq: int = 0, **extra) -> model.Record:
+    body = {"hook_event_name": kind, "session_id": sid, "cwd": cwd, "transcript_path": "/t"}
+    body.update(extra)
+    return model.Record(seq, model.RecordKind.HOOK, model.PaneId.parse(pane), body)
+
+
+def _notify(sid: str = SID, **fields) -> model.Record:
+    body = {"sessionId": sid}
+    body.update(fields)
+    return model.Record(0, model.RecordKind.NOTIFY, None, body)
+
+
+def _batch(records, inode: int = 1, offset: int = 0) -> model.SpoolBatch:
+    return model.SpoolBatch(tuple(records), model.Cursor(inode, offset), 0, True)
+
+
+def _accept(op, thread: int | None = None, message_id: int | None = None) -> model.OpResult:
+    reply = model.Ok(thread, message_id)
+    return model.OpResult(op, reply, reply)
+
+
+def _accept_all(core, effects, now: float, thread: int = 42, message_id: int = 500):
+    results = []
+    for op in effects.ops:
+        if isinstance(op, model.CreateTopic):
+            results.append(_accept(op, thread=thread))
+        elif isinstance(op, model.PostOpening):
+            results.append(_accept(op, message_id=message_id - 1))
+        elif isinstance(op, model.PostStatus):
+            results.append(_accept(op, message_id=message_id))
+        else:
+            results.append(_accept(op))
+    if not results:
+        return core.handle([], now)
+    return core.handle(results, now)
+
+
+def _open_session(core, sid: str = SID, pane: str = "%1", now: float = 1000.0) -> None:
+    effects = core.handle([_batch([_hook("SessionStart", sid, pane=pane)])], now)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([_accept(create, thread=42)], now)
+    opening = next(op for op in effects.ops if isinstance(op, model.PostOpening))
+    effects = core.handle([_accept(opening, message_id=499)], now)
+    post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
+    core.handle([_accept(post, message_id=500)], now)
+
+
+def _check_title() -> None:
+    home = "/Users/x"
+    _eq(topics.abbreviate("/Users/x", home), "~")
+    _eq(topics.abbreviate("/Users/x/Downloads/ai-artifacts", home), "~/Downloads/ai-artifacts")
+    _eq(topics.abbreviate("/Users/xavier/proj", home), "/Users/xavier/proj")
+    _eq(topics.abbreviate("/Users/x/proj", "/Users/x/"), "~/proj")
+    _eq(topics.title("~/Downloads/ai-artifacts", "f80bd79a"), "~/Downloads/ai-artifacts · f80bd79a")
+    sid = model.SessionId("f80bd79a-5dc6")
+    _eq(topics.name(sid, "Mine", "Casual greeting"), "Mine")
+    _eq(topics.name(sid, None, "Casual greeting"), "Casual greeting")
+    _eq(topics.name(sid, "  ", None), "f80bd79a")
+    _eq(topics.title("", "f80bd79a"), "f80bd79a")
+    deep = "~/Downloads/a/b/c/deep/folder"
+    _eq(topics.title(deep, "n" * 100), "~/Downloads/…/deep/folder · " + "n" * 100)
+    _eq(topics.title(deep, "n" * 118), "…folder · " + "n" * 118)
+    _eq(topics.title("/private/var/folders/sq/T/vjs19/work/proj", "n" * 100), "/private/…/work/proj · " + "n" * 100)
+    _eq(topics.title(deep, "x" * 200), "x" * 128)
+    emoji_name = "b" * 100 + "👨‍👩‍👧‍👦"
+    emoji = topics.title(deep, emoji_name)
+    _eq((emoji, len(emoji)), ("~/…/c/deep/folder · " + emoji_name, 127))
+    shown = model.TitleFacts("/Users/x/proj", "Shown name")
+    _eq(topics.facts("/Users/x/start", "Live name", shown, "/Users/x/start/sub"),
+        model.TitleFacts("/Users/x/start", "Live name"))
+    _eq(topics.facts(None, None, shown, "/Users/x/proj/sub"), shown)
+    _eq(topics.facts(None, None, model.TitleFacts(), "/Users/x/proj"), model.TitleFacts("/Users/x/proj", None))
+
+
+def _check_opening_text() -> None:
+    full = topics.opening("2.1.339", "claude-combo-opus-5-5", "xhigh", "~/Downloads/ai-artifacts")
+    _eq(full, model.OpeningView(
+        "Claude Code v2.1.339\nclaude-combo-opus-5-5 with xhigh effort\n~/Downloads/ai-artifacts", True))
+    _eq(topics.opening(None, None, None, "~/proj"), model.OpeningView("Claude Code\n~/proj", False))
+    _eq(topics.opening("2.1.337", "Sonnet 5.5", None, "~/proj"),
+        model.OpeningView("Claude Code v2.1.337\nSonnet 5.5\n~/proj", True))
+    _eq(topics.opening(None, None, "high", "~/proj"), model.OpeningView("Claude Code\nhigh effort\n~/proj", False))
+
+
+def _check_opening_diff() -> None:
+    sid = model.SessionId(SID)
+    partial = topics.opening(None, None, None, "~/proj")
+    full = topics.opening("2.1.339", "Opus 5.5", "high", "~/proj")
+    view = lambda opening: model.TopicView(sid, "~/proj · 41503308", None, "starting", opening=opening)
+    record = lambda opening, closed=None: model.TopicRecord(42, "~/proj · 41503308", None, None, closed,
+                                                           opening=opening)
+    owed = model.PostOpening(sid, 42, "Claude Code\n~/proj", False)
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningOwed())}, frozenset()), [owed])
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningOwed())}, frozenset({topics.op_key(owed)})), [])
+    _eq(topics.diff({sid: view(full)}, {sid: record(None)}, frozenset()), [model.PostStatus(sid, 42, "starting")])
+    _eq(topics.diff({sid: view(partial)}, {sid: record(model.OpeningAwaitingFill(5))}, frozenset()),
+        [model.PostStatus(sid, 42, "starting")])
+    _eq(topics.diff({sid: view(full)}, {sid: record(model.OpeningAwaitingFill(5))}, frozenset())[0],
+        model.EditOpening(sid, 42, 5, full.text))
+    closed = model.TopicView(sid, "~/proj · 41503308", model.CloseReason.ARCHIVED, "starting", opening=full)
+    _eq(topics.diff({sid: closed}, {sid: record(model.OpeningOwed(), model.CloseReason.ARCHIVED)}, frozenset()), [])
+    calls = telegram.calls_for(owed, CHAT)
+    _eq([call[0] for call in calls], ["sendMessage"])
+    _eq((calls[0][1]["message_thread_id"], calls[0][1]["disable_notification"]), (42, True))
+    edit = telegram.calls_for(model.EditOpening(sid, 42, 5, full.text), CHAT)
+    _eq([(call[0], call[1]["message_id"]) for call in edit], [("editMessageText", 5)])
+
+
+def _check_status_text() -> None:
+    live = model.Live(model.Starting(), model.TurnOrigin.SYSTEM, False, model.Work(), "/c", "/t")
+    _eq(topics.status_text(live, None, False, 100.0), "starting")
+    meta = model.StatusMeta(model.SessionId(SID), "claude-opus-4-1", "xhigh", 40, 90, None, 50.0)
+    _eq(topics.status_text(live, meta, False, 100.0),
+        "starting\nclaude-opus-4-1 · XHigh\n5h 60% left")
+    work = model.Work((model.SubagentRun("a", None, "agent", False, False),),
+                      (("t", model.TaskState.IN_PROGRESS),), frozenset({"j"}))
+    busy = model.Live(model.Starting(), model.TurnOrigin.SYSTEM, False, work, "/c", "/t")
+    _eq(topics.status_text(busy, None, False, 100.0),
+        "starting\n1 subagent · 1 background job · 1 in progress")
+    _eq(topics.status_text(live, None, True, 100.0), "starting\nread-only from Telegram")
+
+
+def _check_diff() -> None:
+    sid = model.SessionId(SID)
+    view_open = model.TopicView(sid, "proj · kubespray", None, "starting")
+    view_end = model.TopicView(sid, "proj · kubespray", model.CloseReason.ENDED, "ended")
+    view_arch = model.TopicView(sid, "proj · kubespray", model.CloseReason.ARCHIVED, "ended")
+    create = model.CreateTopic(sid, "proj · kubespray")
+    _eq(topics.diff({sid: view_open}, {}, frozenset()), [create])
+    _eq(topics.diff({sid: view_open}, {}, frozenset({topics.op_key(create)})), [])
+    _eq(topics.diff({sid: view_end}, {}, frozenset()), [])
+    plain = model.TopicRecord(42, "proj · kubespray")
+    _eq(topics.diff({sid: view_open}, {sid: plain}, frozenset()), [model.PostStatus(sid, 42, "starting")])
+    settled = model.TopicRecord(42, "proj · kubespray", 5, "starting")
+    _eq(topics.diff({sid: view_open}, {sid: settled}, frozenset()), [])
+    stale = model.TopicRecord(42, "proj · kubespray", 5, "done")
+    _eq(topics.diff({sid: view_open}, {sid: stale}, frozenset()),
+        [model.EditStatus(sid, 42, 5, "starting")])
+    _eq(topics.diff({sid: view_end}, {sid: settled}, frozenset()),
+        [model.CloseTopic(sid, 42, model.CloseReason.ENDED)])
+    ended = model.TopicRecord(42, "proj · kubespray", 5, "starting", model.CloseReason.ENDED)
+    _eq(topics.diff({sid: view_open}, {sid: ended}, frozenset()), [model.ReopenTopic(sid, 42)])
+    renamed = model.TopicRecord(42, "old", 5, "starting")
+    _eq(topics.diff({sid: view_open}, {sid: renamed}, frozenset()),
+        [model.RenameTopic(sid, 42, "proj · kubespray")])
+    _eq(topics.diff({sid: view_arch}, {sid: settled}, frozenset()),
+        [model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)])
+    archived = model.TopicRecord(42, "proj · kubespray", 5, "starting", model.CloseReason.ARCHIVED)
+    _eq(topics.diff({sid: view_open}, {sid: archived}, frozenset()), [model.ReopenTopic(sid, 42)])
+
+
+def _check_op_keys() -> None:
+    sid = model.SessionId(SID)
+    create = model.CreateTopic(sid, "t")
+    close = model.CloseTopic(sid, 42, model.CloseReason.ENDED)
+    rename = model.RenameTopic(sid, 42, "t")
+    post = model.PostStatus(sid, 42, "s")
+    press = model.AnswerPress("cb", "expired")
+    _eq(topics.op_key(create), ("topic", "create", sid))
+    _eq(topics.op_key(close), ("topic", "close", sid))
+    _eq(topics.op_key(rename), ("topic", "rename", sid))
+    if topics.op_key(close) == topics.op_key(rename):
+        raise AssertionError("close and rename share a key")
+    _eq(topics.op_key(post), ("status", sid))
+    _eq(topics.op_key(press), ("press", "cb"))
+    _eq(topics.priority(create), model.Priority.ASK)
+    _eq(topics.priority(close), model.Priority.LIFECYCLE)
+    _eq(topics.priority(post), model.Priority.STATUS)
+    _eq(topics.priority(press), model.Priority.ASK)
+    _eq(topics.cost(create), 1)
+    _eq(topics.cost(close), 2)
+    _eq(topics.cost(model.CloseTopic(sid, 42, model.CloseReason.ARCHIVED)), 1)
+    _eq(topics.cost(post), 2)
+    opening = model.PostOpening(sid, 42, "o", False)
+    _eq(topics.op_key(opening), ("opening", sid))
+    _eq(topics.op_key(model.EditOpening(sid, 42, 5, "o")), ("opening", sid))
+    _eq(topics.cost(opening), 1)
+    if not topics.priority(create) < topics.priority(opening) < topics.priority(post):
+        raise AssertionError("the opening does not rank between creation and status")
+    probe = model.ProbeTopic(sid, 42, "t", "s")
+    _eq(topics.op_key(probe), ("status", sid))
+    _eq(topics.priority(probe), model.Priority.STATUS)
+    _eq(topics.cost(probe), 1)
+    _eq(topics.status_topic(probe), None)
+    calls = telegram.calls_for(probe, CHAT)
+    _eq([call[0] for call in calls], ["editForumTopic"])
+    _eq(calls[0][1], {"chat_id": CHAT, "message_thread_id": 42, "name": "t"})
+
+
+class _HttpErr:
+    def __init__(self, code: int, description: str) -> None:
+        self.code = code
+        self._body = json.dumps({"ok": False, "error_code": code, "description": description}).encode()
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _check_api_errors() -> None:
+    api = telegram.BotApi(_cfg(), "")
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_ID_INVALID"))), model.ThreadGone)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NOT_MODIFIED"))), model.NotModified)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message thread not found"))), model.ThreadGone)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message is not modified: same"))), model.NotModified)
+    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NAME_INVALID"))), model.Refused)
+
+
+def _check_core_create(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.CreateTopic])
+    create = effects.ops[0]
+    _eq(create.title, "~/proj · 41503308")
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq(effects.ops, (model.PostOpening(model.SessionId(SID), 42, "Claude Code\n~/proj", False),))
+    effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostStatus])
+    post = effects.ops[0]
+    _eq(post.thread, 42)
+    calls = telegram.calls_for(post, CHAT, model.Ok(None, 500))
+    _eq([call[0] for call in calls], ["sendMessage", "pinChatMessage"])
+    _eq(calls[0][1]["disable_notification"], True)
+    _eq(calls[1][1]["disable_notification"], True)
+
+
+def _check_core_idempotent(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    _eq(core.handle([], 1000.0).ops, ())
+    _eq(core.handle([], 1000.0).ops, ())
+
+
+def _check_core_stop(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.EditStatus])
+    _eq(effects.ops[0].text.split("\n")[0], "done")
+
+
+def _check_core_end(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.CloseTopic])
+    close = effects.ops[0]
+    _eq(close.reason, model.CloseReason.ENDED)
+    calls = telegram.calls_for(close, CHAT)
+    _eq([call[0] for call in calls], ["sendMessage", "closeForumTopic"])
+    _eq(calls[0][1]["text"], "Session ended")
+
+
+def _check_core_resume(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), True)
+    _eq(any(isinstance(op, model.CloseTopic) for op in effects.ops), False)
+
+
+def _check_core_notify(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
+    _open_session(core)
+    effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
+    rename = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
+    calls = telegram.calls_for(rename, CHAT)
+    _eq([call[0] for call in calls], ["editForumTopic"])
+    _eq(calls[0][1]["name"], "~/proj · kubespray")
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, rename="")])], 1000.0)
+    cleared = next(op for op in effects.ops if isinstance(op, model.RenameTopic))
+    _eq(cleared.title, "~/proj · 41503308")
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.ARCHIVED)
+    _eq([call[0] for call in telegram.calls_for(close, CHAT)], ["closeForumTopic"])
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([_batch([_notify(SID, unarchive=True)])], 1000.0)
+    reopen = next(op for op in effects.ops if isinstance(op, model.ReopenTopic))
+    _eq([call[0] for call in telegram.calls_for(reopen, CHAT)], ["reopenForumTopic"])
+
+
+def _check_core_closed_prompt(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
+    notes = [op for op in effects.ops if isinstance(op, model.SendNote)]
+    _eq(len(notes), 1)
+    _eq(notes[0].html, "This session has ended")
+    _eq(notes[0].silent, False)
+    _eq(notes[0].priority, model.Priority.NOTICE)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
+
+
+def _check_core_dead_pane(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([model.PanesSeen(True, ())], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.KILLED)
+    _eq([call[0] for call in telegram.calls_for(close, CHAT)],
+        ["sendMessage", "closeForumTopic"])
+
+
+def _check_core_reseen_pane(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    sid = model.SessionId(SID)
+    effects = core.handle([model.PanesSeen(True, ())], 1000.0)
+    close = next(op for op in effects.ops if isinstance(op, model.CloseTopic))
+    _eq(close.reason, model.CloseReason.KILLED)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([model.PanesSeen(True, (model.PaneId.parse("%1"),))], 1000.0)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
+    _eq(core.sessions[sid].pane_gone, True)
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hi")])], 1000.0)
+    _eq(core.sessions[sid].pane_gone, False)
+    _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), True)
+
+
+def _check_core_refused_settles(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([model.OpResult(create, model.Refused("blocked"), None)], 1000.0)
+    _eq(sid in core.create_refused, True)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in core.handle([], 1000.0).ops), False)
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+
+    core = core_module.Core.start(store.Saved())
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    create = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    opening = next(op for op in effects.ops if isinstance(op, model.PostOpening))
+    effects = core.handle([model.OpResult(opening, model.Refused("blocked"), None)], 1000.0)
+    _eq(core.topics[sid].opening, None)
+    post = next(op for op in effects.ops if isinstance(op, model.PostStatus))
+    effects = core.handle([model.OpResult(post, model.Refused("blocked"), None)], 1000.0)
+    record = core.topics[sid]
+    if record.status_message_id is None:
+        raise AssertionError("refused status left no message id")
+    _eq(record.status_text, post.text)
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+    _eq(any(isinstance(op, model.PostStatus) for op in core.handle([], 1000.0).ops), False)
+
+
+def _check_core_opening(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    start = "/home/jun/proj"
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
+
+    def meta(model_name: str, session_name: str | None = None) -> model.MetaSeen:
+        return model.MetaSeen({sid: model.StatusMeta(sid, model_name, "xhigh", version="2.1.337", project_dir=start,
+                                                     session_name=session_name)})
+
+    effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1", cwd=start)])], 1000.0)
+    create = effects.ops[0]
+    _eq(create, model.CreateTopic(sid, "~/proj · 41503308", model.TitleFacts(start, None)))
+    effects = core.handle([_accept(create, thread=42)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostOpening])
+    effects = core.handle([_accept(effects.ops[0], message_id=499)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostStatus])
+    effects = _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([meta("Sonnet 5.5")], 1000.0)
+    fills = [op for op in effects.ops if isinstance(op, model.EditOpening)]
+    _eq(fills, [model.EditOpening(sid, 42, 499, "Claude Code v2.1.337\nSonnet 5.5 with xhigh effort\n~/proj")])
+    _eq(any(isinstance(op, model.RenameTopic) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+    effects = core.handle([meta("Opus 5.5")], 1000.0)
+    _eq(any(isinstance(op, model.EditOpening) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", cwd=start + "/app/src", prompt="go")])],
+                          1000.0)
+    _eq(any(isinstance(op, model.RenameTopic) for op in effects.ops), False)
+    _accept_all(core, effects, 1000.0)
+
+    effects = core.handle([meta("Opus 5.5", "Casual greeting")], 1000.0)
+    renames = [op for op in effects.ops if isinstance(op, model.RenameTopic)]
+    _eq(renames, [model.RenameTopic(sid, 42, "~/proj · Casual greeting", model.TitleFacts(start, "Casual greeting"))])
+    _accept_all(core, effects, 1000.0)
+
+    path = tmp / "opening-state.json"
+    store.save_state(path, core.snapshot())
+    again = core_module.Core.start(store.load_state(path), home="/home/jun")
+    effects = again.handle([_batch([_hook("Stop", SID, pane="%1", cwd=start + "/app/src")])], 1000.0)
+    kinds = {type(op) for op in effects.ops}
+    _eq(kinds & {model.CreateTopic, model.PostOpening, model.EditOpening, model.RenameTopic}, set())
+
+    effects = again.handle([model.OpResult(model.EditStatus(sid, 42, 500, "x"), model.ThreadGone(), None)], 1000.0)
+    recreate = next(op for op in effects.ops if isinstance(op, model.CreateTopic))
+    effects = again.handle([_accept(recreate, thread=43)], 1000.0)
+    _eq([type(op) for op in effects.ops], [model.PostOpening])
+
+
+def _check_golden_topics(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "topics").glob("*.json")):
+        cases = 0
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            for case in document["titles"]:
+                cases += 1
+                shown = topics.abbreviate(case["path"], case["home"]) if case["path"] else ""
+                name = topics.name(model.SessionId(case["session_id"]), case["custom"], case["session_name"])
+                _eq(topics.title(shown, name), case["title"])
+            for case in document["openings"]:
+                cases += 1
+                _eq(topics.opening(case["version"], case["model"], case["effort"], case["path"]),
+                    model.OpeningView(case["text"], case["complete"]))
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden topics {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden topics {path.stem} ({cases} cases)")
+    return passed, failed
+
+
+class _CaptureLog:
+    def __init__(self) -> None:
+        self.events = []
+
+    def event(self, name: str, **fields) -> None:
+        self.events.append((name, fields))
+
+
+def _check_core_phase_log(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    secret = "PONG-SECRET-7A"
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=secret)])], 1000.0)
+    phases = [fields for name, fields in log.events if name == "spool phase"]
+    _eq(phases, [{"sid": "41503308", "to": "thinking"}])
+    _eq(core.last_stats.phases, 1)
+    if any(secret in repr(fields) for _, fields in log.events):
+        raise AssertionError("prompt text reached the log")
+
+
+def _check_core_thread_gone(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.ThreadGone(), None)], 1000.0)
+    _eq(model.SessionId(SID) in core.topics, False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+
+
+def _check_core_probe(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.Refused("Bad Request: message to edit not found"), None)],
+                          1000.0)
+    probes = [op for op in effects.ops if isinstance(op, model.ProbeTopic)]
+    _eq(len(probes), 1)
+    probe = probes[0]
+    _eq((probe.thread, probe.title, probe.text), (42, "~/proj · 41503308", edit.text))
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+
+    effects = core.handle([model.OpResult(probe, model.NotModified(), None)], 1000.0)
+    posts = [op for op in effects.ops if isinstance(op, model.PostStatus)]
+    _eq([(post.thread, post.text) for post in posts], [(42, edit.text)])
+    _eq(("tg topic probe", {"sid": SID[:8], "thread": 42, "state": "alive"}) in log.events, True)
+
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    effects = core.handle([model.OpResult(edit, model.Refused("Bad Request: message to edit not found"), None)],
+                          1000.0)
+    probe = next(op for op in effects.ops if isinstance(op, model.ProbeTopic))
+    effects = core.handle([model.OpResult(probe, model.ThreadGone(), None)], 1000.0)
+    _eq(model.SessionId(SID) in core.topics, False)
+    _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
+    _eq(any(isinstance(op, model.PostStatus) for op in effects.ops), False)
+    _eq(("tg topic probe", {"sid": SID[:8], "thread": 42, "state": "gone"}) in log.events, True)
+
+
+def _check_misroute() -> None:
+    params = {"message_thread_id": 92}
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "text": "x"}), 92)
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 91,
+                                           "is_topic_message": True}), 92)
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 92,
+                                           "is_topic_message": True}), None)
+    _eq(telegram.misrouted_thread({"message_id": 1}, {"message_id": 302}), None)
+    _eq(telegram.misrouted_thread(params, True), None)
+    _eq(telegram.misrouted_thread(params, {"message_thread_id": 92}), None)
+
+
+def _check_core_misroute(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    core.handle([model.OpResult(edit, model.ThreadGone(edit.thread), None)], 1000.0)
+    names = [name for name, _ in log.events]
+    _eq("tg topic misrouted" in names, True)
+    _eq(names.index("tg topic misrouted") < names.index("tg topic gone"), True)
+    fields = next(f for name, f in log.events if name == "tg topic misrouted")
+    _eq(fields, {"sid": SID[:8], "thread": edit.thread})
+    _eq(model.SessionId(SID) in core.topics, False)
+
+
+def _check_state_topics(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    effects = core.handle([_batch([_notify(SID, rename="kubespray")])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    core.handle([model.PanesSeen(True, (model.PaneId.parse("%1"),))], 1000.0)
+    effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
+    _accept_all(core, effects, 1000.0)
+    core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
+    path = tmp / "topics-state.json"
+    store.save_state(path, core.snapshot())
+    again = core_module.Core.start(store.load_state(path))
+    _eq(again.topics, core.topics)
+    _eq(again.notes, core.notes)
+    session = again.sessions[model.SessionId(SID)]
+    _eq(session.name, "kubespray")
+    _eq(session.archived, True)
+    _eq(session.pane, model.PaneId.parse("%1"))
+    _eq(again.topics[model.SessionId(SID)].opening, model.OpeningAwaitingFill(499))
+    core.handle([model.PanesSeen(True, ())], 1000.0)
+    store.save_state(path, core.snapshot())
+    killed = core_module.Core.start(store.load_state(path))
+    _eq(killed.sessions[model.SessionId(SID)].pane_gone, True)
+
+
+class _Clock:
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def time(self) -> float:
+        return self.now
+
+
+class _ScriptedApi:
+    def __init__(self, script) -> None:
+        self.script = list(script)
+        self.calls = []
+
+    def call(self, method: str, params: dict, timeout: float):
+        self.calls.append((method, params))
+        return self.script.pop(0)
+
+
+def _outbox_note(index: int, priority: model.Priority = model.Priority.NOTICE) -> model.SendNote:
+    return model.SendNote(None, None, index, "n", True, priority)
+
+
+def _check_outbox_merge() -> None:
+    box = telegram.Outbox()
+    box.put(model.PostStatus(model.SessionId(SID), 7, "one"), 0.0)
+    box.put(model.PostStatus(model.SessionId(SID), 7, "two"), 0.0)
+    entry, _ = box.next_due(0.0)
+    _eq(entry.op.text, "two")
+
+
+def _check_outbox_priority() -> None:
+    box = telegram.Outbox()
+    box.put(model.EditStatus(model.SessionId(SID), 7, 5, "e"), 0.0)
+    box.put(_outbox_note(1), 0.0)
+    entry, _ = box.next_due(0.0)
+    _eq(type(entry.op), model.SendNote)
+
+
+def _check_outbox_budget() -> None:
+    box = telegram.Outbox()
+    now = 0.0
+    for index in range(19):
+        box.put(_outbox_note(index), now)
+        entry, _ = box.next_due(now)
+        _eq(type(entry.op), model.SendNote)
+        box.record_call(now, telegram.topics.status_topic(entry.op))
+        now += 1.0
+    box.put(_outbox_note(100), now)
+    entry, _ = box.next_due(now)
+    _eq(entry, None)
+    box.put(model.AnswerPress("cb", "expired"), now)
+    entry, _ = box.next_due(now)
+    _eq(type(entry.op), model.AnswerPress)
+
+
+def _check_outbox_gap() -> None:
+    box = telegram.Outbox()
+    box.put(_outbox_note(1), 0.0)
+    entry, _ = box.next_due(0.0)
+    box.record_call(0.0, None)
+    box.put(_outbox_note(2), 0.5)
+    entry, wait = box.next_due(0.5)
+    _eq(entry, None)
+    _eq(round(wait, 6), 0.5)
+    entry, _ = box.next_due(1.0)
+    _eq(type(entry.op), model.SendNote)
+
+
+def _check_outbox_status_floor() -> None:
+    box = telegram.Outbox()
+    sid = model.SessionId(SID)
+    box.put(model.PostStatus(sid, 7, "a"), 0.0)
+    entry, _ = box.next_due(0.0)
+    box.record_call(0.0, telegram.topics.status_topic(entry.op))
+    box.put(model.EditStatus(sid, 7, 5, "b"), 1.0)
+    entry, wait = box.next_due(1.0)
+    _eq(entry, None)
+    if not 19.0 <= wait <= 20.0:
+        raise AssertionError(f"wait {wait} outside the floor")
+    entry, _ = box.next_due(20.0)
+    _eq(type(entry.op), model.EditStatus)
+
+
+def _check_outbox_rate_limit() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.Ok(None, 500), {"message_id": 500}),
+                            (model.RetryAfter(5.0), None),
+                            (model.Ok(None, None), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = model.PostStatus(model.SessionId(SID), 7, "status")
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.from_index, 1)
+        _eq(pending.reply.message_id, 500)
+        _eq([method for method, _ in api.calls], ["sendMessage", "pinChatMessage"])
+        clock.now = 20.0
+        entry, _ = sender._outbox.next_due(20.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.Ok)
+        _eq(result.reply.message_id, 500)
+        _eq([method for method, _ in api.calls], ["sendMessage", "pinChatMessage", "pinChatMessage"])
+    finally:
+        telegram.time = saved
+
+
+def _check_outbox_backoff() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.NetworkDown(), None), (model.NetworkDown(), None),
+                            (model.Ok(None, None), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = _outbox_note(1)
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.not_before, 1.0)
+        _eq(pending.attempts, 1)
+        clock.now = 1.0
+        entry, _ = sender._outbox.next_due(1.0)
+        _eq(sender._deliver(entry), None)
+        pending = sender._outbox.pending[topics.op_key(op)]
+        _eq(pending.not_before, 3.0)
+        _eq(pending.attempts, 2)
+        clock.now = 3.0
+        entry, _ = sender._outbox.next_due(3.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.Ok)
+        _eq([method for method, _ in api.calls], ["sendMessage", "sendMessage", "sendMessage"])
+    finally:
+        telegram.time = saved
+
+
+def _check_outbox_not_modified() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.NotModified(), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        op = model.EditStatus(model.SessionId(SID), 7, 5, "t")
+        sender._outbox.put(op, 0.0)
+        entry, _ = sender._outbox.next_due(0.0)
+        result = sender._deliver(entry)
+        _eq(type(result.result), model.NotModified)
+        _eq(sender._outbox.pending, {})
+    finally:
+        telegram.time = saved
+
+
+def _check_meta(tmp: Path) -> None:
+    _eq(store.DEFAULT_ICON_COLOR, 9367192)
+    directory = tmp / "meta-bridge"
+    meta_dir = directory / "meta"
+    meta_dir.mkdir(parents=True)
+    good = {"session_id": SID, "model": "claude-opus-4-1", "effort": " XHIGH ",
+            "five_hour": {"used": 40, "resets_at": 50.0}, "seven_day": {"used": 90}}
+    (meta_dir / f"{SID}.json").write_text(json.dumps(good))
+    (meta_dir / "wrong.json").write_text(json.dumps({"session_id": "other"}))
+    (meta_dir / "bad name.json").write_text(json.dumps({"session_id": "bad name"}))
+    (meta_dir / "broken.json").write_text("{")
+    metas = store.read_meta(directory)
+    _eq(list(metas), [model.SessionId(SID)])
+    meta = metas[model.SessionId(SID)]
+    _eq((meta.model, meta.effort), ("claude-opus-4-1", "xhigh"))
+    _eq((meta.usage_5h, meta.reset_5h, meta.usage_7d, meta.reset_7d), (40, 50.0, 90, None))
+    _eq((meta.version, meta.project_dir, meta.session_name), (None, None, None))
+    started = dict(good, version=" 2.1.337 ", project_dir="/home/jun/proj", session_name=" Casual greeting ")
+    (meta_dir / f"{SID}.json").write_text(json.dumps(started))
+    meta = store.read_meta(directory)[model.SessionId(SID)]
+    _eq((meta.version, meta.project_dir, meta.session_name), ("2.1.337", "/home/jun/proj", "Casual greeting"))
+    for bad in ({"project_dir": "proj"}, {"project_dir": "/a\nb"}, {"project_dir": "/" + "p" * 1024},
+                {"session_name": "two\nlines"}):
+        (meta_dir / f"{SID}.json").write_text(json.dumps(dict(good, **bad)))
+        meta = store.read_meta(directory)[model.SessionId(SID)]
+        _eq((meta.project_dir, meta.session_name), (None, None))
+    (meta_dir / f"{SID}.json").write_text(json.dumps(dict(good, version="9" * 40, session_name="s" * 200)))
+    meta = store.read_meta(directory)[model.SessionId(SID)]
+    _eq((len(meta.version), len(meta.session_name)), (32, 128))
+
+
+def _check_core(tmp: Path) -> None:
+    directory, path = _spool_dir(tmp, "core")
+    good = {"hook_event_name": "UserPromptSubmit", "session_id": "sid-1", "cwd": "/c",
+            "transcript_path": "/t", "prompt": "hi"}
+    raw = _appended(
+        _record("hook", "%1", {"hook_event_name": "Nope"}),
+        _record("notify", None, {"sessionId": "sid-1"}),
+        _record("hook", "%1", good),
+    )
+    path.write_bytes(raw)
+    reader = spool.SpoolReader(directory)
+    core = core_module.Core.start(store.Saved())
+    core.handle([reader.read(core.cursor)], 1000.0)
+    stats = core.last_stats
+    _eq((stats.records, stats.hooks, stats.skipped, stats.poison), (3, 1, 0, 1))
+    _eq(core.cursor.offset, len(raw))
+    _eq(len(core.sessions), 1)
+    session = core.sessions[model.SessionId("sid-1")]
+    _eq(reducer.phase_label(session.live.phase), "thinking")
+    snapshot = core.snapshot()
+    _eq(list(snapshot.sessions), ["sid-1"])
+    _eq(reducer.from_state(snapshot.sessions["sid-1"]), reducer.redact(session.live))
+
+
+def _check_golden(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "reducer").glob("*.json")):
+        steps = []
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            steps = document["steps"]
+            live = None
+            for step in steps:
+                body = step.get("body")
+                if body is None:
+                    sample = step.get("sample")
+                    if not isinstance(sample, str):
+                        raise AssertionError("step has neither body nor sample")
+                    fixture = json.loads((root.parent / "hook-samples" / sample).read_text(encoding="utf-8"))
+                    body = fixture["body"]
+                event = reducer.decode(body)
+                if event is None:
+                    raise AssertionError("decode returned None")
+                if live is None:
+                    live = reducer.fresh(event)
+                live, change = reducer.apply(live, event)
+                expect = step["expect"]
+                _eq(reducer.phase_label(live.phase), expect["phase"])
+                _eq(reducer.status_label(live), expect["status"])
+                _eq(change.finishes if change else False, expect["finishes"])
+                _eq(reducer.running_background(live.work), expect["running"])
+                _eq(reducer.task_summary(live.work), expect["tasks"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden {path.stem} ({len(steps)} steps)")
+    return passed, failed
+
+
+def main(argv: list[str]) -> int:
+    golden_root = Path(argv[0]) if argv else None
+    passed = failed = 0
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        checks = [
+            ("write_private is atomic 0600", lambda: _check_write(tmp)),
+            ("load_env accepts a 0600 file and rejects unsafe ones", lambda: _check_env(tmp)),
+            ("load_env validates the API base scheme and loopback", lambda: _check_api_base(tmp)),
+            ("load_env defaults a missing icon color and rejects a bad one", lambda: _check_env_icon(tmp)),
+            ("state round-trips sessions and rejects corruption", lambda: _check_state(tmp)),
+            ("an unreadable state.json is set aside and turns usernames off", lambda: _check_state_bad(tmp)),
+            ("a watermark from another bot resets once and processes lower ids", lambda: _check_bot_watermark(tmp)),
+            ("SafeLog writes safe fields and rejects free text", lambda: _check_log(tmp)),
+            ("service unit and cron lines keep their invariants", _check_unit),
+            ("parse_update enforces chat, sender, kind, and command rules", _check_parse),
+            ("load_env parses ids and @usernames and refuses a bad entry", lambda: _check_env_allow(tmp)),
+            ("a username pins on its first message and then admits only that id", _check_pin_parse),
+            ("a pin in a batch refuses an impostor later in the same batch", _check_pin_batch),
+            ("core commits a pin with its update and replies Pinned, send it again", lambda: _check_core_pin(tmp)),
+            ("a username removed from the allowlist loses its pin at start", _check_pin_kept),
+            ("spool framing round-trips with seq at the brace", lambda: _check_spool_framing(tmp)),
+            ("a torn line costs one line and the cursor advances", lambda: _check_spool_torn(tmp)),
+            ("a partial trailing line waits", lambda: _check_spool_partial(tmp)),
+            ("a line over READ_CHUNK but under MAX_RECORD completes", lambda: _check_spool_long_line(tmp)),
+            ("an oversized line is skipped and the next record follows", lambda: _check_spool_oversized(tmp)),
+            ("a bad kind or bad pane is torn", lambda: _check_spool_reject(tmp)),
+            ("an inode change restarts at 0", lambda: _check_spool_inode(tmp)),
+            ("rotation at a consumed EOF leaves an empty spool", lambda: _check_spool_rotation(tmp)),
+            ("decode rejects unknown events and missing fields", _check_decode),
+            ("redact clears done text and tool input, keeps the error", _check_redact),
+            ("status_label reads done with background as working", _check_status_override),
+            ("the state codec round-trips redacted Live", _check_state_codec),
+            ("core counts poison, skipped, and advances the cursor", lambda: _check_core(tmp)),
+            ("read_meta accepts valid files, caps text, and drops bad paths", lambda: _check_meta(tmp)),
+            ("a title is the start path and name, shortened in the middle to 128 code points", _check_title),
+            ("the opening lists version, model with effort, and the start path", _check_opening_text),
+            ("an owed opening goes before the status and fills once", _check_opening_diff),
+            ("status text carries state, model, usage, counts, and read-only", _check_status_text),
+            ("diff creates, posts, edits, closes, reopens, renames, and archives", _check_diff),
+            ("op keys separate kinds and priorities and costs match calls", _check_op_keys),
+            ("a TOPIC_ID_INVALID and TOPIC_NOT_MODIFIED 400 parse as gone and unchanged", _check_api_errors),
+            ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
+            ("a repeated reconcile sends nothing twice", lambda: _check_core_idempotent(tmp)),
+            ("a Stop edits the status to done", lambda: _check_core_stop(tmp)),
+            ("a SessionEnd posts Session ended and closes the topic", lambda: _check_core_end(tmp)),
+            ("a SessionStart after ended reopens the topic", lambda: _check_core_resume(tmp)),
+            ("a notify rename, archive, unarchive drive edit, close, reopen", lambda: _check_core_notify(tmp)),
+            ("a prompt in a closed topic sends the ended note, no reopen", lambda: _check_core_closed_prompt(tmp)),
+            ("a dead pane closes the topic as killed", lambda: _check_core_dead_pane(tmp)),
+            ("a re-seen dead pane does not reopen the topic", lambda: _check_core_reseen_pane(tmp)),
+            ("a refused create and status settle without retrying", lambda: _check_core_refused_settles(tmp)),
+            ("a phase change logs one sid-and-kind line with no text", lambda: _check_core_phase_log(tmp)),
+            ("threadGone drops the topic and the next diff recreates it", lambda: _check_core_thread_gone(tmp)),
+            ("a failed status edit probes the topic before any re-post", lambda: _check_core_probe(tmp)),
+            ("a send that lands in General counts as a gone topic", _check_misroute),
+            ("a misrouted send logs the topic and drops it", lambda: _check_core_misroute(tmp)),
+            ("the opening posts once, fills once, and a cd or restart renames nothing", lambda: _check_core_opening(tmp)),
+            ("state.json round-trips topics, notes, names, archived, panes", lambda: _check_state_topics(tmp)),
+            ("the outbox merges by key and the newest text wins", _check_outbox_merge),
+            ("the outbox sends lower priorities first", _check_outbox_priority),
+            ("the outbox spends 19 non-ask calls and reserves the 20th for an ask", _check_outbox_budget),
+            ("consecutive sends keep a 1 s gap", _check_outbox_gap),
+            ("one topic's status edits keep a 20 s floor", _check_outbox_status_floor),
+            ("a 429 pauses and retries only the unaccepted call", _check_outbox_rate_limit),
+            ("an unreachable call retries with backoff", _check_outbox_backoff),
+            ("notModified settles the op as success", _check_outbox_not_modified),
+        ]
+        for name, check in checks:
+            try:
+                check()
+            except Exception as err:
+                failed += 1
+                print(f"FAIL {name} ({err})")
+            else:
+                passed += 1
+                print(f"PASS {name}")
+    if golden_root is not None:
+        for check in (_check_golden, _check_golden_topics):
+            golden_passed, golden_failed = check(golden_root)
+            passed += golden_passed
+            failed += golden_failed
+    print(f"{passed} passed, {failed} failed")
+    if failed:
+        return 1
+    print("ALL PASSED")
+    return 0

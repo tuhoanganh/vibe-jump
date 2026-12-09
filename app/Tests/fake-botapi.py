@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+import argparse
+import itertools
+import json
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
+         "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
+         "answerCallbackQuery"}
+MESSAGE_IDS = itertools.count(1000)
+THREAD_IDS = itertools.count(1)
+
+
+class Handler(BaseHTTPRequestHandler):
+    mode_file = ""
+    updates_file = ""
+    token = ""
+    poll_sleep = 0.0
+    # A `general` mode misroutes exactly one sendMessage before behaving normally again, so the
+    # recreate that follows is not misrouted too. Reset whenever the mode leaves `general`.
+    general_done = False
+    # The Bot API's own view of the chat: each topic's current name, and which topic a message
+    # landed in, so a topic op can answer TOPIC_NOT_MODIFIED or TOPIC_ID_INVALID like the real one.
+    names = {}
+    threads_by_message = {}
+
+    def mode(self):
+        try:
+            with open(self.mode_file) as f:
+                return f.read().strip() or "ok"
+        except OSError:
+            return "ok"
+
+    def deleted_thread(self):
+        mode = self.mode()
+        if not mode.startswith("deleted:"):
+            return None
+        try:
+            return int(mode.split(":", 1)[1])
+        except ValueError:
+            return None
+
+    def updates(self):
+        if not self.updates_file:
+            return []
+        try:
+            with open(self.updates_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return []
+
+    def send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        parts = self.path.split("?")[0].strip("/").split("/")
+        method = parts[-1] if parts else "?"
+        token = parts[0][3:] if parts and parts[0].startswith("bot") else ""
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            params = json.loads(self.rfile.read(length) if length else b"{}")
+        except ValueError:
+            params = {}
+        if not isinstance(params, dict):
+            params = {}
+        if self.token and token != self.token:
+            self.log(method, params, 401, False)
+            return self.send(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+        if method not in KNOWN:
+            self.log(method, params, 404, False)
+            return self.send(404, {"ok": False, "error_code": 404, "description": f"Not Found: {method}"})
+        mode = self.mode()
+        if mode != "general":
+            Handler.general_done = False
+        if mode == "general":
+            # Reproduce the observed deletion: the status edit fails, then the re-post lands in General.
+            if method == "editMessageText":
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: message to edit not found"})
+            if method == "sendMessage" and "message_thread_id" in params and not Handler.general_done:
+                Handler.general_done = True
+                message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
+                           "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
+                body = {"ok": True, "result": message}
+                self.log(method, params, 200, True, body, general=True)
+                return self.send(200, body)
+        if mode == "threadgone":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"})
+        deleted = self.deleted_thread()
+        if deleted is not None:
+            # Reproduce the measured deletion: an edit of the topic's status message fails with a
+            # message error, every topic op answers TOPIC_ID_INVALID, and a send into the thread
+            # answers 200 after landing in General.
+            if method == "editMessageText" and Handler.threads_by_message.get(params.get("message_id")) == deleted:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: message to edit not found"})
+            if method in ("editForumTopic", "closeForumTopic", "reopenForumTopic") \
+                    and params.get("message_thread_id") == deleted:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: TOPIC_ID_INVALID"})
+            if method == "sendMessage" and params.get("message_thread_id") == deleted:
+                message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
+                           "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
+                body = {"ok": True, "result": message}
+                self.log(method, params, 200, True, body, general=True)
+                return self.send(200, body)
+        if mode == "notmodified":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description":
+                                   "Bad Request: message is not modified: specified new message content and reply "
+                                   "markup are exactly the same as a current content and reply markup of the message"})
+        if mode == "editnotfound" and method == "editMessageText":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400,
+                                   "description": "Bad Request: message to edit not found"})
+        if mode == "conflict":
+            self.log(method, params, 409, False)
+            return self.send(409, {"ok": False, "error_code": 409, "description":
+                                   "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"})
+        if mode == "429" or mode.startswith("429:"):
+            seconds = int(mode.split(":", 1)[1]) if ":" in mode else 18
+            self.log(method, params, 429, False)
+            return self.send(429, {"ok": False, "error_code": 429,
+                                   "description": f"Too Many Requests: retry after {seconds}",
+                                   "parameters": {"retry_after": seconds}})
+        if method == "editForumTopic":
+            thread = params.get("message_thread_id")
+            if Handler.names.get(thread) == params.get("name"):
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: TOPIC_NOT_MODIFIED"})
+            if isinstance(thread, int):
+                Handler.names[thread] = params.get("name")
+        body = self.result(method, params)
+        self.log(method, params, 200, True, body)
+        self.send(200, body)
+
+    def result(self, method, params):
+        if method == "getMe":
+            return {"ok": True, "result": {"id": 424242, "is_bot": True, "first_name": "VibeJump Test",
+                                           "username": "vj_test_bot"}}
+        if method == "getChat":
+            return {"ok": True, "result": {"id": params.get("chat_id"), "type": "supergroup", "is_forum": True,
+                                           "title": "VibeJump"}}
+        if method == "getChatMember":
+            return {"ok": True, "result": {"status": "administrator", "can_manage_topics": True,
+                                           "can_pin_messages": True, "can_delete_messages": False}}
+        if method == "getUpdates":
+            offset = params.get("offset")
+            updates = self.updates()
+            if isinstance(offset, int) and offset > 0:
+                updates = [u for u in updates
+                           if isinstance(u, dict) and isinstance(u.get("update_id"), int)
+                           and u["update_id"] >= offset]
+            if not updates and self.poll_sleep:
+                time.sleep(self.poll_sleep)
+            return {"ok": True, "result": updates}
+        if method in ("sendMessage", "editMessageText"):
+            message = {"message_id": params.get("message_id") or next(MESSAGE_IDS),
+                       "date": int(time.time()),
+                       "chat": {"id": params.get("chat_id")},
+                       "text": params.get("text", "")}
+            if "message_thread_id" in params:
+                message["message_thread_id"] = params["message_thread_id"]
+                message["is_topic_message"] = True
+            return {"ok": True, "result": message}
+        if method == "createForumTopic":
+            thread = next(THREAD_IDS)
+            Handler.names[thread] = params.get("name", "")
+            return {"ok": True, "result": {"message_thread_id": thread,
+                                           "name": params.get("name", ""),
+                                           "icon_color": params.get("icon_color")}}
+        return {"ok": True, "result": True}
+
+    def log(self, method, params, status, ok, result=None, general=False):
+        text = params.get("text")
+        entry = {"method": method, "status": status, "ok": bool(ok),
+                 "text_len": len(text.encode()) if isinstance(text, str) else 0}
+        if general:
+            entry["general"] = True
+        if method in ("sendMessage", "editMessageText") and isinstance(result, dict):
+            assigned = (result.get("result") or {}).get("message_id")
+            if assigned is not None:
+                entry["message_id"] = assigned
+                if "message_thread_id" in params:
+                    Handler.threads_by_message[assigned] = params["message_thread_id"]
+        if params.get("disable_notification"):
+            entry["silent"] = True
+        if "message_thread_id" in params:
+            entry["thread"] = params["message_thread_id"]
+        if "name" in params:
+            entry["name"] = params["name"]
+        if "icon_color" in params:
+            entry["icon_color"] = params["icon_color"]
+        if method == "getUpdates":
+            entry["offset"] = params.get("offset")
+        if method in ("pinChatMessage", "editMessageText") and "message_id" in params:
+            entry["message_id"] = params["message_id"]
+        if method == "createForumTopic" and isinstance(result, dict):
+            entry["thread"] = (result.get("result") or {}).get("message_thread_id")
+        print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
+
+    def log_message(self, *args):
+        pass
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, required=True)
+parser.add_argument("--mode-file", required=True)
+parser.add_argument("--token", default="")
+parser.add_argument("--updates-file", default="")
+parser.add_argument("--poll-sleep", type=float, default=0.0)
+args = parser.parse_args()
+Handler.mode_file = args.mode_file
+Handler.token = args.token
+Handler.updates_file = args.updates_file
+Handler.poll_sleep = args.poll_sleep
+ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

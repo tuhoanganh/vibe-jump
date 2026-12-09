@@ -48,6 +48,13 @@ enum AppUninstall {
             report("OmniRoute API key", "failed(\(error))")
         }
 
+        do {
+            let count = try KeychainService(name: TelegramSettings.service).deleteAll()
+            report("Telegram bot tokens", count == 0 ? "absent" : "removed(\(count))")
+        } catch {
+            report("Telegram bot tokens", "failed(\(error))")
+        }
+
         let domain = isTestInstance ? AppDelegate.testDefaultsSuite : Bundle.main.bundleIdentifier ?? "local.vibejump"
         if UserDefaults.standard.persistentDomain(forName: domain) == nil {
             report("app preferences", "absent")
