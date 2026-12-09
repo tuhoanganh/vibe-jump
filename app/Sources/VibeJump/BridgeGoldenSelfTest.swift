@@ -100,6 +100,7 @@ extension SelfTest {
         let bashSession = "a1b2c3d4-0000-4000-8000-000000000001"
         let agentSession = "b2c3d4e5-0000-4000-8000-000000000002"
         let taskSession = "c3d4e5f6-0000-4000-8000-000000000003"
+        let planSession = "d4e5f6a7-0000-4000-8000-000000000004"
 
         func stepper(session: String, cwd: String, transcript: String) -> (String, [String: Any]) -> [String: Any] {
             { name, extra in bridgeBody(name, session: session, cwd: cwd, transcript: transcript, extra) }
@@ -108,11 +109,14 @@ extension SelfTest {
         let bashStep = stepper(session: bashSession, cwd: projectCwd, transcript: projectTranscript)
         let agentStep = stepper(session: agentSession, cwd: projectCwd, transcript: projectTranscript)
         let taskStep = stepper(session: taskSession, cwd: projectCwd, transcript: projectTranscript)
+        let planStep = stepper(session: planSession, cwd: projectCwd, transcript: projectTranscript)
 
         let bashCommand = "sleep 15; echo BG-DONE-4711"
         let bashInput: [String: Any] = ["command": bashCommand, "description": "Sleep then print", "run_in_background": true]
         let notification = "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n<summary>Background command \"Sleep then print\" completed (exit code 0)</summary>\n</task-notification>"
         let agentInput: [String: Any] = ["description": "fg echo", "subagent_type": "general-purpose"]
+        let planText = "## Plan\n\n1. Add the formatter.\n2. Test it."
+        let planInput: [String: Any] = ["plan": planText, "planFilePath": "/home/user/.claude/plans/plan-ask.md"]
 
         return [
             GoldenCase(name: "plain-turn", steps: [
@@ -125,6 +129,14 @@ extension SelfTest {
                 .sample("local-003-PermissionRequest.json"),
                 .sample("local-004-PostToolUse.json"),
                 .sample("local-005-Stop.json"),
+            ]),
+            GoldenCase(name: "plan-ask", steps: [
+                .synthesized(planStep("UserPromptSubmit", ["prompt": "plan the change"])),
+                .synthesized(planStep("PreToolUse", ["tool_name": "ExitPlanMode", "tool_input": planInput, "tool_use_id": "call-plan"])),
+                .synthesized(planStep("PermissionRequest", ["tool_name": "ExitPlanMode", "tool_input": planInput, "tool_use_id": "call-plan"])),
+                .synthesized(planStep("PostToolUse", ["tool_name": "ExitPlanMode", "tool_input": planInput,
+                                                      "tool_response": ["plan": planText], "tool_use_id": "call-plan"])),
+                .synthesized(planStep("Stop", ["last_assistant_message": "Plan approved.", "background_tasks": []])),
             ]),
             GoldenCase(name: "question", steps: [
                 .sample("s04-ask-perm-001-UserPromptSubmit.json"),

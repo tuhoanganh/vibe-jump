@@ -1,0 +1,106 @@
+{
+  "case" : "plan-ask",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "plan the change",
+        "session_id" : "d4e5f6a7-0000-4000-8000-000000000004",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "d4e5f6a7-0000-4000-8000-000000000004",
+        "tool_input" : {
+          "plan" : "## Plan\n\n1. Add the formatter.\n2. Test it.",
+          "planFilePath" : "/home/user/.claude/plans/plan-ask.md"
+        },
+        "tool_name" : "ExitPlanMode",
+        "tool_use_id" : "call-plan",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "working",
+        "running" : 0,
+        "status" : "working",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PermissionRequest",
+        "session_id" : "d4e5f6a7-0000-4000-8000-000000000004",
+        "tool_input" : {
+          "plan" : "## Plan\n\n1. Add the formatter.\n2. Test it.",
+          "planFilePath" : "/home/user/.claude/plans/plan-ask.md"
+        },
+        "tool_name" : "ExitPlanMode",
+        "tool_use_id" : "call-plan",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "needsPermission(ExitPlanMode)",
+        "running" : 0,
+        "status" : "plan ready for review",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/work/project",
+        "hook_event_name" : "PostToolUse",
+        "session_id" : "d4e5f6a7-0000-4000-8000-000000000004",
+        "tool_input" : {
+          "plan" : "## Plan\n\n1. Add the formatter.\n2. Test it.",
+          "planFilePath" : "/home/user/.claude/plans/plan-ask.md"
+        },
+        "tool_name" : "ExitPlanMode",
+        "tool_response" : {
+          "plan" : "## Plan\n\n1. Add the formatter.\n2. Test it."
+        },
+        "tool_use_id" : "call-plan",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      }
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/work/project",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Plan approved.",
+        "session_id" : "d4e5f6a7-0000-4000-8000-000000000004",
+        "transcript_path" : "/work/project/transcript.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      }
+    }
+  ]
+}

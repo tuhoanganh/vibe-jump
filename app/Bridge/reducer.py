@@ -62,6 +62,7 @@ from model import (
 )
 
 ASK_USER_QUESTION = "AskUserQuestion"
+PLAN_TOOL = "ExitPlanMode"
 
 _MAX_TASKS = 50
 _MAX_SUBAGENTS = 20
@@ -616,8 +617,8 @@ def phase_label(phase: Phase) -> str:
 
 def status_label(live: Live) -> str:
     """CardStatus label: starting, working, thinking, compacting, rate-limited, `error · <kind>`,
-    waiting for you, `needs approval · <Tool>`, asking a question, done, ended.
-    Done with running background work reads as working (LiveSession.status)."""
+    waiting for you, `needs approval · <Tool>`, `plan ready for review` for ExitPlanMode, asking
+    a question, done, ended. Done with running background work reads as working (LiveSession.status)."""
     phase = live.phase
     if isinstance(phase, Done) and running_background(live.work) > 0:
         return "working"
@@ -634,6 +635,8 @@ def status_label(live: Live) -> str:
     if isinstance(phase, WaitingInput):
         return "waiting for you"
     if isinstance(phase, NeedsPermission):
+        if phase.tool.name == PLAN_TOOL:
+            return "plan ready for review"
         return f"needs approval · {phase.tool.name}"
     if isinstance(phase, AnsweringQuestion):
         return "asking a question"
