@@ -4,6 +4,7 @@ enum TelegramDropReason: String, Equatable, Sendable {
     case chat, sender, topic, kind, service
     case otherBot = "other-bot"
     case pinMismatch = "pin-mismatch"
+    case usernamesOff = "usernames-off"
 }
 
 enum TelegramInbound: Equatable, Sendable {
@@ -57,11 +58,12 @@ struct TelegramUpdate: Decodable, Equatable, Sendable {
 enum TelegramInboundParser {
     /// Every topic message replies to the topic root, so only the stored ForceReply id marks an answer.
     static func parse(_ update: TelegramUpdate, chatId: Int64, allowlist: TelegramAllowlist,
-                      pins: [String: Int64], botUsername: String, forceReplyMessageId: Int? = nil,
+                      pins: [String: Int64], usernames: Bool = true, botUsername: String,
+                      forceReplyMessageId: Int? = nil,
                       ownsTopic: ((Int?) -> Bool)? = nil) -> TelegramParse {
         if let message = update.message {
             guard message.chat?.id == chatId else { return TelegramParse(inbound: .drop(.chat)) }
-            let admission = allowlist.admit(message.from, pins: pins)
+            let admission = allowlist.admit(message.from, pins: pins, usernames: usernames)
             if case .denied(let reason) = admission { return TelegramParse(inbound: .drop(reason)) }
             let inbound = parseMessage(message, botUsername: botUsername,
                                        forceReplyMessageId: forceReplyMessageId, ownsTopic: ownsTopic)
@@ -70,7 +72,8 @@ enum TelegramInboundParser {
             return TelegramParse(inbound: .pinned(threadId: message.messageThreadId), pin: pin)
         }
         if let query = update.callbackQuery {
-            return TelegramParse(inbound: parseCallback(query, chatId: chatId, allowlist: allowlist, pins: pins))
+            return TelegramParse(inbound: parseCallback(query, chatId: chatId, allowlist: allowlist, pins: pins,
+                                                        usernames: usernames))
         }
         return TelegramParse(inbound: .drop(.kind))
     }
@@ -110,10 +113,11 @@ enum TelegramInboundParser {
     }
 
     private static func parseCallback(_ query: TelegramCallbackQuery, chatId: Int64,
-                                      allowlist: TelegramAllowlist, pins: [String: Int64]) -> TelegramInbound {
+                                      allowlist: TelegramAllowlist, pins: [String: Int64],
+                                      usernames: Bool) -> TelegramInbound {
         guard let message = query.message else { return .drop(.kind) }
         guard message.chat?.id == chatId else { return .drop(.chat) }
-        switch allowlist.admit(query.from, pins: pins) {
+        switch allowlist.admit(query.from, pins: pins, usernames: usernames) {
         case .allowed: break
         case .pinning: return .drop(.sender)
         case .denied(let reason): return .drop(reason)
@@ -187,6 +191,8 @@ struct TelegramPollSettings: Equatable, Sendable {
     var chatId: Int64
     var allowlist: TelegramAllowlist
     var pins: [String: Int64]
+    /// Off while the pin file is unreadable: numeric ids only, and no new pin is taken or saved.
+    var usernames: Bool = true
     var base: URL
 }
 
@@ -338,7 +344,8 @@ final class TelegramPoller: @unchecked Sendable {
         var pins = config.pins
         for update in updates {
             let parsed = TelegramInboundParser.parse(update, chatId: config.chatId, allowlist: config.allowlist,
-                                                     pins: pins, botUsername: botUsername, ownsTopic: ownsTopic)
+                                                     pins: pins, usernames: config.usernames,
+                                                     botUsername: botUsername, ownsTopic: ownsTopic)
             if let pin = parsed.pin {
                 pins[pin.username] = pin.userId
                 await onPin(pin)
@@ -414,7 +421,7 @@ enum TelegramPollOnceCommand {
         let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
         let queue = TelegramBotQueue(client: client)
         let config = TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
-                                          pins: settings.pins, base: base)
+                                          pins: settings.pins, usernames: !settings.usernamesOff, base: base)
         let username = await TelegramPoller.username(client)
         let outcome = await TelegramPoller.pollOnce(
             client: client, config: config, queue: queue,

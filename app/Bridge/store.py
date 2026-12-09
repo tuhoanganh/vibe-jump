@@ -23,10 +23,12 @@ import stat
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from model import Allowlist, Config, SessionId, StatusMeta
 
 BRIDGE_DIR = Path("~/.config/vibe-jump/bridge").expanduser()
+BAD_STATE_NAME = "state.bad.json"
 DEFAULT_API_BASE = "https://api.telegram.org"
 DEFAULT_ICON_COLOR = 9367192
 TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$")
@@ -249,6 +251,32 @@ def load_state(path: Path) -> Saved:
         next_note=_stored_int(parsed.get("next_note", 1)),
         pins=_stored_pins(parsed.get("pins", {})),
     )
+
+
+class StateLoad(NamedTuple):
+    saved: Saved
+    usernames: bool
+    unreadable: bool
+
+
+def load_state_or_set_aside(path: Path) -> StateLoad:
+    """A missing file is a first run. An unreadable file is renamed to state.bad.json; while that
+    copy exists usernames stay off, so a later save cannot hide the problem or re-pin a username."""
+    path = Path(path)
+    bad = path.with_name(BAD_STATE_NAME)
+    if bad.exists():
+        try:
+            return StateLoad(load_state(path), False, False)
+        except StateError:
+            return StateLoad(Saved(), False, False)
+    try:
+        return StateLoad(load_state(path), True, False)
+    except StateError:
+        try:
+            os.replace(path, bad)
+        except OSError:
+            pass
+        return StateLoad(Saved(), False, True)
 
 
 def _ordered(mapping: dict) -> dict:

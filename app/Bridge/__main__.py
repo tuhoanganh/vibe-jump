@@ -109,13 +109,15 @@ def run() -> int:
     log.event("bridge up", bot=f"@{username}", pid=os.getpid())
 
     state_path = bridge / "state.json"
-    try:
-        saved = store.load_state(state_path)
-    except store.StateError:
+    loaded = store.load_state_or_set_aside(state_path)
+    saved = loaded.saved
+    if loaded.unreadable:
         log.event("state unreadable")
-        saved = store.Saved()
-
-    saved.pins = cfg.allow.kept(saved.pins)
+    if loaded.usernames:
+        saved.pins = cfg.allow.kept(saved.pins)
+    else:
+        log.event("usernames off reason=state-unreadable")
+        saved.pins = {}
     reader = SpoolReader(bridge, log)
     if not saved.spool_inode:
         start = reader.initial()
@@ -129,7 +131,8 @@ def run() -> int:
     ops: "queue.Queue" = queue.Queue()
     acks: "queue.Queue" = queue.Queue()
     threading.excepthook = lambda args: os._exit(1)
-    poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log, pins=saved.pins)
+    poller = telegram.Poller(api, cfg, saved.last_update_id, acks, inbox, log, pins=saved.pins,
+                             usernames=loaded.usernames)
     threading.Thread(target=poller.run, name="poller", daemon=True).start()
     sender = telegram.Sender(api, cfg, ops, inbox, log)
     threading.Thread(target=sender.run, name="sender", daemon=True).start()

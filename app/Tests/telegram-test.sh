@@ -182,6 +182,33 @@ same "the renamed owner gets Not yet, not a second pin" "$(send_lens)" "7"
 same "both impostor messages are logged as pin mismatches" "$(grep -c 'tg drop reason=pin-mismatch' "$LOG_PIN")" "2"
 same "the pin is logged once" "$(grep -c 'tg pin ' "$LOG_PIN")" "1"
 hasnt "no message text is logged" "$LOG_PIN" "SENTINEL"
+
+SUPPORT_BAD="$T/support-bad"
+LOG_BAD="$T/bad.log"
+mkdir -p "$SUPPORT_BAD"
+print -r -- '{not json' > "$SUPPORT_BAD/telegram-pins.json"
+defaults write $DOMAIN telegram.allowedUserIds -string "42, @tuhoang0"
+cat > "$T/bad-updates.json" <<'JSON'
+[
+ {"update_id":930001,"message":{"message_id":61,"chat":{"id":-1005617049053,"type":"supergroup"},"from":{"id":555,"username":"tuhoang0"},"text":"BAD-USERNAME-SENTINEL"}},
+ {"update_id":930002,"message":{"message_id":62,"chat":{"id":-1005617049053},"from":{"id":42},"text":"/list"}}
+]
+JSON
+bad_poll() {
+  print -r -- "$TOKEN" | VIBE_JUMP_SUPPORT_DIR="$SUPPORT_BAD" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" \
+    VIBE_JUMP_LOG="$LOG_BAD" "$BIN" --telegram-poll-once >"$1" 2>&1
+}
+start_stub "$T/bad-updates.json" || { print "FAIL stub did not start"; exit 1; }
+bad_poll "$T/bad1.out"; RCB1=$?
+same "a corrupt pin file still starts the poll" "$RCB1" "0"
+same "the username sender is dropped and the numeric id admitted" \
+  "$(grep -o 'accepted=[0-9]* dropped=[0-9]*' "$T/bad1.out")" "accepted=1 dropped=1"
+has "the username sender is dropped as usernames-off" "$LOG_BAD" "tg drop reason=usernames-off"
+has "the run logs usernames off" "$LOG_BAD" "tg pins unreadable usernames=off"
+has "the corrupt pin file is set aside as .bad" "$SUPPORT_BAD/telegram-pins.bad.json" '{not json'
+[[ ! -e "$SUPPORT_BAD/telegram-pins.json" ]] && pass "no new pin file is written while usernames are off" || fail "no new pin file is written while usernames are off"
+hasnt "no pin is taken" "$LOG_BAD" "tg pin "
+hasnt "no username text is logged" "$LOG_BAD" "SENTINEL"
 defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
 print -r -- '[]' > "$T/empty.json"
 mkdir -p "$SUPPORT2"
@@ -450,7 +477,7 @@ print -r -- '[]' > "$T/idle-updates.json"
 same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
 
 if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$SERVE2_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" \
-     "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out 2>/dev/null; then
+     "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out "$LOG_BAD" "$SUPPORT_BAD" "$T"/bad1.out 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

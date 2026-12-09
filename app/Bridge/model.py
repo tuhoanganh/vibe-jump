@@ -90,6 +90,7 @@ class DropReason(enum.Enum):
     SERVICE = "service"
     OTHER_BOT = "other-bot"
     PIN_MISMATCH = "pin-mismatch"
+    USERNAMES_OFF = "usernames-off"
 
 
 class CommandName(enum.Enum):

@@ -33,6 +33,7 @@ final class TelegramSettings: ObservableObject {
     /// Set when Telegram answers 409; the poller stays stopped until relaunch.
     @Published var pollConflict = false
     @Published private(set) var pins: [String: Int64] = [:] { didSet { if pins != oldValue { savePins() } } }
+    @Published private(set) var usernamesOff = false
 
     init(defaults: UserDefaults, secrets: SecretStore) {
         self.defaults = defaults
@@ -80,17 +81,41 @@ final class TelegramSettings: ObservableObject {
     var allowlist: TelegramAllowlist { TelegramAllowlist(parsing: allowedUserIds) }
 
     func storePins(in supportDir: URL) {
-        let file = supportDir.appendingPathComponent(TelegramPinFile.fileName)
-        pinsFile = file
-        pins = TelegramPinFile.load(file)
+        pinsFile = supportDir.appendingPathComponent(TelegramPinFile.fileName)
+        loadPins()
     }
 
-    func pin(_ pin: TelegramPin) { pins[pin.username] = pin.userId }
+    private func loadPins() {
+        guard let pinsFile else { return }
+        switch TelegramPinFile.load(pinsFile) {
+        case .loaded(let saved):
+            usernamesOff = false
+            pins = saved
+        case .absent:
+            usernamesOff = false
+            pins = [:]
+        case .unreadable:
+            usernamesOff = true
+            pins = [:]
+            AppLog.write("tg pins unreadable usernames=off")
+        }
+    }
+
+    func forgetUsernameLinks() {
+        guard let pinsFile else { return }
+        try? FileManager.default.removeItem(at: TelegramPinFile.badURL(pinsFile))
+        loadPins()
+    }
+
+    func pin(_ pin: TelegramPin) {
+        guard !usernamesOff else { return }
+        pins[pin.username] = pin.userId
+    }
 
     func repin(_ username: String) { pins[username] = nil }
 
     private func savePins() {
-        guard let pinsFile else { return }
+        guard !usernamesOff, let pinsFile else { return }
         do { try TelegramPinFile.save(pins, to: pinsFile) } catch { AppLog.write("tg pins write failed") }
     }
 

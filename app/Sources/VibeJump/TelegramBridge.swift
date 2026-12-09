@@ -793,7 +793,7 @@ final class TelegramRuntime {
         guard let connection else { return nil }
         return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,
                            settings: TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
-                                                          pins: settings.pins, base: base))
+                                                          pins: settings.pins, usernames: !settings.usernamesOff, base: base))
     }
 
     private func token() -> String? {

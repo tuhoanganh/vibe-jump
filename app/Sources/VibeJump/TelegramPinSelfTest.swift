@@ -41,6 +41,7 @@ extension SelfTest {
         checkPinAdmission()
         checkPinParsing()
         checkRepinAndPersistence()
+        checkPinFailClosed()
         await checkPinBatch()
     }
 
@@ -164,7 +165,55 @@ extension SelfTest {
               relaunched.allowlist.admit(TelegramUser(id: 555, username: "tuhoang0"), pins: relaunched.pins)
                 == .pinning(TelegramPin(username: "tuhoang0", userId: 555)))
         try? Data("{not json".utf8).write(to: file)
-        check("an unreadable pin file loads as no pins", TelegramPinFile.load(file).isEmpty)
+        check("an unreadable pin file loads as unreadable and is set aside",
+              TelegramPinFile.load(file) == .unreadable
+                && FileManager.default.fileExists(atPath: dir.appendingPathComponent(TelegramPinFile.badFileName).path))
+    }
+
+    private static func checkPinFailClosed() {
+        let suite = "local.vibejump.selftest.telegram-failclosed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-pin-failclosed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent(TelegramPinFile.fileName)
+        let bad = dir.appendingPathComponent(TelegramPinFile.badFileName)
+        func launch(into folder: URL) -> TelegramSettings {
+            let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
+            _ = TelegramRuntime(settings: settings, store: SessionStore(engine: Engine(path: "/nonexistent")),
+                                supportDir: folder, log: { _ in })
+            return settings
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data("{not json".utf8).write(to: file)
+        let settings = launch(into: dir)
+        settings.allowedUserIds = "263847120, @tuhoang0"
+        check("a corrupt pin file turns usernames off", settings.usernamesOff)
+        check("the corrupt pin file is set aside as .bad and the original is gone",
+              FileManager.default.fileExists(atPath: bad.path) && !FileManager.default.fileExists(atPath: file.path))
+        let names = settings.allowlist
+        check("while usernames are off a listed id is admitted without pinning its username",
+              names.admit(TelegramUser(id: 263847120, username: "tuhoang0"), pins: settings.pins,
+                          usernames: !settings.usernamesOff) == .allowed(alsoPin: nil))
+        check("while usernames are off a listed username sender drops as usernames-off",
+              names.admit(TelegramUser(id: 42, username: "tuhoang0"), pins: settings.pins, usernames: false) == .denied(.usernamesOff))
+        settings.pin(TelegramPin(username: "tuhoang0", userId: 42))
+        check("while usernames are off a pin is neither kept nor saved",
+              settings.pins.isEmpty && !FileManager.default.fileExists(atPath: file.path))
+        settings.forgetUsernameLinks()
+        check("Forget deletes the .bad copy and re-enables usernames",
+              !FileManager.default.fileExists(atPath: bad.path) && !settings.usernamesOff)
+        check("after Forget the next username sender pins again",
+              names.admit(TelegramUser(id: 42, username: "tuhoang0"), pins: settings.pins, usernames: !settings.usernamesOff)
+                == .pinning(TelegramPin(username: "tuhoang0", userId: 42)))
+
+        let freshDir = dir.appendingPathComponent("fresh")
+        let fresh = launch(into: freshDir)
+        check("a missing pin file is a normal first run that pins",
+              !fresh.usernamesOff && fresh.pins.isEmpty
+                && TelegramAllowlist(parsing: "@tuhoang0").admit(TelegramUser(id: 7, username: "tuhoang0"),
+                                                                 pins: fresh.pins, usernames: !fresh.usernamesOff)
+                    == .pinning(TelegramPin(username: "tuhoang0", userId: 7)))
     }
 
     private static func checkPinBatch() async {

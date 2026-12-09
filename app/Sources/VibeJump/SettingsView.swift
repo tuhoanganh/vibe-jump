@@ -273,6 +273,15 @@ struct SettingsView: View {
                     Text("Telegram cannot look up a username's id, so each bot pins an @username to its first sender.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if telegram.usernamesOff {
+                    VStack(alignment: .leading, spacing: Space.one) {
+                        Label("Saved @username links could not be read, so @usernames are off. Numeric ids still work.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.red)
+                        Button("Forget username links") { telegram.forgetUsernameLinks() }
+                            .help("Delete the saved copy so the next message pins each @username again.")
+                    }
+                }
                 if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.macAccount)) {
                     Label(gap.warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.red)

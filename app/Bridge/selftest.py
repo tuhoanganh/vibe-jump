@@ -144,6 +144,34 @@ def _check_state(tmp: Path) -> None:
     _raises(store.StateError, lambda: store.load_state(path))
 
 
+def _check_state_bad(tmp: Path) -> None:
+    bridge = tmp / "bad-state"
+    bridge.mkdir()
+    path = bridge / "state.json"
+    bad = bridge / "state.bad.json"
+    path.write_text("{not json")
+    first = store.load_state_or_set_aside(path)
+    _eq((first.usernames, first.unreadable, first.saved), (False, True, store.Saved()))
+    _eq((path.exists(), bad.read_text()), (False, "{not json"))
+    cfg = _username_cfg(frozenset({42}))
+    pins = first.saved.pins
+    _eq(telegram.admit(cfg.allow, {"id": 42, "username": "tuhoang0"}, pins, usernames=False),
+        telegram.Allowed(None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 555, "username": "tuhoang0"}}), cfg, pins,
+                              usernames=False), (Drop(DropReason.USERNAMES_OFF), None))
+    _eq(telegram.parse_update(_message(**{"from": {"id": 42}}), cfg, pins, usernames=False),
+        (Text(None, 10, None, "hello"), None))
+    batch, after = telegram.parse_batch(
+        [{"update_id": 801, "message": {"message_id": 801, "chat": {"id": CHAT},
+                                        "from": {"id": 555, "username": "tuhoang0"}, "text": "PIN-SENTINEL"}}],
+        cfg, pins, usernames=False)
+    _eq((batch[0].item, batch[0].pin, after), (Drop(DropReason.USERNAMES_OFF), None, {}))
+    again = store.load_state_or_set_aside(path)
+    _eq((again.usernames, again.unreadable), (False, False))
+    bad.unlink()
+    _eq(store.load_state_or_set_aside(path).usernames, True)
+
+
 def _check_log(tmp: Path) -> None:
     path = tmp / "bridge.log"
     log = store.SafeLog(path, TOKEN)
@@ -1274,6 +1302,7 @@ def main(argv: list[str]) -> int:
             ("load_env validates the API base scheme and loopback", lambda: _check_api_base(tmp)),
             ("load_env defaults a missing icon color and rejects a bad one", lambda: _check_env_icon(tmp)),
             ("state round-trips sessions and rejects corruption", lambda: _check_state(tmp)),
+            ("an unreadable state.json is set aside and turns usernames off", lambda: _check_state_bad(tmp)),
             ("SafeLog writes safe fields and rejects free text", lambda: _check_log(tmp)),
             ("service unit and cron lines keep their invariants", _check_unit),
             ("parse_update enforces chat, sender, kind, and command rules", _check_parse),

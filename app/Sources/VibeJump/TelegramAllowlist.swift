@@ -71,29 +71,54 @@ struct TelegramAllowlist: Equatable, Sendable {
 
     var wire: String { entries.map(\.wire).joined(separator: ",") }
 
-    func admit(_ user: TelegramUser?, pins: [String: Int64]) -> TelegramAdmission {
+    /// With `usernames` false, only numeric ids admit and no pin is claimed.
+    func admit(_ user: TelegramUser?, pins: [String: Int64], usernames on: Bool = true) -> TelegramAdmission {
         guard let id = user?.id else { return .denied(.sender) }
-        let names = usernames
-        let held = user?.username.map { $0.lowercased() }.flatMap { names.contains($0) ? $0 : nil }
-        let claim = held.flatMap { pins[$0] == nil ? TelegramPin(username: $0, userId: id) : nil }
-        if entries.contains(.id(id)) || names.contains(where: { pins[$0] == id }) { return .allowed(alsoPin: claim) }
+        let listed = usernames
+        let held = user?.username.map { $0.lowercased() }.flatMap { listed.contains($0) ? $0 : nil }
+        let claim = on ? held.flatMap { pins[$0] == nil ? TelegramPin(username: $0, userId: id) : nil } : nil
+        if entries.contains(.id(id)) { return .allowed(alsoPin: claim) }
+        guard on else { return .denied(held == nil ? .sender : .usernamesOff) }
+        if listed.contains(where: { pins[$0] == id }) { return .allowed(alsoPin: claim) }
         if let claim { return .pinning(claim) }
         return .denied(held == nil ? .sender : .pinMismatch)
     }
 }
 
+enum TelegramPinLoad: Equatable, Sendable {
+    /// No file: a first run, so the first sender pins.
+    case absent
+    case loaded([String: Int64])
+    case unreadable
+}
+
 enum TelegramPinFile {
     static let fileName = "telegram-pins.json"
+    static let badFileName = "telegram-pins.bad.json"
 
     private struct Wire: Codable {
         var version: Int
         var pins: [String: Int64]
     }
 
-    static func load(_ url: URL) -> [String: Int64] {
+    static func badURL(_ url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(badFileName)
+    }
+
+    /// A `.bad` copy left by an earlier run keeps usernames off until the owner forgets it. A
+    /// corrupt file is renamed so a later save cannot hide the evidence.
+    static func load(_ url: URL) -> TelegramPinLoad {
+        let fm = FileManager.default
+        let bad = badURL(url)
+        if fm.fileExists(atPath: bad.path) { return .unreadable }
+        guard fm.fileExists(atPath: url.path) else { return .absent }
         guard let data = try? Data(contentsOf: url),
-              let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.version == 1 else { return [:] }
-        return wire.pins
+              let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.version == 1 else {
+            try? fm.removeItem(at: bad)
+            try? fm.moveItem(at: url, to: bad)
+            return .unreadable
+        }
+        return .loaded(wire.pins)
     }
 
     static func save(_ pins: [String: Int64], to url: URL) throws {

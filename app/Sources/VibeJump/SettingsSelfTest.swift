@@ -15,13 +15,14 @@ enum SettingsRender {
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
                      accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
                      connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil, telegramPins: [TelegramPin] = [],
-                     step: Duration = .milliseconds(150)) async -> Shot? {
+                     telegramSupport: URL? = nil, step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
         if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
         let router = RouterUsagePoller(defaults: defaults, readKey: { _ in omniRoute == nil ? nil : "render-key" },
                                        fetch: { _ in (200, omniRoute ?? Data()) }, onReport: { store.applyRouterReport($0) })
         let telegram = TelegramSettings(defaults: defaults, secrets: telegramSecrets ?? EphemeralSecrets())
+        if let telegramSupport { telegram.storePins(in: telegramSupport) }
         telegramPins.forEach(telegram.pin)
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
@@ -223,6 +224,17 @@ extension SelfTest {
            let data = shot.frame.representation(using: .png, properties: [:]) {
             try? data.write(to: dir.appendingPathComponent("render-settings-telegram-pins.png"))
             print("wrote render-settings-telegram-pins.png")
+        }
+
+        let badSupport = dir.appendingPathComponent("telegram-support-bad")
+        try? FileManager.default.createDirectory(at: badSupport, withIntermediateDirectories: true)
+        try? Data("{not json".utf8).write(to: badSupport.appendingPathComponent(TelegramPinFile.fileName))
+        defaults.set("263847120, @tuhoang0", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [],
+                                                telegramSecrets: telegramSecrets, telegramSupport: badSupport),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-pins-unreadable.png"))
+            print("wrote render-settings-telegram-pins-unreadable.png")
         }
 
         SettingsPane.shortcuts.store(in: defaults)
