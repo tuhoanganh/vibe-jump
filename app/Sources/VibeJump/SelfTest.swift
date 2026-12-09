@@ -131,6 +131,7 @@ enum SelfTest {
         await checkHotkeys(engine)
         await checkTelegram()
 
+        await SelfTestDefaults.cleanup()
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
     }

@@ -81,9 +81,7 @@ extension SelfTest {
               SettingsPaneGroup.allCases.flatMap(SettingsPane.panes(in:)).map(\.title) == titles && titles.first == "General",
               "\(SettingsPaneGroup.allCases.flatMap { SettingsPane.panes(in: $0) }.map(\.rawValue))")
 
-        let suite = "local.vibejump.selftest.settings.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("settings").defaults
         check("a missing stored pane falls back to General", SettingsPane.stored(in: defaults) == .general)
         SettingsPane.usage.store(in: defaults)
         check("a stored pane round-trips", SettingsPane.stored(in: defaults) == .usage)
@@ -93,9 +91,7 @@ extension SelfTest {
         let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-settings-\(getpid()).json")
         var rendered: [(SettingsPane, NSBitmapImageRep)] = []
         for pane in SettingsPane.allCases {
-            let paneSuite = "local.vibejump.selftest.settings.\(pane.rawValue).\(UUID().uuidString)"
-            let paneDefaults = UserDefaults(suiteName: paneSuite)!
-            defer { paneDefaults.removePersistentDomain(forName: paneSuite) }
+            let paneDefaults = SelfTestDefaults.make("settings.\(pane.rawValue)").defaults
             pane.store(in: paneDefaults)
             guard let shot = await SettingsRender.shot(defaults: paneDefaults, settingsFile: settingsFile, step: .milliseconds(60)) else {
                 check("the \(pane.title) pane renders", false, "no bitmap")
@@ -121,9 +117,7 @@ extension SelfTest {
         check("the stored pane selects a different form in each pane", rendered.count == SettingsPane.allCases.count && collisions.isEmpty,
               "\(collisions)")
 
-        let darkSuite = "local.vibejump.selftest.settings.dark.\(UUID().uuidString)"
-        let darkDefaults = UserDefaults(suiteName: darkSuite)!
-        defer { darkDefaults.removePersistentDomain(forName: darkSuite) }
+        let darkDefaults = SelfTestDefaults.make("settings.dark").defaults
         SettingsPane.general.store(in: darkDefaults)
         if let shot = await SettingsRender.shot(defaults: darkDefaults, settingsFile: settingsFile, dark: true, step: .milliseconds(60)) {
             check("the General pane renders in dark mode", distinctColors(shot.content) >= 6)
@@ -136,20 +130,17 @@ extension SelfTest {
     }
 
     private static func checkRenderSuiteCleanup() async {
-        let (plist, existed) = await withRenderDefaults { defaults, suite in
-            defaults.set("x", forKey: "probe")
-            defaults.synchronize()
-            let plist = preferencesPlist(suite)
-            return (plist, FileManager.default.fileExists(atPath: plist.path))
-        }
-        check("a render suite writes a plist while it is in use", existed)
-        check("a render suite leaves no plist behind", !FileManager.default.fileExists(atPath: plist.path), plist.lastPathComponent)
+        let (defaults, suite) = SelfTestDefaults.make("settings.cleanup")
+        defaults.set("x", forKey: "probe")
+        defaults.synchronize()
+        let plist = SelfTestDefaults.plist(suite)
+        check("a test suite writes a plist while it is in use", FileManager.default.fileExists(atPath: plist.path))
+        await SelfTestDefaults.remove([suite])
+        check("a test suite leaves no plist behind after cleanup", !FileManager.default.fileExists(atPath: plist.path), plist.lastPathComponent)
     }
 
     private static func checkAllowedIdsField(settingsFile: URL) async {
-        let suite = "local.vibejump.selftest.settings.allowed.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("settings.allowed").defaults
         SettingsPane.telegram.store(in: defaults)
         defaults.set(true, forKey: TelegramSettings.enabledKey)
         defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
@@ -183,27 +174,11 @@ extension SelfTest {
               TelegramSettings(defaults: defaults, secrets: secrets).allowlist == TelegramAllowlist([.id(263847120), .id(42)]))
     }
 
-    /// Removing a suite's persistent domain empties its plist but leaves the file in ~/Library/Preferences,
-    /// and cfprefsd writes that empty file asynchronously, so the file goes only after the writes settle.
-    static func withRenderDefaults<T>(_ body: (UserDefaults, String) async -> T) async -> T {
-        let suite = "local.vibejump.render.settings.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        let result = await body(defaults, suite)
-        defaults.removePersistentDomain(forName: suite)
-        defaults.synchronize()
-        for _ in 0..<10 {
-            try? FileManager.default.removeItem(at: preferencesPlist(suite))
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return result
-    }
-
-    static func preferencesPlist(_ suite: String) -> URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Preferences/\(suite).plist")
-    }
-
     static func renderSettings(into directory: String) async -> Int32 {
-        await withRenderDefaults { defaults, _ in await renderSettings(into: directory, defaults: defaults) }
+        let defaults = SelfTestDefaults.make("render.settings").defaults
+        let result = await renderSettings(into: directory, defaults: defaults)
+        await SelfTestDefaults.cleanup()
+        return result
     }
 
     private static func renderSettings(into directory: String, defaults: UserDefaults) async -> Int32 {

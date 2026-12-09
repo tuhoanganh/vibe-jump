@@ -10,9 +10,7 @@ extension SelfTest {
     }
 
     private static func checkNotificationsPane() async {
-        let suite = "local.vibejump.selftest.notifications.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("notifications").defaults
         SettingsPane.notifications.store(in: defaults)
         let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-notifications-\(getpid()).json")
         guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, step: .milliseconds(60)) else {
@@ -72,9 +70,7 @@ extension SelfTest {
               && SystemSound.all.allSatisfy { !$0.name.contains(".") }, "\(SystemSound.all.map(\.name))")
         check("every listed sound loads", SystemSound.all.allSatisfy { NSSound(named: $0.name) != nil })
 
-        let suite = "local.vibejump.selftest-\(getpid())"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let (defaults, suite) = SelfTestDefaults.make("attention-policy")
         let quiet = AttentionReaction(opensPanel: false, sound: nil)
         let expectedDefaults: [AttentionTrigger: AttentionReaction] = [
             .permission: AttentionReaction(opensPanel: true, sound: .glass), .question: AttentionReaction(opensPanel: true, sound: .glass),

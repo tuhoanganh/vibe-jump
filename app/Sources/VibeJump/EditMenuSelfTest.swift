@@ -37,9 +37,7 @@ extension SelfTest {
         check("the main menu sends Command-Z, Shift-Command-Z, X, C, V and A to the first responder as undo, redo, cut, copy, paste and select all",
               sent == shortcuts.map(\.action), "sent \(sent)")
 
-        let suite = "local.vibejump.selftest.editmenu.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("editmenu").defaults
         SettingsPane.usage.store(in: defaults)
         let settingsFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-editmenu-\(getpid()).json")
         guard let window = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, step: .milliseconds(60))?.window else {

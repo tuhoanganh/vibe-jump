@@ -259,9 +259,7 @@ extension SelfTest {
     }
 
     private static func checkTelegramSettings() {
-        let suite = "local.vibejump.selftest.telegram.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram").defaults
         let token = "424242:VJ-FAKE-TG-TOKEN"
         let secrets = EphemeralSecrets()
         let settings = TelegramSettings(defaults: defaults, secrets: secrets)
@@ -312,9 +310,7 @@ extension SelfTest {
     }
 
     private static func checkTelegramReadiness() {
-        let suite = "local.vibejump.selftest.telegram-readiness.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram-readiness").defaults
         let token = TelegramFixture.token
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
         check("the switch off is off whatever is missing", settings.readiness(token: nil) == .off)
@@ -340,9 +336,7 @@ extension SelfTest {
     }
 
     private static func checkRemoteMachines() async {
-        let suite = "local.vibejump.selftest.telegram.remote.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("telegram-remote").defaults
         let secrets = EphemeralSecrets([
             TelegramSettings.macAccount: "mac-token",
             TelegramSettings.vmAccount("zebra@10.0.0.2"): "t",
@@ -356,9 +350,7 @@ extension SelfTest {
         check("a later launch keeps the stored list and adopts no new token",
               relaunched.remoteHosts == ["alpha@10.0.0.1", "zebra@10.0.0.2"], "\(relaunched.remoteHosts)")
 
-        let lockedSuite = "local.vibejump.selftest.telegram.remote.locked.\(UUID().uuidString)"
-        let lockedDefaults = UserDefaults(suiteName: lockedSuite)!
-        defer { lockedDefaults.removePersistentDomain(forName: lockedSuite) }
+        let lockedDefaults = SelfTestDefaults.make("telegram-remote-locked").defaults
         let locked = EphemeralSecrets([TelegramSettings.vmAccount("alpha@10.0.0.1"): "t"])
         locked.listable = false
         check("a first launch that cannot list the Keychain shows no hosts and saves no list",
@@ -375,9 +367,7 @@ extension SelfTest {
 
         let token = "424242:VJ-FAKE-VM-TOKEN"
         let host = "user@192.0.2.10"
-        let remoteSuite = "local.vibejump.selftest.telegram.remote.rows.\(UUID().uuidString)"
-        let remoteDefaults = UserDefaults(suiteName: remoteSuite)!
-        defer { remoteDefaults.removePersistentDomain(forName: remoteSuite) }
+        let remoteDefaults = SelfTestDefaults.make("telegram-remote-rows").defaults
         let remoteSecrets = EphemeralSecrets()
         let remote = TelegramSettings(defaults: remoteDefaults, secrets: remoteSecrets)
         check("no saved VM token starts an empty remote list", remote.remoteHosts.isEmpty)

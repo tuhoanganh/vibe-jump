@@ -11,9 +11,7 @@ extension SelfTest {
     }
 
     private static func checkThemePersistence() {
-        let suite = "local.vibejump.selftest.theme.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("theme").defaults
 
         var theme = PanelTheme()
         theme.accent = .purple
@@ -35,7 +33,7 @@ extension SelfTest {
         defaults.set("airy", forKey: "theme.density")
         check("an unknown stored value falls back to the default", PanelTheme(defaults: defaults) == PanelTheme())
 
-        let empty = UserDefaults(suiteName: "local.vibejump.selftest.theme.empty.\(UUID().uuidString)")!
+        let empty = SelfTestDefaults.make("theme.empty").defaults
         check("a missing value falls back to the default", PanelTheme(defaults: empty) == PanelTheme())
     }
 
@@ -61,9 +59,7 @@ extension SelfTest {
     private static func checkNativeQuietTokens() {
         check("the accent picker offers System, Blue, Purple and Graphite only", ThemeAccent.allCases == [.system, .blue, .purple, .graphite],
               "\(ThemeAccent.allCases.map(\.rawValue))")
-        let suite = "local.vibejump.selftest.accent.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = SelfTestDefaults.make("accent").defaults
         var kept = PanelTheme()
         kept.textSize = .large
         kept.save(to: defaults)

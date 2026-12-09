@@ -10,14 +10,12 @@ extension SelfTest {
         await checkProjectGrouping(engine)
     }
 
-    private static func suite(_ label: String) -> (name: String, defaults: UserDefaults) {
-        let name = "local.vibejump.selftest.naming.\(label).\(UUID().uuidString)"
-        return (name, UserDefaults(suiteName: name)!)
+    private static func suite(_ label: String) -> UserDefaults {
+        SelfTestDefaults.make("naming.\(label)").defaults
     }
 
     private static func checkGroupingPersistence() {
-        let (name, defaults) = suite("group")
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite("group")
 
         check("grouping defaults to hosts and offers hosts or projects",
               Grouping(defaults: defaults) == .host && Grouping.allCases.map(\.label) == ["Host", "Project"])
@@ -29,8 +27,7 @@ extension SelfTest {
     }
 
     private static func checkNamesPersistence() {
-        let (name, defaults) = suite("names")
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite("names")
 
         var names = DisplayNames()
         check("a fresh set of names is empty", names.isEmpty)
@@ -46,14 +43,12 @@ extension SelfTest {
         names.rename("   ", for: .session("pane|h|api"))
         check("a blank name clears the session override", names.session("pane|h|api") == nil && names.host("h") == "Build box")
 
-        let (blanksName, blanks) = suite("blank")
-        defer { blanks.removePersistentDomain(forName: blanksName) }
+        let blanks = suite("blank")
         blanks.set(["pane|h|api": "  "], forKey: "names.sessions")
         blanks.set(["h": " Box "], forKey: "names.hosts")
         check("a stored blank name loads as no name and a stored name is trimmed",
               DisplayNames(defaults: blanks) == DisplayNames(sessions: [:], hosts: ["h": "Box"]))
-        let (emptyName, empty) = suite("empty")
-        defer { empty.removePersistentDomain(forName: emptyName) }
+        let empty = suite("empty")
         check("missing stored names load empty", DisplayNames(defaults: empty) == DisplayNames())
     }
 
@@ -87,8 +82,7 @@ extension SelfTest {
     }
 
     private static func checkNamesOnStore(_ engine: Engine) async {
-        let (suiteName, defaults) = suite("store")
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = suite("store")
 
         let store = SessionStore(engine: engine, defaults: defaults)
         store.refresh()
