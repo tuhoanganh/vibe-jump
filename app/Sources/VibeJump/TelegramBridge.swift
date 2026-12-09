@@ -439,17 +439,34 @@ protocol TopicTransport: Sendable {
     func send(_ op: TopicOp, completion: @escaping @Sendable (TelegramResult) -> Void)
 }
 
-struct QueueTopicTransport: TopicTransport {
-    let bot: @Sendable () async -> TelegramBot?
+/// One task carries every op to the queue in the order `send` was called. A task per op would race on
+/// the bot lookup, and held messages released together could reach the topic out of order.
+final class QueueTopicTransport: TopicTransport {
+    private struct Job: Sendable {
+        let op: TopicOp
+        let completion: @Sendable (TelegramResult) -> Void
+    }
+
+    private let jobs: AsyncStream<Job>.Continuation
+
+    init(bot: @escaping @Sendable () async -> TelegramBot?) {
+        let (stream, jobs) = AsyncStream<Job>.makeStream()
+        self.jobs = jobs
+        Task {
+            for await job in stream {
+                guard let bot = await bot() else {
+                    job.completion(.failed(description: "telegram disabled"))
+                    continue
+                }
+                await bot.queue.send(job.op.telegramOp(chatId: bot.settings.chatId, onResult: job.completion))
+            }
+        }
+    }
+
+    deinit { jobs.finish() }
 
     func send(_ op: TopicOp, completion: @escaping @Sendable (TelegramResult) -> Void) {
-        Task {
-            guard let bot = await bot() else {
-                completion(.failed(description: "telegram disabled"))
-                return
-            }
-            bot.queue.enqueue(op.telegramOp(chatId: bot.settings.chatId) { completion($0) })
-        }
+        jobs.yield(Job(op: op, completion: completion))
     }
 }
 

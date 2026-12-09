@@ -17,6 +17,8 @@ private final class TelegramResults: @unchecked Sendable {
     func take(_ key: String) -> [TelegramResult] {
         lock.withLock { values.removeValue(forKey: key) ?? [] }
     }
+
+    func count(_ key: String) -> Int { lock.withLock { values[key]?.count ?? 0 } }
 }
 
 private final class TelegramClock: @unchecked Sendable {
@@ -47,6 +49,17 @@ private final class TelegramWire: @unchecked Sendable {
 
     var seen: [String] { lock.withLock { methods } }
     var lastRequest: URLRequest? { lock.withLock { requests.last } }
+    var texts: [String] {
+        lock.withLock { requests }.compactMap { request in
+            request.httpBody.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["text"] as? String
+        }
+    }
+}
+
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
 }
 
 final class EphemeralSecrets: SecretStore {
@@ -86,7 +99,9 @@ extension SelfTest {
         checkTelegramCostsTwoSlots()
         checkTelegramRateLimit()
         checkTelegramSettles()
+        checkTelegramTierOrder()
         await checkTelegramDriver()
+        await checkTopicTransportOrder()
         checkTelegramTopics()
         checkTelegramConversation()
         await checkBridgeNotify()
@@ -715,6 +730,42 @@ extension SelfTest {
         }
     }
 
+    private static func checkTelegramTierOrder() {
+        var box = TelegramOutbox()
+        var now = TelegramFixture.start
+        for i in 0..<15 { box.recordCall(now: now.addingTimeInterval(Double(i) - 15), statusTopic: nil) }
+        box.put(op("reply-long", .reply, Array(repeating: "sendMessage", count: 5)), now: now)
+        box.put(op("reply-short", .reply, ["sendMessage"]), now: now)
+        box.put(op("stray-delete", .lifecycle, ["deleteMessage"]), now: now)
+        if case .send(let first) = box.next(now: now) {
+            check("a lifecycle op still goes ahead of a held reply", first.op.key == "stray-delete", first.op.key)
+            deliver(first, in: &box, at: &now)
+        } else {
+            check("a lifecycle op still goes ahead of a held reply", false)
+        }
+        if case .send(let jumped) = box.next(now: now) {
+            check("a reply waiting for budget is not overtaken by a later reply", false, jumped.op.key)
+        } else {
+            check("a reply waiting for budget is not overtaken by a later reply", true)
+        }
+
+        var retry = TelegramOutbox()
+        retry.put(op("reply-1", .reply, ["sendMessage", "sendMessage"]), now: now)
+        retry.put(op("reply-2", .reply, ["sendMessage"]), now: now)
+        guard case .send(let failed) = retry.next(now: now) else { return check("a reply in backoff is not overtaken", false) }
+        retry.requeue(failed, from: 1, at: now.addingTimeInterval(2), attempts: 1)
+        if case .send(let jumped) = retry.next(now: now.addingTimeInterval(1)) {
+            check("a reply in backoff is not overtaken by a later reply", false, jumped.op.key)
+        } else {
+            check("a reply in backoff is not overtaken by a later reply", true)
+        }
+        if case .send(let resumed) = retry.next(now: now.addingTimeInterval(2)) {
+            check("the reply in backoff resumes first", resumed.op.key == "reply-1" && resumed.from == 1, resumed.op.key)
+        } else {
+            check("the reply in backoff resumes first", false)
+        }
+    }
+
     private static func makeQueue(_ wire: TelegramWire, _ clock: TelegramClock) -> TelegramBotQueue {
         TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
                                              transport: { request in try wire.send(request) }),
@@ -836,5 +887,38 @@ extension SelfTest {
         check("an unreachable call retries with backoff", downWire.seen.count == 3)
         check("the retries wait 1 s then 2 s", downClock.now().timeIntervalSince(TelegramFixture.start) == 3)
         check("the retried op reports its success", downResults.take("reply-1") == [.ok(TelegramReply())])
+    }
+
+    /// Held messages are released together when their topic is created or recreated. The first bot
+    /// lookup is the slowest, as the getMe of a fresh connection is, so separate tasks would land reversed.
+    private static func checkTopicTransportOrder() async {
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { _, index in (200, Data(#"{"ok":true,"result":{"message_id":\#(index + 1)}}"#.utf8)) }
+        let queue = makeQueue(wire, clock)
+        let client = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                    transport: { request in try wire.send(request) })
+        let settings = TelegramPollSettings(token: TelegramFixture.token, chatId: -100, allowlist: TelegramAllowlist([]),
+                                            pins: [:], base: TelegramFixture.base)
+        let count = 6
+        let lookups = CallCounter()
+        let transport = QueueTopicTransport(bot: {
+            let call = lookups.next()
+            try? await Task.sleep(nanoseconds: UInt64(max(0, count - call)) * 15_000_000)
+            return TelegramBot(client: client, queue: queue, username: "vj_bot", botId: 1, settings: settings)
+        })
+        let key = SessionKey(host: SessionKey.local, sessionId: "0rd3r000-0000-0000-0000-000000000000")
+        let results = TelegramResults()
+        let texts = (1...count).map { "held-\($0)" }
+        for (index, text) in texts.enumerated() {
+            let post = MessagePost(parts: [text], silent: true, html: false, priority: .reply, sequence: index + 1)
+            transport.send(.postMessage(key, threadId: 92, post: post)) { results.record("order", $0) }
+        }
+        var waited = 0
+        while waited < 300, results.count("order") < count {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            waited += 1
+        }
+        check("messages released together reach Telegram in send order", wire.texts == texts, "\(wire.texts)")
     }
 }

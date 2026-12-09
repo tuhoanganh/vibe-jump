@@ -100,9 +100,13 @@ struct TelegramOutbox {
             return .wait(until: lastCall.addingTimeInterval(Self.minimumGap))
         }
         var blockedUntil: Date?
+        // An op waiting on backoff or budget holds the later ops of its tier, so a tier stays FIFO.
+        var heldTiers: Set<TelegramPriority> = []
         for entry in pending.values.sorted(by: { ($0.op.priority, $0.seq) < ($1.op.priority, $1.seq) }) {
+            if heldTiers.contains(entry.op.priority) { continue }
             if entry.notBefore > now {
                 blockedUntil = earlier(blockedUntil, entry.notBefore)
+                heldTiers.insert(entry.op.priority)
                 continue
             }
             if let topic = entry.op.statusTopic, let last = statusSent[topic],
@@ -116,6 +120,7 @@ struct TelegramOutbox {
                 if sent.count >= needed, needed > 0 {
                     blockedUntil = earlier(blockedUntil, sent[needed - 1].addingTimeInterval(Self.window))
                 }
+                heldTiers.insert(entry.op.priority)
                 continue
             }
             pending[entry.op.key] = nil
