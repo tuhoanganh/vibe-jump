@@ -117,6 +117,8 @@ def run() -> int:
     store.bind_bot(saved, bot_id, log)
     if loaded.unreadable:
         log.event("state unreadable")
+    if loaded.unreadable and not loaded.bad_copy:
+        log.event("state set aside failed")
     if loaded.usernames:
         saved.pins = cfg.allow.kept(saved.pins)
     else:

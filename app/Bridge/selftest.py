@@ -172,6 +172,64 @@ def _check_state_bad(tmp: Path) -> None:
     _eq(store.load_state_or_set_aside(path).usernames, True)
 
 
+def _check_state_bad_replace_fails(tmp: Path) -> None:
+    bridge = tmp / "bad-state-replace"
+    bridge.mkdir()
+    path = bridge / "state.json"
+    bad = bridge / "state.bad.json"
+    path.write_text("{not json")
+    real = os.replace
+
+    def deny_bad(src, dst, *args, **kwargs):
+        if Path(dst) == bad:
+            raise OSError("replace denied")
+        return real(src, dst, *args, **kwargs)
+
+    os.replace = deny_bad
+    try:
+        first = store.load_state_or_set_aside(path)
+        store.save_state(path, first.saved)
+    finally:
+        os.replace = real
+    again = store.load_state_or_set_aside(path)
+    _eq((again.usernames, again.unreadable), (False, False))
+    _eq(bad.read_text(), "{not json")
+
+
+def _check_state_bad_copy_fails(tmp: Path) -> None:
+    bridge = tmp / "bad-state-copy"
+    bridge.mkdir()
+    path = bridge / "state.json"
+    bad = bridge / "state.bad.json"
+    original = "{not json"
+    path.write_text(original)
+    real_replace = os.replace
+    real_write = Path.write_bytes
+
+    def deny_bad(src, dst, *args, **kwargs):
+        if Path(dst) == bad:
+            raise OSError("replace denied")
+        return real_replace(src, dst, *args, **kwargs)
+
+    def deny_copy(self, data):
+        if self == bad and data == original.encode():
+            raise OSError("copy denied")
+        return real_write(self, data)
+
+    os.replace = deny_bad
+    Path.write_bytes = deny_copy
+    try:
+        first = store.load_state_or_set_aside(path)
+        store.save_state(path, first.saved)
+    finally:
+        os.replace = real_replace
+        Path.write_bytes = real_write
+    again = store.load_state_or_set_aside(path)
+    _eq((again.usernames, again.unreadable), (False, False))
+    if not bad.read_bytes():
+        raise AssertionError("marker is empty")
+
+
 def _check_bot_watermark(tmp: Path) -> None:
     log = _CaptureLog()
     saved = store.Saved(last_update_id=928235529, bot_id=111)
@@ -1410,6 +1468,8 @@ def main(argv: list[str]) -> int:
             ("load_env defaults a missing icon color and rejects a bad one", lambda: _check_env_icon(tmp)),
             ("state round-trips sessions and rejects corruption", lambda: _check_state(tmp)),
             ("an unreadable state.json is set aside and turns usernames off", lambda: _check_state_bad(tmp)),
+            ("a failed set-aside still keeps usernames off across a restart", lambda: _check_state_bad_replace_fails(tmp)),
+            ("a failed set-aside copy leaves a marker that keeps usernames off", lambda: _check_state_bad_copy_fails(tmp)),
             ("a watermark from another bot resets once and processes lower ids", lambda: _check_bot_watermark(tmp)),
             ("SafeLog writes safe fields and rejects free text", lambda: _check_log(tmp)),
             ("service unit and cron lines keep their invariants", _check_unit),
