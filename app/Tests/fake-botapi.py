@@ -17,6 +17,9 @@ class Handler(BaseHTTPRequestHandler):
     updates_file = ""
     token = ""
     poll_sleep = 0.0
+    # A `general` mode misroutes exactly one sendMessage before behaving normally again, so the
+    # recreate that follows is not misrouted too. Reset whenever the mode leaves `general`.
+    general_done = False
 
     def mode(self):
         try:
@@ -60,6 +63,21 @@ class Handler(BaseHTTPRequestHandler):
             self.log(method, params, 404, False)
             return self.send(404, {"ok": False, "error_code": 404, "description": f"Not Found: {method}"})
         mode = self.mode()
+        if mode != "general":
+            Handler.general_done = False
+        if mode == "general":
+            # Reproduce the observed deletion: the status edit fails, then the re-post lands in General.
+            if method == "editMessageText":
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: message to edit not found"})
+            if method == "sendMessage" and "message_thread_id" in params and not Handler.general_done:
+                Handler.general_done = True
+                message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
+                           "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
+                body = {"ok": True, "result": message}
+                self.log(method, params, 200, True, body, general=True)
+                return self.send(200, body)
         if mode == "threadgone":
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"})
@@ -113,6 +131,7 @@ class Handler(BaseHTTPRequestHandler):
                        "text": params.get("text", "")}
             if "message_thread_id" in params:
                 message["message_thread_id"] = params["message_thread_id"]
+                message["is_topic_message"] = True
             return {"ok": True, "result": message}
         if method == "createForumTopic":
             return {"ok": True, "result": {"message_thread_id": next(THREAD_IDS),
@@ -120,10 +139,12 @@ class Handler(BaseHTTPRequestHandler):
                                            "icon_color": params.get("icon_color")}}
         return {"ok": True, "result": True}
 
-    def log(self, method, params, status, ok, result=None):
+    def log(self, method, params, status, ok, result=None, general=False):
         text = params.get("text")
         entry = {"method": method, "status": status, "ok": bool(ok),
                  "text_len": len(text.encode()) if isinstance(text, str) else 0}
+        if general:
+            entry["general"] = True
         if method in ("sendMessage", "editMessageText") and isinstance(result, dict):
             assigned = (result.get("result") or {}).get("message_id")
             if assigned is not None:

@@ -126,7 +126,15 @@ extension SelfTest {
         check("message is not modified is its own case", TelegramClient.parse(status: 400, body: body(
             #"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#)) == .notModified)
         check("a sent message reports its ids", TelegramClient.parse(status: 200, body: body(
-            #"{"ok":true,"result":{"message_id":41,"message_thread_id":12,"text":"x"}}"#)) == .ok(TelegramReply(messageId: 41, threadId: 12)))
+            #"{"ok":true,"result":{"message_id":41,"message_thread_id":12,"is_topic_message":true,"text":"x"}}"#)) == .ok(TelegramReply(messageId: 41, threadId: 12)))
+        check("a send that lands in General is threadGone", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_id":302,"chat":{"id":-100},"text":"x"}}"#), sentTo: 92) == .threadGone)
+        check("a send that lands in another topic is threadGone", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_id":302,"message_thread_id":91,"is_topic_message":true,"text":"x"}}"#), sentTo: 92) == .threadGone)
+        check("a send with no is_topic_message is threadGone", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_id":302,"message_thread_id":92,"text":"x"}}"#), sentTo: 92) == .threadGone)
+        check("a send that lands in its topic is ok", TelegramClient.parse(status: 200, body: body(
+            #"{"ok":true,"result":{"message_id":302,"message_thread_id":92,"is_topic_message":true,"text":"x"}}"#), sentTo: 92) == .ok(TelegramReply(messageId: 302, threadId: 92)))
         check("a created topic reports its thread", TelegramClient.parse(status: 200, body: body(
             #"{"ok":true,"result":{"message_thread_id":77,"name":"t"}}"#)) == .ok(TelegramReply(messageId: nil, threadId: 77)))
         check("a boolean result is a success", TelegramClient.parse(status: 200, body: body(

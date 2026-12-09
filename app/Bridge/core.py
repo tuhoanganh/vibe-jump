@@ -352,6 +352,10 @@ class Core:
         op = result.op
         self.inflight.discard(topics.op_key(op))
         if isinstance(result.result, ThreadGone):
+            if result.result.misrouted is not None:
+                session_id = _op_session(op)
+                if session_id is not None:
+                    self._log("tg topic misrouted", sid=_sid8(session_id), thread=result.result.misrouted)
             return self._forget(op)
         if isinstance(result.result, (Ok, NotModified)):
             return self._apply(op, result.reply, refused=False)

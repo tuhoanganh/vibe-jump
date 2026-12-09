@@ -61,7 +61,9 @@ class RetryAfter:
 
 @dataclass(frozen=True)
 class ThreadGone:
-    pass
+    """A send's topic is gone. misrouted is the topic a send asked for when Telegram answered 200
+    but put the message somewhere else, so the bridge can log it apart from a 400 thread-not-found."""
+    misrouted: int | None = None
 
 
 @dataclass(frozen=True)

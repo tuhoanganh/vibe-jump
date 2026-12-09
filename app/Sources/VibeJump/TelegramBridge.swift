@@ -159,7 +159,8 @@ enum TopicOp: Equatable, Sendable {
 
     func telegramOp(chatId: Int64, onResult: @escaping @Sendable (TelegramResult) -> Void) -> TelegramOp {
         TelegramOp(key: queueKey, priority: queuePriority, calls: calls(chatId: chatId),
-                   statusTopic: statusFloorThread, dedupe: dedupe, onResult: onResult)
+                   statusTopic: statusFloorThread, sid8: String(key.sessionId.prefix(8)),
+                   dedupe: dedupe, onResult: onResult)
     }
 }
 

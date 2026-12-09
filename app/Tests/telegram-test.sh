@@ -443,6 +443,21 @@ NEW_THREAD="$(Q last-thread)"
 for (( i=0; i<240; i++ )); do [[ "$(Q order $NEW_THREAD)" == yes ]] && break; sleep 0.05; done
 same "the recreated topic gets the opening first, then the pinned status" "$(Q order $NEW_THREAD)" "yes"
 
+GENERAL_CREATES="$(Q count createForumTopic ok)"
+print -r -- general > "$MODE"
+post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
+wait_for "tg topic misrouted 33f2544e thread=$NEW_THREAD" "$LOG2" && pass "a send that lands in General is logged as a misroute" || fail "a send that lands in General is logged as a misroute"
+same "the misroute is logged once" "$(grep -c "tg topic misrouted 33f2544e thread=$NEW_THREAD" "$LOG2")" "1"
+STRAY="$(python3 -I -c 'import json,sys
+for line in open(sys.argv[1]):
+    entry=json.loads(line)
+    if entry.get("method")=="sendMessage" and entry.get("general"):
+        print(entry.get("message_id")); break' "$STUBLOG")"
+[[ -n "$STRAY" ]] && pass "the stray General message has an id" || fail "the stray General message has an id"
+grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$STRAY" && fail "the stray message is not pinned" "pinned $STRAY" || pass "the stray message is not pinned"
+until_more $GENERAL_CREATES count createForumTopic ok && pass "the misrouted topic is recreated" || fail "the misrouted topic is recreated"
+: > "$MODE"
+
 exec 8>&-
 CTL_OPEN=0
 kill $SERVE_PID 2>/dev/null

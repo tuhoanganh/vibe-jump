@@ -34,6 +34,7 @@ extension SelfTest {
         checkTopicPersistence()
         checkTopicLifecycle()
         checkTopicStatusBridge()
+        checkTopicMisroute()
         checkTopicStatusMerge()
         checkTopicCrashWindow()
         checkTopicDropAndGate()
@@ -568,6 +569,40 @@ extension SelfTest {
         let recreated = recorder.take()
         check("status bridge: a dropped record recreates the topic",
               recreated.count == 1 && recreated.first?.kind == .create, "\(recreated)")
+    }
+
+    private static func checkTopicMisroute() {
+        let dir = topicDir("misroute")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = TopicTransportRecorder()
+        let log = TopicLogRecorder()
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, log: { log.append($0) })
+        bridge.start()
+        let sid = "f80bd79a-5dc6-4c9e-9a0e-2b6f0f5a1234"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        hook(store, sid, cwd: "/tmp/misroute", kind: .sessionStart(source: "startup"))
+        bridge.handle(.live)
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(threadId: 92)))
+        bridge.finish(recorder.take().first!, .ok(TelegramReply(messageId: 301)))
+        let posts = recorder.take()
+        check("misroute: the status post targets the topic",
+              posts == [.postStatus(key, threadId: 92, text: "starting")], "\(posts)")
+
+        let general = Data(#"{"ok":true,"result":{"message_id":302,"chat":{"id":-100},"text":"starting"}}"#.utf8)
+        let landed = TelegramClient.parse(status: 200, body: general, sentTo: 92)
+        check("misroute: a send that landed in General parses as threadGone", landed == .threadGone, "\(landed)")
+        check("misroute: the request's thread is read from the body",
+              TelegramClient.requestedThread(Data(#"{"chat_id":-100,"message_thread_id":92,"text":"x"}"#.utf8)) == 92)
+
+        bridge.finish(posts.first!, landed)
+        check("misroute: the record is dropped", bridge.map[key] == nil)
+        let after = recorder.take()
+        check("misroute: no pin is planned for the stray message",
+              after.allSatisfy { $0.kind != .pin }, "\(after)")
+        check("misroute: the drop logs the gone handling", log.all.last == "tg topic gone f80bd79a thread=92", "\(log.all)")
+        check("misroute: the dropped topic is recreated", after.contains { $0.kind == .create }, "\(after)")
     }
 
     private static func checkTopicStatusMerge() {

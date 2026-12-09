@@ -16,16 +16,20 @@ struct TelegramOp: Sendable {
     let priority: TelegramPriority
     let calls: [TelegramCall]
     let statusTopic: Int?
+    /// The session this op serves, for a topic-misroute log line. Nil outside a session.
+    let sid8: String?
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
     let dedupe: Bool
     let onResult: @Sendable (TelegramResult) -> Void
 
     init(key: String, priority: TelegramPriority, calls: [TelegramCall], statusTopic: Int? = nil,
-         dedupe: Bool = true, onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
+         sid8: String? = nil, dedupe: Bool = true,
+         onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
         self.key = key
         self.priority = priority
         self.calls = calls
         self.statusTopic = statusTopic
+        self.sid8 = sid8
         self.dedupe = dedupe
         self.onResult = onResult
     }
@@ -203,7 +207,7 @@ actor TelegramBotQueue {
         var reply: TelegramReply?
         for index in entry.from..<op.calls.count {
             let call = op.calls[index]
-            switch await client.call(call.method, body: call.body) {
+            switch await client.call(call.method, body: call.body, sid: op.sid8) {
             case .ok(let value):
                 if reply == nil { reply = value }
                 outbox.recordCall(now: clock(), statusTopic: op.statusTopic)

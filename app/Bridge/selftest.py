@@ -1038,6 +1038,33 @@ def _check_core_thread_gone(tmp: Path) -> None:
     _eq(any(isinstance(op, model.CreateTopic) for op in effects.ops), True)
 
 
+def _check_misroute() -> None:
+    params = {"message_thread_id": 92}
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "text": "x"}), 92)
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 91,
+                                           "is_topic_message": True}), 92)
+    _eq(telegram.misrouted_thread(params, {"message_id": 302, "message_thread_id": 92,
+                                           "is_topic_message": True}), None)
+    _eq(telegram.misrouted_thread({"message_id": 1}, {"message_id": 302}), None)
+    _eq(telegram.misrouted_thread(params, True), None)
+    _eq(telegram.misrouted_thread(params, {"message_thread_id": 92}), None)
+
+
+def _check_core_misroute(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
+    edit = next(op for op in effects.ops if isinstance(op, model.EditStatus))
+    core.handle([model.OpResult(edit, model.ThreadGone(edit.thread), None)], 1000.0)
+    names = [name for name, _ in log.events]
+    _eq("tg topic misrouted" in names, True)
+    _eq(names.index("tg topic misrouted") < names.index("tg topic gone"), True)
+    fields = next(f for name, f in log.events if name == "tg topic misrouted")
+    _eq(fields, {"sid": SID[:8], "thread": edit.thread})
+    _eq(model.SessionId(SID) in core.topics, False)
+
+
 def _check_state_topics(tmp: Path) -> None:
     core = core_module.Core.start(store.Saved())
     _open_session(core)
@@ -1365,6 +1392,8 @@ def main(argv: list[str]) -> int:
             ("a refused create and status settle without retrying", lambda: _check_core_refused_settles(tmp)),
             ("a phase change logs one sid-and-kind line with no text", lambda: _check_core_phase_log(tmp)),
             ("threadGone drops the topic and the next diff recreates it", lambda: _check_core_thread_gone(tmp)),
+            ("a send that lands in General counts as a gone topic", _check_misroute),
+            ("a misrouted send logs the topic and drops it", lambda: _check_core_misroute(tmp)),
             ("the opening posts once, fills once, and a cd or restart renames nothing", lambda: _check_core_opening(tmp)),
             ("state.json round-trips topics, notes, names, archived, panes", lambda: _check_state_topics(tmp)),
             ("the outbox merges by key and the newest text wins", _check_outbox_merge),

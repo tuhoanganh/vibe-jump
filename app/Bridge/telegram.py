@@ -124,11 +124,34 @@ class BotApi:
                     description = "refused"
                 return Refused(self._redact(description)), None
             result = parsed.get("result")
+            misrouted = misrouted_thread(params, result)
+            if misrouted is not None:
+                return ThreadGone(misrouted), result
             thread = result.get("message_thread_id") if isinstance(result, dict) else None
             message_id = result.get("message_id") if isinstance(result, dict) else None
             return Ok(thread, message_id), result
         except Exception:
             return NetworkDown(), None
+
+
+def misrouted_thread(params: dict, result: object) -> int | None:
+    """The topic a send asked for when Telegram returned a message outside it.
+
+    A send that carried message_thread_id N must come back as a message in topic N with
+    is_topic_message true. A message with no thread id, a different one, or no is_topic_message
+    landed somewhere else, so it counts as a gone topic even though Telegram answered 200.
+    """
+    if not isinstance(result, dict):
+        return None
+    sent_to = params.get("message_thread_id")
+    if isinstance(sent_to, bool) or not isinstance(sent_to, int):
+        return None
+    message_id = result.get("message_id")
+    if isinstance(message_id, bool) or not isinstance(message_id, int):
+        return None
+    if result.get("message_thread_id") != sent_to or result.get("is_topic_message") is not True:
+        return sent_to
+    return None
 
 
 def _int(value: object) -> int | None:

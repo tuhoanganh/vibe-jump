@@ -68,11 +68,16 @@ struct TelegramClient: Sendable {
         self.transport = transport
     }
 
-    func call(_ method: String, body: Data = Data("{}".utf8), timeout: TimeInterval? = nil) async -> TelegramResult {
+    func call(_ method: String, body: Data = Data("{}".utf8), sid: String? = nil,
+              timeout: TimeInterval? = nil) async -> TelegramResult {
         let request = Self.request(base: base, token: token, method: method, body: body, timeout: timeout ?? self.timeout)
         do {
             let (status, data) = try await transport(request)
-            return Self.guardEcho(Self.parse(status: status, body: data), token: token)
+            let parsed = Self.parseDetailed(status: status, body: data, sentTo: Self.requestedThread(body))
+            if let thread = parsed.misroutedThread, let sid {
+                AppLog.write("tg topic misrouted \(sid) thread=\(thread)")
+            }
+            return Self.guardEcho(parsed.result, token: token)
         } catch {
             return .unreachable
         }
@@ -120,24 +125,45 @@ struct TelegramClient: Sendable {
         return request
     }
 
-    static func parse(status: Int, body: Data) -> TelegramResult {
+    static func parse(status: Int, body: Data, sentTo thread: Int? = nil) -> TelegramResult {
+        parseDetailed(status: status, body: body, sentTo: thread).result
+    }
+
+    /// A send's parsed result plus the topic it asked for when Telegram put the message somewhere else.
+    struct ParsedSend: Sendable {
+        var result: TelegramResult
+        var misroutedThread: Int? = nil
+    }
+
+    /// A send that carried `message_thread_id` must come back as a message in that topic. A message
+    /// with no thread id, a different one, or no `is_topic_message` landed somewhere else, so it is
+    /// treated as a gone topic even though Telegram answered 200.
+    static func parseDetailed(status: Int, body: Data, sentTo thread: Int? = nil) -> ParsedSend {
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-            return .failed(description: "unreadable response")
+            return ParsedSend(result: .failed(description: "unreadable response"))
         }
         let description = root["description"] as? String
         if status == 429 {
             let retry = (root["parameters"] as? [String: Any])?["retry_after"] as? NSNumber
-            return .retryAfter(seconds: max(1, retry?.intValue ?? 30))
+            return ParsedSend(result: .retryAfter(seconds: max(1, retry?.intValue ?? 30)))
         }
         if root["ok"] as? Bool == true {
             let result = root["result"] as? [String: Any]
-            return .ok(TelegramReply(
-                messageId: result?["message_id"] as? Int,
-                threadId: result?["message_thread_id"] as? Int))
+            let messageId = result?["message_id"] as? Int
+            let threadId = result?["message_thread_id"] as? Int
+            if let thread, messageId != nil,
+               (threadId != thread || result?["is_topic_message"] as? Bool != true) {
+                return ParsedSend(result: .threadGone, misroutedThread: thread)
+            }
+            return ParsedSend(result: .ok(TelegramReply(messageId: messageId, threadId: threadId)))
         }
-        if description?.contains("message thread not found") == true { return .threadGone }
-        if description?.contains("message is not modified") == true { return .notModified }
-        return .failed(description: description ?? "HTTP \(status)")
+        if description?.contains("message thread not found") == true { return ParsedSend(result: .threadGone) }
+        if description?.contains("message is not modified") == true { return ParsedSend(result: .notModified) }
+        return ParsedSend(result: .failed(description: description ?? "HTTP \(status)"))
+    }
+
+    static func requestedThread(_ body: Data) -> Int? {
+        ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["message_thread_id"] as? Int
     }
 
     static func liveTransport(_ request: URLRequest) async throws -> (Int, Data) {
