@@ -123,6 +123,11 @@ if let pw = getpwuid(getuid()), let home = foreignHome(env: ProcessInfo.processI
     exit(2)
 }
 
+// Headless frame render for the Telegram avatar prototype. No NSApplication, so no window and no user state.
+if let flag = CommandLine.arguments.firstIndex(of: "--render-creature") {
+    exit(CreatureRender.runCommandLine(Array(CommandLine.arguments[(flag + 1)...])))
+}
+
 MainActor.assumeIsolated { NSApplication.shared.mainMenu = MainMenu.make() }
 
 if CommandLine.arguments.contains("--selftest") {
