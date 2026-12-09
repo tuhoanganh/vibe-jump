@@ -160,14 +160,17 @@ actor TelegramBotQueue {
     private let client: TelegramClient
     private let clock: @Sendable () -> Date
     private let sleeper: @Sendable (TimeInterval) async -> Void
+    private let log: @Sendable (String) -> Void
     private var outbox = TelegramOutbox()
     private var driver: Task<Void, Never>?
 
     init(client: TelegramClient, clock: @escaping @Sendable () -> Date = { Date() },
-         sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in await TelegramBotQueue.realSleep(seconds) }) {
+         sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in await TelegramBotQueue.realSleep(seconds) },
+         log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.client = client
         self.clock = clock
         self.sleeper = sleep
+        self.log = log
     }
 
     nonisolated func enqueue(_ op: TelegramOp) {
@@ -215,7 +218,8 @@ actor TelegramBotQueue {
         var reply: TelegramReply?
         for index in entry.from..<op.calls.count {
             let call = op.calls[index]
-            switch await client.call(call.method, body: call.body, sid: op.sid8) {
+            let sent = await client.callDetailed(call.method, body: call.body, sid: op.sid8)
+            switch sent.result {
             case .ok(let value):
                 if reply == nil { reply = value }
                 outbox.recordCall(now: clock(), statusTopic: op.statusTopic)
@@ -223,32 +227,64 @@ actor TelegramBotQueue {
                 let now = clock()
                 outbox.pause(until: now.addingTimeInterval(TimeInterval(seconds)))
                 outbox.requeue(entry, from: index, at: now, attempts: entry.attempts)
-                AppLog.write("tg \(call.method) retry-after \(seconds)")
+                log("tg \(call.method) retry-after \(seconds)")
                 return
             case .unreachable:
                 let now = clock()
                 let attempts = entry.attempts + 1
                 outbox.requeue(entry, from: index,
                                at: now.addingTimeInterval(TelegramOutbox.retryDelay(after: attempts)), attempts: attempts)
-                AppLog.write("tg \(call.method) unreachable")
+                log("tg \(call.method) unreachable")
                 return
             case .notModified:
                 outbox.succeeded(op)
                 op.onResult(.notModified)
-                AppLog.write("tg \(call.method) not-modified")
+                log("tg \(call.method) not-modified")
                 return
             case .threadGone:
+                if let misroute = sent.misroute {
+                    outbox.recordCall(now: clock(), statusTopic: op.statusTopic)
+                    deleteStray(misroute, chat: TelegramClient.requestedChat(call.body), sid8: op.sid8)
+                }
                 op.onResult(.threadGone)
-                AppLog.write("tg \(call.method) thread-gone")
+                log("tg \(call.method) thread-gone")
                 return
             case .failed(let description):
                 op.onResult(.failed(description: description))
-                AppLog.write("tg \(call.method) failed \(description)")
+                log("tg \(call.method) failed \(description)")
                 return
             }
         }
         outbox.succeeded(op)
         op.onResult(.ok(reply ?? TelegramReply()))
+    }
+
+    /// A send into a deleted topic can land in General. The bot may delete its own messages in a
+    /// supergroup without an admin right, so the stray is queued for deletion ahead of the topic's
+    /// recreate; a refusal is logged and the stray stays. The queue retries a 429 or a network failure.
+    private func deleteStray(_ misroute: TelegramClient.Misroute, chat: Int64?, sid8: String?) {
+        let id = sid8 ?? "-"
+        let message = misroute.messageId
+        guard let chat else {
+            log("tg stray delete failed \(id) reason=no-chat")
+            return
+        }
+        let log = self.log
+        let op = TelegramOp(key: "stray:\(chat):\(message)", priority: .lifecycle,
+                            calls: [.json("deleteMessage", ["chat_id": chat, "message_id": message])],
+                            dedupe: false) { result in
+            switch result {
+            case .ok, .notModified:
+                log("tg stray deleted \(id) message=\(message)")
+            case .failed(let description):
+                log("tg stray delete failed \(id) reason=\(description)")
+            case .threadGone:
+                log("tg stray delete failed \(id) reason=gone")
+            case .retryAfter, .unreachable:
+                break
+            }
+        }
+        outbox.put(op, now: clock())
     }
 
     private static func realSleep(_ seconds: TimeInterval) async {

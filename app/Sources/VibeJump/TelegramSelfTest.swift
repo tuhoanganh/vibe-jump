@@ -745,6 +745,55 @@ extension SelfTest {
         check("the driver surfaces threadGone", goneResults.take("reply-1") == [.threadGone])
         check("the driver does not retry threadGone", goneWire.seen == ["sendMessage"])
 
+        let general = #"{"ok":true,"result":{"message_id":302,"chat":{"id":-100},"text":"x"}}"#
+        let strayWire = TelegramWire()
+        strayWire.reply = { method, _ in
+            method == "deleteMessage" ? (200, Data(#"{"ok":true,"result":true}"#.utf8)) : (200, Data(general.utf8))
+        }
+        let strayLog = TopicLogRecorder()
+        let strayQueue = TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                                                 transport: { request in try strayWire.send(request) }),
+                                          clock: { clock.now() }, sleep: { seconds in clock.advance(seconds) },
+                                          log: { strayLog.append($0) })
+        let strayResults = TelegramResults()
+        await strayQueue.stageForTest(TelegramOp(
+            key: "message:1", priority: .reply,
+            calls: [.json("sendMessage", ["chat_id": -100, "message_thread_id": 92, "text": "STRAY-TEXT"])],
+            sid8: "f80bd79a", dedupe: false) { strayResults.record("message:1", $0) })
+        var straySteps = 0
+        while straySteps < 10, await strayQueue.step() == .more { straySteps += 1 }
+        check("a misrouted send still reports threadGone", strayResults.take("message:1") == [.threadGone])
+        check("a misrouted send is followed by one delete", strayWire.seen == ["sendMessage", "deleteMessage"], "\(strayWire.seen)")
+        let deleteFields = strayWire.lastRequest?.httpBody.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        check("the delete names the chat and the stray message",
+              (deleteFields["chat_id"] as? NSNumber)?.intValue == -100 && (deleteFields["message_id"] as? NSNumber)?.intValue == 302,
+              "\(deleteFields)")
+        check("the delete is logged with the message id and no text",
+              strayLog.all.contains("tg stray deleted f80bd79a message=302") && !strayLog.all.joined().contains("STRAY-TEXT"),
+              "\(strayLog.all)")
+
+        let refusedWire = TelegramWire()
+        refusedWire.reply = { method, _ in
+            method == "deleteMessage"
+                ? (400, Data(#"{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}"#.utf8))
+                : (200, Data(general.utf8))
+        }
+        let refusedLog = TopicLogRecorder()
+        let refusedQueue = TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                                                   transport: { request in try refusedWire.send(request) }),
+                                            clock: { clock.now() }, sleep: { seconds in clock.advance(seconds) },
+                                            log: { refusedLog.append($0) })
+        await refusedQueue.stageForTest(TelegramOp(
+            key: "message:2", priority: .reply,
+            calls: [.json("sendMessage", ["chat_id": -100, "message_thread_id": 92, "text": "x"])],
+            sid8: "f80bd79a", dedupe: false))
+        var refusedSteps = 0
+        while refusedSteps < 10, await refusedQueue.step() == .more { refusedSteps += 1 }
+        check("a refused delete is not retried", refusedWire.seen == ["sendMessage", "deleteMessage"], "\(refusedWire.seen)")
+        check("a refused delete is logged with its reason",
+              refusedLog.all.contains("tg stray delete failed f80bd79a reason=Bad Request: message can't be deleted"),
+              "\(refusedLog.all)")
+
         let sameWire = TelegramWire()
         sameWire.reply = { _, _ in (400, Data(#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}"#.utf8)) }
         let sameQueue = makeQueue(sameWire, clock)

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
          "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
-         "answerCallbackQuery"}
+         "answerCallbackQuery", "deleteMessage"}
 MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
 
@@ -24,6 +24,8 @@ class Handler(BaseHTTPRequestHandler):
     # landed in, so a topic op can answer TOPIC_NOT_MODIFIED or TOPIC_ID_INVALID like the real one.
     names = {}
     threads_by_message = {}
+    # Messages that landed in General and are still there, so deleteMessage can take them back out.
+    in_general = set()
 
     def mode(self):
         try:
@@ -89,6 +91,7 @@ class Handler(BaseHTTPRequestHandler):
                 message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
                            "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
                 body = {"ok": True, "result": message}
+                Handler.in_general.add(message["message_id"])
                 self.log(method, params, 200, True, body, general=True)
                 return self.send(200, body)
         if mode == "threadgone":
@@ -112,6 +115,7 @@ class Handler(BaseHTTPRequestHandler):
                 message = {"message_id": next(MESSAGE_IDS), "date": int(time.time()),
                            "chat": {"id": params.get("chat_id")}, "text": params.get("text", "")}
                 body = {"ok": True, "result": message}
+                Handler.in_general.add(message["message_id"])
                 self.log(method, params, 200, True, body, general=True)
                 return self.send(200, body)
         if mode == "notmodified":
@@ -133,6 +137,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"ok": False, "error_code": 429,
                                    "description": f"Too Many Requests: retry after {seconds}",
                                    "parameters": {"retry_after": seconds}})
+        if method == "deleteMessage":
+            if params.get("message_id") not in Handler.in_general:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400,
+                                       "description": "Bad Request: message to delete not found"})
+            Handler.in_general.discard(params.get("message_id"))
         if method == "editForumTopic":
             thread = params.get("message_thread_id")
             if Handler.names.get(thread) == params.get("name"):
@@ -204,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             entry["icon_color"] = params["icon_color"]
         if method == "getUpdates":
             entry["offset"] = params.get("offset")
-        if method in ("pinChatMessage", "editMessageText") and "message_id" in params:
+        if method in ("pinChatMessage", "editMessageText", "deleteMessage") and "message_id" in params:
             entry["message_id"] = params["message_id"]
         if method == "createForumTopic" and isinstance(result, dict):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")

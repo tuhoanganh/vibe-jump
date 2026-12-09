@@ -94,6 +94,18 @@ enum TopicOp: Equatable, Sendable {
         }
     }
 
+    /// The thread the op addresses, so a gone answer about an older thread is not applied to its replacement.
+    var threadId: Int? {
+        switch self {
+        case .rename(_, let threadId, _, _), .close(_, let threadId, _), .reopen(_, let threadId),
+             .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _),
+             .probeTopic(_, let threadId, _), .postMessage(_, let threadId, _):
+            threadId
+        case .create, .editOpening, .pinStatus:
+            nil
+        }
+    }
+
     /// A probe holds the status slot, so the diff cannot plan a status edit or post while it is in flight.
     var opKey: TopicOpKey {
         switch self {
@@ -547,6 +559,10 @@ final class TelegramBridge {
         case .notModified where op.kind != .create:
             complete(op, TelegramReply())
         case .threadGone:
+            if case .postMessage(let key, _, let post) = op {
+                hold([post], for: key)
+                log("tg message requeued \(sid8(key))")
+            }
             forget(op)
         case .failed where op.kind == .status:
             statusFailed(op)
@@ -599,9 +615,16 @@ final class TelegramBridge {
             posts = [MessagePost(parts: [line], silent: true, html: false,
                                  priority: .notice, sequence: nextSequence())]
         }
+        hold(posts, for: key)
+    }
+
+    /// Holds messages until their topic can take them. A message re-queued after its topic vanished
+    /// sorts back ahead of anything that arrived after it.
+    private func hold(_ posts: [MessagePost], for key: SessionKey) {
         guard !posts.isEmpty else { return }
-        pending[key, default: []].append(contentsOf: posts)
-        if pending[key]!.count > Self.pendingCap { pending[key]!.removeFirst() }
+        var held = (pending[key] ?? []) + posts
+        held.sort { $0.sequence < $1.sequence }
+        pending[key] = Array(held.suffix(Self.pendingCap))
     }
 
     private func nextSequence() -> Int {
@@ -684,8 +707,11 @@ final class TelegramBridge {
     /// topic can still answer 200 and put the message in General.
     private func statusFailed(_ op: TopicOp) {
         let key = op.key
-        if case .editStatus = op {
+        if case .editStatus(_, let threadId, _, _) = op {
             guard let record = map[key] else { return }
+            // An edit of a replaced topic's status says nothing about the topic that replaced it, but
+            // it held the status slot, so the new topic's status is planned now.
+            guard record.threadId == threadId else { return reconcile() }
             dispatch(.probeTopic(key, threadId: record.threadId, title: record.title))
         } else if case .postStatus(_, _, let text) = op {
             if var record = map[key] {
@@ -741,12 +767,16 @@ final class TelegramBridge {
         reconcile()
     }
 
+    /// A gone answer about an older thread says nothing about the topic that replaced it. With no
+    /// record there is nothing to drop, and reconciling would plan another create into the same failure.
     private func forget(_ op: TopicOp) {
         guard let record = map[op.key] else { return }
-        map[op.key] = nil
-        log("tg topic gone \(sid8(op.key)) thread=\(record.threadId)")
-        save()
-        threads.replace(map.ownedThreads)
+        if (op.threadId ?? record.threadId) == record.threadId {
+            map[op.key] = nil
+            log("tg topic gone \(sid8(op.key)) thread=\(record.threadId)")
+            save()
+            threads.replace(map.ownedThreads)
+        }
         reconcile()
     }
 

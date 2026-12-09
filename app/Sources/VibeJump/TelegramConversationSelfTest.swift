@@ -35,6 +35,7 @@ extension SelfTest {
         checkPromptEchoes()
         checkTelegramHookPlumbing()
         checkTelegramBridgeMessages()
+        checkTelegramMessageRequeue()
 
         let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
         check("conversation: phase changes reach the app log", !appLog.isEmpty)
@@ -349,5 +350,76 @@ extension SelfTest {
                                                post: MessagePost(parts: ["🧑 early"], silent: true, html: false,
                                                                  priority: .reply, sequence: 1)),
               "\(String(describing: afterStatus.last))")
+    }
+
+    /// A message that finds its topic deleted is not lost: it waits for the recreated topic and goes
+    /// out there after the opening and the status, ahead of anything that arrived after it.
+    private static func checkTelegramMessageRequeue() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-requeue-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "bbf2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        let event = HookEvent(sessionId: sid, cwd: "/tmp/requeue", transcriptPath: "/tmp/r.jsonl",
+                              permissionMode: nil, kind: .sessionStart(source: "startup"))
+        store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        bridge.handle(.live)
+
+        /// Answers the create, opening, status, and pin, and returns what the bridge sends after the pin.
+        func openTopic(thread: Int, firstMessage: Int, planned: [TopicOp]? = nil) -> [TopicOp] {
+            guard let create = (planned ?? recorder.take()).first(where: { $0.kind == .create }) else { return [] }
+            bridge.finish(create, .ok(TelegramReply(threadId: thread)))
+            guard let opening = recorder.take().first else { return [] }
+            bridge.finish(opening, .ok(TelegramReply(messageId: firstMessage)))
+            guard let status = recorder.take().first else { return [] }
+            bridge.finish(status, .ok(TelegramReply(messageId: firstMessage + 1)))
+            let afterStatus = recorder.take()
+            guard let pin = afterStatus.first(where: { $0.kind == .pin }) else { return afterStatus }
+            bridge.finish(pin, .ok(TelegramReply()))
+            return afterStatus.filter { $0.kind != .pin } + recorder.take()
+        }
+        _ = openTopic(thread: 55, firstMessage: 98)
+
+        bridge.handle(.telegram(.prompt(key, text: "first", raw: "first")))
+        bridge.handle(.telegram(.finished(key, text: "second")))
+        let sent = recorder.take().filter { $0.kind == .message }
+        guard sent.count == 2 else { check("requeue: the echo and the reply go out", false, "\(sent)"); return }
+        let echoPost = MessagePost(parts: ["🧑 first"], silent: true, html: false, priority: .reply, sequence: 1)
+        let replyPost = MessagePost(parts: ["second"], silent: false, html: true, priority: .reply, sequence: 2)
+
+        bridge.finish(sent[0], .threadGone)
+        check("requeue: a message that finds its topic gone drops the record", bridge.map[key] == nil)
+        check("requeue: the requeue is logged without text",
+              log.all.contains("tg message requeued bbf2544e") && !log.all.joined().contains("first"), "\(log.all)")
+        let resent = openTopic(thread: 56, firstMessage: 200)
+        check("requeue: the gone message waits for the recreated topic's opening and status",
+              resent == [.postMessage(key, threadId: 56, post: echoPost)], "\(resent)")
+
+        bridge.finish(sent[1], .threadGone)
+        check("requeue: a gone answer about the old thread keeps the recreated topic",
+              bridge.map[key]?.threadId == 56, "\(String(describing: bridge.map[key]))")
+        check("requeue: the later message goes to the recreated topic",
+              recorder.take() == [.postMessage(key, threadId: 56, post: replyPost)])
+
+        bridge.handle(.telegram(.prompt(key, text: "third", raw: "third")))
+        let third = recorder.take().filter { $0.kind == .message }
+        guard third.count == 1 else { check("requeue: two queued messages keep their order", false, "\(third)"); return }
+        bridge.finish(third[0], .threadGone)
+        bridge.handle(.telegram(.finished(key, text: "fourth")))
+        let recreating = recorder.take()
+        check("requeue: nothing is sent while the topic is being recreated",
+              recreating.allSatisfy { $0.kind != .message }, "\(recreating)")
+        let ordered = openTopic(thread: 57, firstMessage: 300, planned: recreating).compactMap { op -> Int? in
+            if case .postMessage(_, let thread, let post) = op, thread == 57 { return post.sequence }
+            return nil
+        }
+        check("requeue: the gone message goes out before the one that arrived after it", ordered == [3, 4], "\(ordered)")
     }
 }

@@ -314,6 +314,13 @@ elif op == "count-len":
 elif op == "pos":
     found = sends(int(sys.argv[3]))
     print(next((i for i, idx in enumerate(found) if rows[idx].get("message_id") == int(sys.argv[4])), -1))
+elif op == "general-left":
+    landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
+    deleted = {r.get("message_id") for r in rows if r.get("method") == "deleteMessage" and r.get("ok")}
+    print(len([m for m in landed if m not in deleted]))
+elif op == "last-general":
+    landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
+    print(landed[-1] if landed else "")
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -474,17 +481,32 @@ DELETED_SENDS="$(grep -c "\"method\":\"sendMessage\".*\"thread\":$DELETED_THREAD
 DELETED_GENERAL="$(grep -c '"general":true' "$STUBLOG")"
 DELETED_REPOSTS="$(grep -c "tg status repost 33f2544e" "$LOG2")"
 DELETED_CREATES="$(Q count createForumTopic ok)"
+ECHO6_LEN=$(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; print(len(("🧑 "+b["prompt"]).encode()))' "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json")
 print -r -- "deleted:$DELETED_THREAD" > "$MODE"
 post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
 wait_for "tg topic misrouted 33f2544e thread=$DELETED_THREAD" "$LOG2" && pass "the echo send discovers the deleted topic" || fail "the echo send discovers the deleted topic"
 wait_for "tg topic gone 33f2544e thread=$DELETED_THREAD" "$LOG2" && pass "the deleted topic is dropped" || fail "the deleted topic is dropped"
 same "the echo is the only send into the deleted thread" "$(grep -c "\"method\":\"sendMessage\".*\"thread\":$DELETED_THREAD" "$STUBLOG")" "$((DELETED_SENDS + 1))"
-same "the echo's stray General message is one" "$(grep -c '"general":true' "$STUBLOG")" "$((DELETED_GENERAL + 1))"
+DELETED_STRAY="$(Q last-general)"
+wait_for "tg stray deleted 33f2544e message=$DELETED_STRAY" "$LOG2" && pass "the echo that landed in General is deleted" || fail "the echo that landed in General is deleted"
+grep '"method":"deleteMessage"' "$STUBLOG" | grep -q "\"message_id\":$DELETED_STRAY" && pass "the delete targets the stray echo" || fail "the delete targets the stray echo"
+same "nothing is left in General" "$(Q general-left)" "0"
 same "no status re-post follows the echo send" "$(grep -c "tg status repost 33f2544e" "$LOG2")" "$DELETED_REPOSTS"
 until_more $DELETED_CREATES count createForumTopic ok && pass "the echo send recreates the topic" || fail "the echo send recreates the topic"
-: > "$MODE"
 DELETED_NEW="$(Q last-thread)"
 wait_for "tg status post 33f2544e thread=$DELETED_NEW" "$LOG2" && pass "the recreated topic gets a fresh status" || fail "the recreated topic gets a fresh status"
+has "the echo is requeued" "$LOG2" "tg message requeued 33f2544e"
+wait_sends $DELETED_NEW 3 && pass "the echo is re-sent into the recreated topic" || fail "the echo is re-sent into the recreated topic"
+until_q yes order $DELETED_NEW && pass "the recreated topic gets the opening first, then the pinned status" || fail "the recreated topic gets the opening first, then the pinned status"
+DELETED_ECHO="$(Q sends $DELETED_NEW | awk '{print $3}')"
+same "the third message in the recreated topic is the echo" "$(Q len $DELETED_ECHO)" "$ECHO6_LEN"
+same "the re-sent echo stays silent" "$(Q silent $DELETED_NEW | awk '{print $3}')" "$DELETED_ECHO"
+post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
+wait_sends $DELETED_NEW 4 && pass "the next reply follows the echo in the recreated topic" || fail "the next reply follows the echo in the recreated topic"
+same "the reply comes after the re-sent echo" "$(Q pos $DELETED_NEW "$(Q sends $DELETED_NEW | awk '{print $4}')")" "3"
+same "General stays empty after the reply" "$(Q general-left)" "0"
+same "the recreated topic holds the opening, the status, the echo once, and the reply" "$(Q sends $DELETED_NEW | wc -w | tr -d ' ')" "4"
+: > "$MODE"
 
 GONE_CREATES="$(Q count createForumTopic fail)"
 print -r -- threadgone > "$MODE"
@@ -511,6 +533,8 @@ for line in open(sys.argv[1]):
 [[ -n "$STRAY" ]] && pass "the stray General message has an id" || fail "the stray General message has an id"
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$STRAY" && fail "the stray message is not pinned" "pinned $STRAY" || pass "the stray message is not pinned"
 until_more $GENERAL_CREATES count createForumTopic ok && pass "the misrouted topic is recreated" || fail "the misrouted topic is recreated"
+wait_for "tg stray deleted 33f2544e message=$STRAY" "$LOG2" && pass "the misrouted message is deleted from General" || fail "the misrouted message is deleted from General"
+same "nothing is left in General after the misroute" "$(Q general-left)" "0"
 : > "$MODE"
 
 exec 8>&-

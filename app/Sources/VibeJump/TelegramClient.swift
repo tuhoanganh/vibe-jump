@@ -70,16 +70,23 @@ struct TelegramClient: Sendable {
 
     func call(_ method: String, body: Data = Data("{}".utf8), sid: String? = nil,
               timeout: TimeInterval? = nil) async -> TelegramResult {
+        await callDetailed(method, body: body, sid: sid, timeout: timeout).result
+    }
+
+    /// A call's result plus the message Telegram put outside the requested topic, so the caller can delete it.
+    func callDetailed(_ method: String, body: Data = Data("{}".utf8), sid: String? = nil,
+                      timeout: TimeInterval? = nil) async -> ParsedSend {
         let request = Self.request(base: base, token: token, method: method, body: body, timeout: timeout ?? self.timeout)
         do {
             let (status, data) = try await transport(request)
-            let parsed = Self.parseDetailed(status: status, body: data, sentTo: Self.requestedThread(body))
-            if let thread = parsed.misroutedThread, let sid {
-                AppLog.write("tg topic misrouted \(sid) thread=\(thread)")
+            var parsed = Self.parseDetailed(status: status, body: data, sentTo: Self.requestedThread(body))
+            if let misroute = parsed.misroute, let sid {
+                AppLog.write("tg topic misrouted \(sid) thread=\(misroute.thread)")
             }
-            return Self.guardEcho(parsed.result, token: token)
+            parsed.result = Self.guardEcho(parsed.result, token: token)
+            return parsed
         } catch {
-            return .unreachable
+            return ParsedSend(result: .unreachable)
         }
     }
 
@@ -129,10 +136,16 @@ struct TelegramClient: Sendable {
         parseDetailed(status: status, body: body, sentTo: thread).result
     }
 
-    /// A send's parsed result plus the topic it asked for when Telegram put the message somewhere else.
+    /// A message Telegram accepted for a topic but put somewhere else, usually General.
+    struct Misroute: Equatable, Sendable {
+        let thread: Int
+        let messageId: Int
+    }
+
+    /// A send's parsed result plus where Telegram put the message when it was not the requested topic.
     struct ParsedSend: Sendable {
         var result: TelegramResult
-        var misroutedThread: Int? = nil
+        var misroute: Misroute? = nil
     }
 
     /// A send that carried `message_thread_id` must come back as a message in that topic. A message
@@ -151,9 +164,9 @@ struct TelegramClient: Sendable {
             let result = root["result"] as? [String: Any]
             let messageId = result?["message_id"] as? Int
             let threadId = result?["message_thread_id"] as? Int
-            if let thread, messageId != nil,
+            if let thread, let messageId,
                (threadId != thread || result?["is_topic_message"] as? Bool != true) {
-                return ParsedSend(result: .threadGone, misroutedThread: thread)
+                return ParsedSend(result: .threadGone, misroute: Misroute(thread: thread, messageId: messageId))
             }
             return ParsedSend(result: .ok(TelegramReply(messageId: messageId, threadId: threadId)))
         }
@@ -169,6 +182,10 @@ struct TelegramClient: Sendable {
 
     static func requestedThread(_ body: Data) -> Int? {
         ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["message_thread_id"] as? Int
+    }
+
+    static func requestedChat(_ body: Data) -> Int64? {
+        (((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["chat_id"] as? NSNumber)?.int64Value
     }
 
     static func liveTransport(_ request: URLRequest) async throws -> (Int, Data) {

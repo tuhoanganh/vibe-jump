@@ -16,7 +16,7 @@ private final class TopicTransportRecorder: TopicTransport, @unchecked Sendable 
     }
 }
 
-private final class TopicLogRecorder: @unchecked Sendable {
+final class TopicLogRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
 
