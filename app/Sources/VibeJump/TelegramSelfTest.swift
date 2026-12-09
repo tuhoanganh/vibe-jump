@@ -437,6 +437,20 @@ extension SelfTest {
         let silent = await remote.removeRemoteHost(host, engine: engine)
         check("an engine with no result line keeps the row and reports its exit status",
               silent == BridgeResult(ok: false, word: "exit-3") && remote.remoteHosts.contains(host), "\(silent)")
+
+        setenv("FAKE_MODE", "uninstallfail", 1)
+        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        clearCalls()
+        _ = await remote.removeRemoteHost(host, engine: engine)
+        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        remote.forgetRemoteHost(host)
+        check("forgetting after a failed remove deletes the token and the row and runs --bridge-uninstall no second time",
+              !remote.hasToken(TelegramSettings.vmAccount(host)) && remote.remoteHosts == ["zebra@h"]
+                && TelegramSettings(defaults: remoteDefaults, secrets: remoteSecrets).remoteHosts == ["zebra@h"]
+                && engineCalls() == ["--bridge-uninstall \(host)"],
+              "\(remote.remoteHosts) \(engineCalls())")
+        remote.forgetRemoteHost(host)
+        check("forgetting a host twice changes nothing", remote.remoteHosts == ["zebra@h"])
     }
 
     private static func checkTelegramConnection() async {

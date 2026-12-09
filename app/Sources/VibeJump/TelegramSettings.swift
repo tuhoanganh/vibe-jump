@@ -74,6 +74,12 @@ final class TelegramSettings: ObservableObject {
         return result
     }
 
+    /// For a machine that stays unreachable: nothing contacts the host, so its bridge may still be running.
+    func forgetRemoteHost(_ host: String) {
+        removeToken(Self.vmAccount(host))
+        remoteHosts.removeAll { $0 == host }
+    }
+
     var chatID: Int64? {
         Int64(chatId.trimmingCharacters(in: .whitespacesAndNewlines))
     }
@@ -114,6 +120,11 @@ final class TelegramSettings: ObservableObject {
 
     func repin(_ username: String) { pins[username] = nil }
 
+    func pinState(_ username: String) -> TelegramPinState {
+        if usernamesOff { return .paused }
+        return pins[username].map(TelegramPinState.pinned) ?? .waiting
+    }
+
     private func savePins() {
         guard !usernamesOff, let pinsFile else { return }
         do { try TelegramPinFile.save(pins, to: pinsFile) } catch { AppLog.write("tg pins write failed") }
@@ -152,6 +163,20 @@ final class TelegramSettings: ObservableObject {
     func removeToken(_ account: String) -> Bool {
         objectWillChange.send()
         return secrets.delete(account)
+    }
+}
+
+enum TelegramPinState: Equatable {
+    case pinned(Int64)
+    case waiting
+    case paused
+
+    var caption: String? {
+        switch self {
+        case .pinned: nil
+        case .waiting: "waiting for a message"
+        case .paused: "paused until username links are forgotten"
+        }
     }
 }
 
@@ -262,14 +287,12 @@ enum TelegramCheckCommand {
             ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
-        guard let token = piped.isEmpty ? settings.token(account) : piped else {
-            print("No bot token saved for \(host ?? "This Machine").")
+        let candidate = piped.isEmpty ? settings.token(account) : piped
+        if let gap = settings.gap(token: candidate) {
+            print(gap.warning)
             return 2
         }
-        guard let chatId = settings.chatID else {
-            print("No group chat id saved.")
-            return 2
-        }
+        guard let token = candidate, let chatId = settings.chatID else { return 2 }
         guard let base = TelegramAPI.baseURL(setting: nil) else {
             print("The Bot API base URL is invalid.")
             return 2

@@ -200,7 +200,12 @@ extension SelfTest {
         settings.pin(TelegramPin(username: "tuhoang0", userId: 42))
         check("while usernames are off a pin is neither kept nor saved",
               settings.pins.isEmpty && !FileManager.default.fileExists(atPath: file.path))
+        check("while usernames are off an @username row says it is paused, not waiting",
+              settings.pinState("tuhoang0") == .paused
+                && settings.pinState("tuhoang0").caption == "paused until username links are forgotten")
         settings.forgetUsernameLinks()
+        check("after Forget an @username row waits for its first message again",
+              settings.pinState("tuhoang0") == .waiting && settings.pinState("tuhoang0").caption == "waiting for a message")
         check("Forget deletes the .bad copy and re-enables usernames",
               !FileManager.default.fileExists(atPath: bad.path) && !settings.usernamesOff)
         check("after Forget the next username sender pins again",
