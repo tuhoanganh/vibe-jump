@@ -29,6 +29,7 @@ from model import Allowlist, Config, SessionId, StatusMeta
 
 BRIDGE_DIR = Path("~/.config/vibe-jump/bridge").expanduser()
 BAD_STATE_NAME = "state.bad.json"
+BAD_STATE_MARKER = b"state.json was unreadable and its bytes could not be copied\n"
 DEFAULT_API_BASE = "https://api.telegram.org"
 DEFAULT_ICON_COLOR = 9367192
 TOKEN_RE = re.compile(r"^[0-9]{5,20}:[A-Za-z0-9_-]{20,}$")
@@ -259,6 +260,7 @@ class StateLoad(NamedTuple):
     saved: Saved
     usernames: bool
     unreadable: bool
+    bad_copy: bool
 
 
 def bind_bot(saved: Saved, bot_id: int, log=None) -> bool:
@@ -274,24 +276,50 @@ def bind_bot(saved: Saved, bot_id: int, log=None) -> bool:
     return discarded
 
 
+def _write_bad(bad: Path, data: bytes) -> bool:
+    try:
+        bad.write_bytes(data)
+    except OSError:
+        return False
+    try:
+        os.chmod(bad, 0o600)
+    except OSError:
+        pass
+    return True
+
+
+def _set_aside_unreadable(path: Path, bad: Path) -> bool:
+    """Make state.bad.json exist so the next run still turns usernames off. A rename is atomic; a
+    filesystem that denies it falls back to copying the bytes, then to a marker naming the reason."""
+    try:
+        os.replace(path, bad)
+        return True
+    except OSError:
+        pass
+    try:
+        data = path.read_bytes()
+    except OSError:
+        data = None
+    if data is not None and _write_bad(bad, data):
+        return True
+    return _write_bad(bad, BAD_STATE_MARKER) or bad.exists()
+
+
 def load_state_or_set_aside(path: Path) -> StateLoad:
     """A missing file is a first run. An unreadable file is renamed to state.bad.json; while that
-    copy exists usernames stay off, so a later save cannot hide the problem or re-pin a username."""
+    copy exists usernames stay off, so a later save cannot hide the problem or re-pin a username.
+    If the rename is denied, a byte copy or a marker stands in, so the copy still exists."""
     path = Path(path)
     bad = path.with_name(BAD_STATE_NAME)
     if bad.exists():
         try:
-            return StateLoad(load_state(path), False, False)
+            return StateLoad(load_state(path), False, False, True)
         except StateError:
-            return StateLoad(Saved(), False, False)
+            return StateLoad(Saved(), False, False, True)
     try:
-        return StateLoad(load_state(path), True, False)
+        return StateLoad(load_state(path), True, False, False)
     except StateError:
-        try:
-            os.replace(path, bad)
-        except OSError:
-            pass
-        return StateLoad(Saved(), False, True)
+        return StateLoad(Saved(), False, True, _set_aside_unreadable(path, bad))
 
 
 def _ordered(mapping: dict) -> dict:
