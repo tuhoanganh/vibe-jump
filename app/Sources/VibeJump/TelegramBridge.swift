@@ -49,7 +49,7 @@ struct TopicView: Equatable, Sendable {
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin, opening, probe
+    case create, close, reopen, rename, status, pin, opening, probe, message
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -68,13 +68,14 @@ enum TopicOp: Equatable, Sendable {
     case editStatus(SessionKey, threadId: Int, messageId: Int, text: String)
     case pinStatus(SessionKey, messageId: Int)
     case probeTopic(SessionKey, threadId: Int, title: String)
+    case postMessage(SessionKey, threadId: Int, post: MessagePost)
 
     var key: SessionKey {
         switch self {
         case .create(let key, _, _, _), .rename(let key, _, _, _), .close(let key, _, _), .reopen(let key, _),
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
-             .probeTopic(let key, _, _):
+             .probeTopic(let key, _, _), .postMessage(let key, _, _):
             key
         }
     }
@@ -89,6 +90,7 @@ enum TopicOp: Equatable, Sendable {
         case .postStatus, .editStatus: .status
         case .pinStatus: .pin
         case .probeTopic: .probe
+        case .postMessage: .message
         }
     }
 
@@ -106,6 +108,8 @@ enum TopicOp: Equatable, Sendable {
             "status:\(key.host):\(key.sessionId)"
         case .pinStatus(_, let messageId):
             "statuspin:\(messageId)"
+        case .postMessage(_, _, let post):
+            "message:\(key.host):\(key.sessionId):\(post.sequence)"
         case .create, .rename, .close, .reopen, .postOpening, .editOpening:
             "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
         }
@@ -115,6 +119,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
         case .postOpening, .editOpening: .notice
+        case .postMessage(_, _, let post): post.priority
         case .create, .rename, .close, .reopen: .lifecycle
         }
     }
@@ -122,7 +127,8 @@ enum TopicOp: Equatable, Sendable {
     var statusFloorThread: Int? {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
-        case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic: nil
+        case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
+             .postMessage: nil
         }
     }
 
@@ -130,7 +136,7 @@ enum TopicOp: Equatable, Sendable {
     var dedupe: Bool {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: true
-        case .create, .rename, .close, .reopen, .postOpening, .editOpening: false
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage: false
         }
     }
 
@@ -165,6 +171,13 @@ enum TopicOp: Equatable, Sendable {
                                              "disable_notification": true])]
         case .probeTopic(_, let threadId, let title):
             return [.json("editForumTopic", ["chat_id": chatId, "message_thread_id": threadId, "name": title])]
+        case .postMessage(_, let threadId, let post):
+            return post.parts.map { text in
+                var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": text]
+                if post.silent { fields["disable_notification"] = true }
+                if post.html { fields["parse_mode"] = "HTML" }
+                return .json("sendMessage", fields)
+            }
         }
     }
 
@@ -173,6 +186,17 @@ enum TopicOp: Equatable, Sendable {
                    statusTopic: statusFloorThread, sid8: String(key.sessionId.prefix(8)),
                    dedupe: dedupe, onResult: onResult)
     }
+}
+
+/// A conversation message into a topic. Reply parts are HTML and go in one op so their order holds;
+/// an echo or one-liner is a single plain part.
+struct MessagePost: Equatable, Sendable {
+    let parts: [String]
+    let silent: Bool
+    let html: Bool
+    let priority: TelegramPriority
+    /// Orders messages within a session: the echo enqueued before a reply sorts ahead of it.
+    let sequence: Int
 }
 
 /// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
@@ -442,6 +466,13 @@ final class TelegramBridge {
     private var ended: Set<SessionKey> = []
     private var statusReposted: Set<SessionKey> = []
     private var running = false
+    /// Conversation messages that arrived before their topic could take them.
+    private var pending: [SessionKey: [MessagePost]] = [:]
+    private var messageSequence = 0
+    private var echoes = PromptEchoes()
+    private static let pendingCap = 8
+    /// An op cannot exceed the per-window budget, so a reply longer than this many parts goes in several ops.
+    private static let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
 
     init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.macIconColor,
          threads: TopicThreads = TopicThreads(), isEnabled: @escaping @MainActor () -> Bool,
@@ -475,6 +506,8 @@ final class TelegramBridge {
             for (key, live) in store.live.records where key.host == SessionKey.local && !live.phase.isEnded {
                 ended.remove(key)
             }
+        case .telegram(let hook):
+            receive(hook)
         case .archived, .names, .renamed, .archiveChanged:
             break
         }
@@ -486,6 +519,12 @@ final class TelegramBridge {
         for op in TopicPlan.diff(views: views(), map: map, inflight: inflight, iconColor: iconColor) {
             dispatch(op)
         }
+        flush()
+    }
+
+    /// Phase 4 records the text it delivers, so the prompt echo it causes is not posted back.
+    func rememberPrompt(_ text: String, for key: SessionKey, at now: Date? = nil) {
+        echoes.remember(text, for: key, at: now ?? clock())
     }
 
     func finish(_ op: TopicOp, _ result: TelegramResult) {
@@ -513,8 +552,78 @@ final class TelegramBridge {
             statusFailed(op)
         case .failed where op.kind == .opening:
             openingFailed(op)
+        case .failed where op.kind == .message:
+            log("tg message failed \(sid8(op.key))")
         default:
             break
+        }
+    }
+
+    /// Turns a hook event into the message to post. Text is never written to the log, only counted.
+    private func receive(_ hook: TelegramHook) {
+        guard isEnabled() else { return }
+        let key = hook.key
+        var posts: [MessagePost] = []
+        switch hook {
+        case .finished(_, let text):
+            let parts = TelegramHTML.parts(text)
+            for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
+                let chunk = Array(parts[start..<min(start + Self.partsPerOp, parts.count)])
+                posts.append(MessagePost(parts: chunk, silent: false, html: true,
+                                         priority: .reply, sequence: nextSequence()))
+            }
+        case .prompt(_, let text, let raw):
+            guard !echoes.matches(raw, for: key, at: clock()) else {
+                log("tg echo skipped \(sid8(key))")
+                return
+            }
+            // The echo shares the reply priority so a reply enqueued later cannot overtake it.
+            posts = [MessagePost(parts: ["🧑 " + text], silent: true, html: false,
+                                 priority: .reply, sequence: nextSequence())]
+        case .notification(_, let type):
+            let line: String?
+            switch type {
+            case "idle_prompt": line = "⏳ Waiting for your input"
+            case "permission_prompt": line = "🔐 Waiting for permission"
+            default: line = nil
+            }
+            if let line {
+                posts = [MessagePost(parts: [line], silent: false, html: false,
+                                     priority: .notice, sequence: nextSequence())]
+            }
+        case .failure(_, let kind):
+            posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false,
+                                 priority: .notice, sequence: nextSequence())]
+        case .compacting(_, let started):
+            let line = started ? "🗜 Compacting the conversation" : "✅ Compaction finished"
+            posts = [MessagePost(parts: [line], silent: true, html: false,
+                                 priority: .notice, sequence: nextSequence())]
+        }
+        guard !posts.isEmpty else { return }
+        pending[key, default: []].append(contentsOf: posts)
+        if pending[key]!.count > Self.pendingCap { pending[key]!.removeFirst() }
+    }
+
+    private func nextSequence() -> Int {
+        messageSequence += 1
+        return messageSequence
+    }
+
+    /// Sends queued conversation messages once their topic can take them: created, opened, and past the
+    /// opening and pinned status, so the topic's first two messages stay the opening and the status.
+    private func flush() {
+        for key in pending.keys.sorted(by: { ($0.host, $0.sessionId) < ($1.host, $1.sessionId) }) {
+            guard let record = map[key] else { continue }
+            guard record.state.isOpen else {
+                pending.removeValue(forKey: key)
+                log("tg message skipped \(sid8(key)) closed")
+                continue
+            }
+            guard record.opening != .owed, record.statusMessageId != nil else { continue }
+            let posts = pending.removeValue(forKey: key) ?? []
+            for post in posts {
+                dispatch(.postMessage(key, threadId: record.threadId, post: post))
+            }
         }
     }
 
@@ -553,7 +662,7 @@ final class TelegramBridge {
         guard apply(op, reply) else { return }
         if let line = line(for: op) { log(line) }
         switch op {
-        case .editStatus, .postOpening, .editOpening:
+        case .editStatus, .postOpening, .editOpening, .postMessage:
             reconcile()
             return
         default:
@@ -680,7 +789,7 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus, .probeTopic:
+        case .pinStatus, .probeTopic, .postMessage:
             return true
         }
         return true
@@ -705,6 +814,8 @@ final class TelegramBridge {
             return "tg status post \(id) thread=\(threadId) message=\(map[op.key]?.statusMessageId ?? 0)"
         case .editStatus, .pinStatus, .probeTopic:
             return nil
+        case .postMessage(_, let threadId, let post):
+            return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"
         }
     }
 

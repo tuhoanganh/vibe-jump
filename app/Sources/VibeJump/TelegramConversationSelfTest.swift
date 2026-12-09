@@ -1,0 +1,353 @@
+import Combine
+import Foundation
+
+private final class ConversationTransport: TopicTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [TopicOp] = []
+
+    func send(_ op: TopicOp, completion: @escaping @Sendable (TelegramResult) -> Void) {
+        lock.withLock { recorded.append(op) }
+    }
+
+    func take() -> [TopicOp] { lock.withLock { defer { recorded = [] }; return recorded } }
+}
+
+private final class ConversationLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func append(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+}
+
+extension SelfTest {
+    static func checkTelegramConversation() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-conversation-log-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let logPath = dir.appendingPathComponent("vibe-jump.log").path
+        let previous = getenv("VIBE_JUMP_LOG").map { String(cString: $0) }
+        setenv("VIBE_JUMP_LOG", logPath, 1)
+        defer {
+            if let previous { setenv("VIBE_JUMP_LOG", previous, 1) } else { unsetenv("VIBE_JUMP_LOG") }
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        checkPromptEchoes()
+        checkTelegramHookPlumbing()
+        checkTelegramBridgeMessages()
+
+        let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+        check("conversation: phase changes reach the app log", !appLog.isEmpty)
+        check("conversation: no prompt or reply text reaches the app log",
+              !appLog.contains("PONG-A") && !appLog.contains("hello") && !appLog.contains("Paragraph"),
+              "\(appLog.suffix(200))")
+    }
+
+    private static func checkPromptEchoes() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "echo-a")
+        let other = SessionKey(host: SessionKey.local, sessionId: "echo-b")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var echoes = PromptEchoes()
+
+        check("echo: an empty set matches nothing", !echoes.matches("hello world", for: key, at: now))
+        echoes.remember("hello world", for: key, at: now)
+        check("echo: the exact prompt is skipped", echoes.matches("hello world", for: key, at: now))
+        check("echo: surrounding whitespace still matches", echoes.matches("  hello world\n", for: key, at: now))
+        check("echo: a prompt containing the pasted text is skipped",
+              echoes.matches("please run: hello world", for: key, at: now))
+        check("echo: the paste wrapper and leading newlines are stripped",
+              echoes.matches("\n\n<pasted_content id=\"7b2c\">\nhello world\n</pasted_content>", for: key, at: now))
+        check("echo: a wrapper keeps a multi-line paste match",
+              PromptEchoes.unwrapped("\n\n<pasted_content id=\"1\">\none\ntwo\n</pasted_content>")
+                .contains("one\ntwo"))
+        check("echo: another session is not skipped", !echoes.matches("hello world", for: other, at: now))
+        check("echo: a different prompt is not skipped", !echoes.matches("hello there", for: key, at: now))
+        check("echo: a match just under the expiry holds",
+              echoes.matches("hello world", for: key, at: now.addingTimeInterval(119)))
+        check("echo: the match expires after 120 s",
+              !echoes.matches("hello world", for: key, at: now.addingTimeInterval(121)))
+        echoes.remember("fresh", for: key, at: now.addingTimeInterval(200))
+        check("echo: remembering prunes the expired entry",
+              !echoes.matches("hello world", for: key, at: now.addingTimeInterval(200)))
+        check("echo: the pruned set keeps the new entry", echoes.matches("fresh", for: key, at: now.addingTimeInterval(200)))
+    }
+
+    private static func checkTelegramHookPlumbing() {
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let sid = "66f2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var hooks: [TelegramHook] = []
+        let sink = store.changeFeed.sink { change in
+            if case .telegram(let hook) = change { hooks.append(hook) }
+        }
+        defer { sink.cancel() }
+
+        func feed(_ kind: HookEventKind, agent: AgentOrigin? = nil,
+                  background: BackgroundTasks? = nil, session: String = sid,
+                  host: String? = nil, pane: String? = nil) {
+            let event = HookEvent(sessionId: session, cwd: "/tmp/conversation", transcriptPath: "/tmp/x.jsonl",
+                                  permissionMode: nil, agent: agent, backgroundTasks: background, kind: kind)
+            let source = host.map { HookSource(pane: pane, host: $0) } ?? HookSource(iterm: "test")
+            store.apply(HookRequest(source: source, event: event, receivedAt: now))
+        }
+
+        feed(.sessionStart(source: "startup"))
+        check("plumbing: a SessionStart posts no conversation message", hooks.isEmpty)
+
+        feed(.userPromptSubmit(prompt: "<system-reminder>injected</system-reminder>"))
+        check("plumbing: a system-injected prompt is skipped", hooks.isEmpty)
+
+        feed(.userPromptSubmit(prompt: "hello"))
+        check("plumbing: a user prompt carries the card text and the raw payload",
+              hooks == [.prompt(key, text: "hello", raw: "hello")], "\(hooks)")
+        hooks = []
+
+        feed(.userPromptSubmit(prompt: "<command-name>/clear</command-name>"))
+        check("plumbing: a slash command echoes what the card shows",
+              hooks == [.prompt(key, text: "/clear", raw: "<command-name>/clear</command-name>")], "\(hooks)")
+        hooks = []
+
+        feed(.stop(lastAssistantMessage: "Done."))
+        check("plumbing: a real Finished carries the Stop message", hooks == [.finished(key, text: "Done.")], "\(hooks)")
+        hooks = []
+
+        feed(.stop(lastAssistantMessage: "Done."))
+        check("plumbing: a repeated Stop at done posts nothing", hooks.isEmpty)
+
+        feed(.notification(message: "Claude is waiting", type: "idle_prompt"))
+        check("plumbing: an idle notification is carried",
+              hooks == [.notification(key, type: "idle_prompt")], "\(hooks)")
+        hooks = []
+
+        feed(.stopFailure(error: "rate_limit"))
+        check("plumbing: a StopFailure carries the kind, not the text",
+              hooks == [.failure(key, kind: "rate_limit")], "\(hooks)")
+        hooks = []
+
+        let compactSession = "77f2544e-fb61-4cc9-811d-6f6f217ab16b"
+        feed(.preCompact(trigger: "manual"), session: compactSession)
+        check("plumbing: compaction start is carried",
+              hooks == [.compacting(SessionKey(host: SessionKey.local, sessionId: compactSession), started: true)],
+              "\(hooks)")
+        hooks = []
+        feed(.preCompact(trigger: "manual"), session: compactSession)
+        check("plumbing: a doubled compaction start posts nothing", hooks.isEmpty)
+        feed(.postCompact(trigger: "manual"), session: compactSession)
+        check("plumbing: compaction end is carried",
+              hooks == [.compacting(SessionKey(host: SessionKey.local, sessionId: compactSession), started: false)],
+              "\(hooks)")
+        hooks = []
+        feed(.postCompact(trigger: "manual"), session: compactSession)
+        check("plumbing: a doubled compaction end posts nothing", hooks.isEmpty)
+
+        feed(.userPromptSubmit(prompt: "remote"), session: "vm-session", host: "10.98.99.100", pane: "%3")
+        check("plumbing: a VM session is the VM bridge's to post", hooks.isEmpty)
+
+        feed(.userPromptSubmit(prompt: "sub"), agent: AgentOrigin(id: "a1", type: "Explore"))
+        check("plumbing: a subagent event posts nothing", hooks.isEmpty)
+
+        let bgSession = "88f2544e-fb61-4cc9-811d-6f6f217ab16b"
+        feed(.userPromptSubmit(prompt: "start work"), session: bgSession)
+        hooks = []
+        feed(.stop(lastAssistantMessage: "partial"),
+             background: BackgroundTasks(agents: [], jobs: ["job1"]), session: bgSession)
+        check("plumbing: a Stop while a background job runs is not a Finished", hooks.isEmpty)
+    }
+
+    private static func checkTelegramBridgeMessages() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-conversation-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+
+        let sid = "99f2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        func hook(_ kind: HookEventKind) {
+            let event = HookEvent(sessionId: sid, cwd: "/tmp/conversation", transcriptPath: "/tmp/x.jsonl",
+                                  permissionMode: nil, kind: kind)
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        }
+        hook(.sessionStart(source: "startup"))
+        bridge.handle(.live)
+        let create = recorder.take().first
+        guard let create else { check("messages: the topic is created", false); return }
+        bridge.finish(create, .ok(TelegramReply(threadId: 55)))
+        let opening = recorder.take().first
+        guard let opening else { check("messages: the opening is posted", false); return }
+        bridge.finish(opening, .ok(TelegramReply(messageId: 98)))
+        let status = recorder.take().first
+        guard let status else { check("messages: the status is posted", false); return }
+        bridge.finish(status, .ok(TelegramReply(messageId: 99)))
+        let pin = recorder.take().first
+        guard let pin else { check("messages: the status is pinned", false); return }
+        bridge.finish(pin, .ok(TelegramReply()))
+        check("messages: the topic rests with nothing queued", recorder.take().isEmpty)
+
+        // Echo before reply, both at reply priority so a status edit cannot overtake them.
+        bridge.handle(.telegram(.prompt(key, text: "hello", raw: "hello")))
+        let echoOp = recorder.take().first
+        check("messages: a prompt posts one silent echo",
+              echoOp == .postMessage(key, threadId: 55,
+                                     post: MessagePost(parts: ["🧑 hello"], silent: true, html: false,
+                                                       priority: .reply, sequence: 1)),
+              "\(String(describing: echoOp))")
+        let echoCalls = echoOp?.calls(chatId: -100) ?? []
+        let echoFields = echoCalls.first.flatMap { (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] } ?? [:]
+        check("messages: the echo carries the prompt, silent, plain",
+              echoFields["text"] as? String == "🧑 hello"
+                && echoFields["disable_notification"] as? Bool == true
+                && echoFields["parse_mode"] == nil
+                && (echoFields["message_thread_id"] as? NSNumber)?.intValue == 55,
+              "\(echoFields)")
+        if let echoOp { bridge.finish(echoOp, .ok(TelegramReply(messageId: 101))) }
+        check("messages: the echo is logged without its text",
+              log.all.contains("tg message post 99f2544e thread=55 parts=1 silent")
+                && !log.all.joined().contains("hello"), "\(log.all)")
+
+        bridge.handle(.telegram(.finished(key, text: "**PONG-A**")))
+        let replyOp = recorder.take().first
+        check("messages: a Finished posts one sounding HTML reply",
+              replyOp == .postMessage(key, threadId: 55,
+                                      post: MessagePost(parts: ["<b>PONG-A</b>"], silent: false, html: true,
+                                                        priority: .reply, sequence: 2)),
+              "\(String(describing: replyOp))")
+        let replyCalls = replyOp?.calls(chatId: -100) ?? []
+        let replyFields = replyCalls.first.flatMap { (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] } ?? [:]
+        check("messages: the reply is HTML with no silent flag",
+              replyFields["parse_mode"] as? String == "HTML"
+                && replyFields["disable_notification"] == nil
+                && replyFields["text"] as? String == "<b>PONG-A</b>", "\(replyFields)")
+        if let replyOp { bridge.finish(replyOp, .ok(TelegramReply(messageId: 102))) }
+        check("messages: the reply is logged without its text",
+              log.all.contains("tg message post 99f2544e thread=55 parts=1") && !log.all.joined().contains("PONG-A"),
+              "\(log.all)")
+
+        // A long reply is one op whose calls keep the parts in order.
+        let long = (1...3).map { "Paragraph \($0): " + String(repeating: "word ", count: 900) }.joined(separator: "\n\n")
+        let parts = TelegramHTML.parts(long)
+        check("messages: a long reply splits into several parts", parts.count >= 2, "\(parts.count)")
+        bridge.handle(.telegram(.finished(key, text: long)))
+        let longOp = recorder.take().first
+        let longCalls = longOp?.calls(chatId: -100) ?? []
+        let longTexts = longCalls.compactMap {
+            ((try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any])?["text"] as? String
+        }
+        check("messages: the parts are sent in order in one op",
+              longTexts == parts && longOp?.queuePriority == .reply, "\(longTexts.count) calls")
+        if let longOp { bridge.finish(longOp, .ok(TelegramReply())) }
+
+        // The queue itself keeps the echo ahead of the reply and both ahead of a status edit.
+        var box = TelegramOutbox()
+        let echoPost = MessagePost(parts: ["🧑 hello"], silent: true, html: false, priority: .reply, sequence: 1)
+        let replyPost = MessagePost(parts: ["<b>PONG-A</b>"], silent: false, html: true, priority: .reply, sequence: 2)
+        let queueEcho = TopicOp.postMessage(key, threadId: 55, post: echoPost).telegramOp(chatId: -100) { _ in }
+        let queueReply = TopicOp.postMessage(key, threadId: 55, post: replyPost).telegramOp(chatId: -100) { _ in }
+        let queueStatus = TopicOp.postStatus(key, threadId: 55, text: "done").telegramOp(chatId: -100) { _ in }
+        box.put(queueEcho, now: now)
+        box.put(queueReply, now: now)
+        box.put(queueStatus, now: now)
+        var order: [String] = []
+        var at = now
+        for _ in 0..<3 {
+            guard case .send(let entry) = box.next(now: at) else { break }
+            order.append(entry.op.key)
+            for _ in entry.from..<entry.op.calls.count { box.recordCall(now: at, statusTopic: entry.op.statusTopic) }
+            box.succeeded(entry.op)
+            at = at.addingTimeInterval(1.1)
+        }
+        check("messages: the queue sends the echo, then the reply, then the status",
+              order == [queueEcho.key, queueReply.key, queueStatus.key], "\(order)")
+
+        // One-liners.
+        bridge.handle(.telegram(.notification(key, type: "idle_prompt")))
+        let idle = recorder.take().first
+        check("messages: an idle notification is one sounding line",
+              idle == .postMessage(key, threadId: 55,
+                                   post: MessagePost(parts: ["⏳ Waiting for your input"], silent: false, html: false,
+                                                     priority: .notice, sequence: 4)),
+              "\(String(describing: idle))")
+        if let idle { bridge.finish(idle, .ok(TelegramReply())) }
+
+        bridge.handle(.telegram(.failure(key, kind: "rate_limit")))
+        let failure = recorder.take().first
+        check("messages: a failure is one sounding line with the kind only",
+              failure == .postMessage(key, threadId: 55,
+                                      post: MessagePost(parts: ["⚠️ Error: rate_limit"], silent: false, html: false,
+                                                        priority: .notice, sequence: 5)),
+              "\(String(describing: failure))")
+        if let failure { bridge.finish(failure, .ok(TelegramReply())) }
+
+        bridge.handle(.telegram(.compacting(key, started: true)))
+        let started = recorder.take().first
+        check("messages: compaction start is silent",
+              started == .postMessage(key, threadId: 55,
+                                      post: MessagePost(parts: ["🗜 Compacting the conversation"], silent: true,
+                                                        html: false, priority: .notice, sequence: 6)),
+              "\(String(describing: started))")
+        if let started { bridge.finish(started, .ok(TelegramReply())) }
+
+        bridge.handle(.telegram(.compacting(key, started: false)))
+        let ended = recorder.take().first
+        check("messages: compaction end is silent",
+              ended == .postMessage(key, threadId: 55,
+                                    post: MessagePost(parts: ["✅ Compaction finished"], silent: true,
+                                                      html: false, priority: .notice, sequence: 7)),
+              "\(String(describing: ended))")
+        if let ended { bridge.finish(ended, .ok(TelegramReply())) }
+
+        check("messages: no reply or prompt text reaches the log",
+              !log.all.joined().contains("PONG-A") && !log.all.joined().contains("hello")
+                && !log.all.joined().contains("Paragraph"), "\(log.all)")
+
+        // The echo-skip set drops the prompt the bridge itself delivered.
+        bridge.rememberPrompt("hello", for: key, at: now)
+        bridge.handle(.telegram(.prompt(key, text: "hello", raw: "hello")))
+        check("messages: a delivered prompt is not echoed", recorder.take().isEmpty)
+        check("messages: the skipped echo is logged", log.all.last == "tg echo skipped 99f2544e", "\(log.all)")
+
+        // A message that arrives before the topic exists waits for the opening and the status.
+        let earlyDir = dir.appendingPathComponent("early")
+        let earlyRecorder = ConversationTransport()
+        let earlyLog = ConversationLog()
+        let earlyStore = SessionStore(engine: Engine(path: "/nonexistent"))
+        let early = TelegramBridge(store: earlyStore, supportDir: earlyDir, isEnabled: { true },
+                                   transport: earlyRecorder, clock: { now }, log: { earlyLog.append($0) })
+        early.start()
+        let earlySid = "aaf2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let earlyKey = SessionKey(host: SessionKey.local, sessionId: earlySid)
+        early.handle(.telegram(.prompt(earlyKey, text: "early", raw: "early")))
+        check("messages: a prompt with no topic yet waits", earlyRecorder.take().isEmpty)
+        let earlyEvent = HookEvent(sessionId: earlySid, cwd: "/tmp/early", transcriptPath: "/tmp/e.jsonl",
+                                   permissionMode: nil, kind: .sessionStart(source: "startup"))
+        earlyStore.apply(HookRequest(source: HookSource(iterm: "test"), event: earlyEvent, receivedAt: now))
+        early.handle(.live)
+        let earlyCreate = earlyRecorder.take().first
+        guard let earlyCreate else { check("messages: the early topic is created", false); return }
+        early.finish(earlyCreate, .ok(TelegramReply(threadId: 77)))
+        let earlyOpening = earlyRecorder.take().first
+        check("messages: the held prompt waits for the opening",
+              earlyOpening?.kind == .opening, "\(String(describing: earlyOpening))")
+        guard let earlyOpening else { return }
+        early.finish(earlyOpening, .ok(TelegramReply(messageId: 201)))
+        let earlyStatus = earlyRecorder.take().first
+        check("messages: the opening is followed by the status",
+              earlyStatus?.kind == .status, "\(String(describing: earlyStatus))")
+        guard let earlyStatus else { return }
+        early.finish(earlyStatus, .ok(TelegramReply(messageId: 202)))
+        let afterStatus = earlyRecorder.take()
+        check("messages: the pin comes before the held prompt",
+              afterStatus.map(\.kind) == [.pin, .message], "\(afterStatus.map(\.kind))")
+        check("messages: the held prompt flushes after the status is pinned",
+              afterStatus.last == .postMessage(earlyKey, threadId: 77,
+                                               post: MessagePost(parts: ["🧑 early"], silent: true, html: false,
+                                                                 priority: .reply, sequence: 1)),
+              "\(String(describing: afterStatus.last))")
+    }
+}

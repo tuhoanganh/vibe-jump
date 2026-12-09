@@ -41,6 +41,26 @@ struct CardAsk: Equatable {
     let sending: PermissionAnswer?
 }
 
+/// The hook payload a conversation message needs. The text lives only in memory: it is never logged or persisted.
+enum TelegramHook: Equatable, Sendable {
+    /// A real Finished, carrying the Stop hook's `last_assistant_message`.
+    case finished(SessionKey, text: String)
+    /// A user turn reached the session, with what the card shows and the raw payload for the echo match.
+    case prompt(SessionKey, text: String, raw: String)
+    case notification(SessionKey, type: String)
+    /// The error kind only, never the hook's error text.
+    case failure(SessionKey, kind: String)
+    case compacting(SessionKey, started: Bool)
+
+    var key: SessionKey {
+        switch self {
+        case .finished(let key, _), .prompt(let key, _, _), .notification(let key, _),
+             .failure(let key, _), .compacting(let key, _):
+            key
+        }
+    }
+}
+
 enum SessionChange: Equatable, Sendable {
     case live
     case archived
@@ -49,6 +69,8 @@ enum SessionChange: Equatable, Sendable {
     /// A panel rename committed for a VM session, carrying the display name the topic title's name part resolves to.
     case renamed(SessionKey, name: String)
     case archiveChanged(SessionKey, archived: Bool)
+    /// A hook event the Telegram bridge turns into a reply, an echo, or a one-liner.
+    case telegram(TelegramHook)
 }
 
 struct ScrollRequest: Equatable {
@@ -183,7 +205,32 @@ final class SessionStore: ObservableObject {
             if change.finishes { onAttention(.raised(.finished, change.key)) }
             if change.new.isFailed, !change.old.isFailed { onAttention(.raised(.failed, change.key)) }
         }
+        if let hook = telegramHook(key, request, change) { changeFeed.send(.telegram(hook)) }
         changeFeed.send(.live)
+    }
+
+    /// Only this Mac's sessions reach the Mac bot. A VM session is the VM bridge's to post.
+    private func telegramHook(_ key: SessionKey, _ request: HookRequest, _ change: PhaseChange?) -> TelegramHook? {
+        guard key.host == SessionKey.local, request.event.agent == nil else { return nil }
+        switch request.event.kind {
+        case .stop(let message):
+            guard change?.finishes == true, let message,
+                  !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return .finished(key, text: message)
+        case .userPromptSubmit(let prompt):
+            guard let shown = PromptText.display(prompt) else { return nil }
+            return .prompt(key, text: shown, raw: prompt)
+        case .notification(_, let type):
+            return .notification(key, type: type)
+        case .stopFailure(let error):
+            return .failure(key, kind: error ?? "unknown")
+        case .preCompact where change != nil:
+            return .compacting(key, started: true)
+        case .postCompact where change != nil:
+            return .compacting(key, started: false)
+        default:
+            return nil
+        }
     }
 
     func applyStatusline(_ post: StatuslinePost) {

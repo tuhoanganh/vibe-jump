@@ -36,7 +36,15 @@ struct TelegramOp: Sendable {
 }
 
 struct TelegramOutbox {
-    static let budget = 20
+    /// A test instance can widen the window budget, because its stub does not rate-limit and a long
+    /// script of hook samples would otherwise spend a minute waiting for the real 20-per-minute cap.
+    static let budget: Int = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["VIBE_JUMP_SUPPORT_DIR"]?.isEmpty == false,
+              let raw = env["VIBE_JUMP_TG_BUDGET"], let limit = Int(raw), limit > 0
+        else { return 20 }
+        return limit
+    }()
     static let askReserve = 1
     static let window: TimeInterval = 61
     static let minimumGap: TimeInterval = 1

@@ -17,6 +17,8 @@ STUBLOG="$T/stub.log"
 MODE="$T/mode"
 TOKEN="424242:VJ-S13-E2E-FAKE"
 SID="33f2544e-fb61-4cc9-811d-6f6f217ab16b"
+# The stub does not rate-limit, and this script's hook samples exceed the real 20-per-minute cap.
+export VIBE_JUMP_TG_BUDGET=64
 SUPPORT2="$T/support2"
 LOG2="$T/serve.log"
 SERVE_LOG="$T/serve.out"
@@ -256,6 +258,9 @@ post_sample() {
 post_cwd() {
   python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; b["cwd"]=sys.argv[2]; json.dump(b,sys.stdout)' "$1" "$2" | post_body
 }
+post_as() {
+  python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; b["session_id"]=sys.argv[2]; b["cwd"]=sys.argv[3]; json.dump(b,sys.stdout)' "$1" "$2" "$3" | post_body
+}
 post_statusline() { curl -sS -K "$HOOK_DIR/hook.curlrc" -H "X-VJ-Kind: statusline" --data-binary @- >/dev/null 2>&1; }
 cat > "$T/q.py" <<'Q_PY'
 import json, sys
@@ -295,6 +300,20 @@ elif op == "count":
 elif op == "last-thread":
     threads = [r.get("thread") for r in rows if r.get("method") == "createForumTopic" and r.get("ok")]
     print(threads[-1] if threads else "")
+elif op == "sound":
+    print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3])) if not rows[i].get("silent")))
+elif op == "silent":
+    print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3])) if rows[i].get("silent")))
+elif op == "thread-of":
+    mid = int(sys.argv[3])
+    print(next((r.get("thread") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                and r.get("message_id") == mid), ""))
+elif op == "count-len":
+    print(sum(1 for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+              and r.get("text_len") == int(sys.argv[3])))
+elif op == "pos":
+    found = sends(int(sys.argv[3]))
+    print(next((i for i, idx in enumerate(found) if rows[idx].get("message_id") == int(sys.argv[4])), -1))
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -305,6 +324,14 @@ until_q() {
 until_more() {
   local base=$1 i; shift
   for (( i=0; i<240; i++ )); do (( $(Q "$@") > base )) && return 0; sleep 0.05; done
+  return 1
+}
+wait_sends() {
+  local thread=$1 want=$2 i
+  for (( i=0; i<240; i++ )); do
+    (( $(Q sends "$thread" | wc -w | tr -d ' ') >= want )) && return 0
+    sleep 0.05
+  done
   return 1
 }
 session_start() {
@@ -347,9 +374,13 @@ post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
 wait_count '"method":"editMessageText"' "$STUBLOG" 2 && pass "a Stop edits the status message again" || fail "a Stop edits the status message again"
 
 print -r -- editnotfound > "$MODE"
+STATUS_POSTS_BEFORE="$(grep -c "tg status post 33f2544e thread=$THREAD" "$LOG2")"
 post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
-wait_count '"method":"sendMessage"' "$STUBLOG" 3 && pass "a missing status message is re-posted" || fail "a missing status message is re-posted"
-NEW_STATUS="$(Q sends $THREAD | awk '{print $3}')"
+for (( i=0; i<240; i++ )); do
+  (( $(grep -c "tg status post 33f2544e thread=$THREAD" "$LOG2") > STATUS_POSTS_BEFORE )) && break; sleep 0.05
+done
+NEW_STATUS="$(grep "tg status post 33f2544e thread=$THREAD message=" "$LOG2" | tail -1 | sed 's/.*message=//')"
+(( $(grep -c "tg status post 33f2544e thread=$THREAD" "$LOG2") > STATUS_POSTS_BEFORE )) && pass "a missing status message is re-posted" || fail "a missing status message is re-posted"
 [[ -n "$NEW_STATUS" && "$NEW_STATUS" != "$STATUS_MSG" ]] && pass "the re-post gets a new message id" || fail "the re-post gets a new message id"
 for (( i=0; i<240; i++ )); do grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && break; sleep 0.05; done
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$NEW_STATUS" && pass "the re-post is pinned" || fail "the re-post is pinned"
@@ -357,7 +388,7 @@ wait_for "tg topic probe 33f2544e thread=$THREAD alive" "$LOG2" && pass "the fai
 PROBE_LINE="$(grep -n '"method":"editForumTopic"' "$STUBLOG" | head -1 | cut -d: -f1)"
 grep '"method":"editForumTopic"' "$STUBLOG" | head -1 | grep -q '"status":400' && pass "the probe is refused as not modified" || fail "the probe is refused as not modified"
 grep '"method":"editForumTopic"' "$STUBLOG" | head -1 | grep -q "\"name\":\"Local · …/vj-s01-scratch · 33f2544e\"" && pass "the probe carries the topic's stored title" || fail "the probe carries the topic's stored title"
-REPOST_LINE="$(grep -n '"method":"sendMessage"' "$STUBLOG" | sed -n 3p | cut -d: -f1)"
+REPOST_LINE="$(grep -n "\"method\":\"sendMessage\".*\"message_id\":$NEW_STATUS" "$STUBLOG" | head -1 | cut -d: -f1)"
 (( ${PROBE_LINE:-0} > 0 && ${PROBE_LINE:-0} < ${REPOST_LINE:-0} )) && pass "the probe goes out before the re-post" || fail "the probe goes out before the re-post"
 
 : > "$MODE"
@@ -418,8 +449,8 @@ kill $SERVE_PID 2>/dev/null
 wait $SERVE_PID 2>/dev/null
 SERVE_PID=0
 
-SENDS="$(Q count sendMessage ok)"
 CREATES="$(Q count createForumTopic ok)"
+OPENING_POSTS="$(Q count-len ${#FULL})"
 LAUNCH_EDITS="$(Q edits $NEW_STATUS)"
 CTL2="$T/ctl2"
 SERVE2_LOG="$T/serve2.out"
@@ -435,7 +466,7 @@ print -r -- "$TOKEN" >&8
 for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT2/hook.curlrc" ]] && break; sleep 0.05; done
 post_sample "$ROOT/app/Tests/hook-samples/local-010-Stop.json"
 until_more $LAUNCH_EDITS edits $NEW_STATUS && pass "a relaunch edits the stored status" || fail "a relaunch edits the stored status"
-same "a relaunch posts no second opening" "$(Q count sendMessage ok)" "$SENDS"
+same "a relaunch posts no second opening" "$(Q count-len ${#FULL})" "$OPENING_POSTS"
 same "a relaunch creates no topic" "$(Q count createForumTopic ok)" "$CREATES"
 
 DELETED_THREAD="$(stored threadId)"
@@ -445,13 +476,12 @@ DELETED_REPOSTS="$(grep -c "tg status repost 33f2544e" "$LOG2")"
 DELETED_CREATES="$(Q count createForumTopic ok)"
 print -r -- "deleted:$DELETED_THREAD" > "$MODE"
 post_sample "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
-wait_for "tg topic probe 33f2544e thread=$DELETED_THREAD gone" "$LOG2" && pass "the probe finds the deleted topic" || fail "the probe finds the deleted topic"
+wait_for "tg topic misrouted 33f2544e thread=$DELETED_THREAD" "$LOG2" && pass "the echo send discovers the deleted topic" || fail "the echo send discovers the deleted topic"
 wait_for "tg topic gone 33f2544e thread=$DELETED_THREAD" "$LOG2" && pass "the deleted topic is dropped" || fail "the deleted topic is dropped"
-grep '"method":"editForumTopic"' "$STUBLOG" | grep "\"thread\":$DELETED_THREAD" | tail -1 | grep -q '"status":400' && pass "the probe on the deleted thread is refused" || fail "the probe on the deleted thread is refused"
-same "nothing is sent into the deleted thread" "$(grep -c "\"method\":\"sendMessage\".*\"thread\":$DELETED_THREAD" "$STUBLOG")" "$DELETED_SENDS"
-same "nothing lands in General" "$(grep -c '"general":true' "$STUBLOG")" "$DELETED_GENERAL"
-same "no status re-post follows the probe" "$(grep -c "tg status repost 33f2544e" "$LOG2")" "$DELETED_REPOSTS"
-until_more $DELETED_CREATES count createForumTopic ok && pass "the deleted topic is recreated" || fail "the deleted topic is recreated"
+same "the echo is the only send into the deleted thread" "$(grep -c "\"method\":\"sendMessage\".*\"thread\":$DELETED_THREAD" "$STUBLOG")" "$((DELETED_SENDS + 1))"
+same "the echo's stray General message is one" "$(grep -c '"general":true' "$STUBLOG")" "$((DELETED_GENERAL + 1))"
+same "no status re-post follows the echo send" "$(grep -c "tg status repost 33f2544e" "$LOG2")" "$DELETED_REPOSTS"
+until_more $DELETED_CREATES count createForumTopic ok && pass "the echo send recreates the topic" || fail "the echo send recreates the topic"
 : > "$MODE"
 DELETED_NEW="$(Q last-thread)"
 wait_for "tg status post 33f2544e thread=$DELETED_NEW" "$LOG2" && pass "the recreated topic gets a fresh status" || fail "the recreated topic gets a fresh status"
@@ -482,6 +512,88 @@ for line in open(sys.argv[1]):
 grep '"method":"pinChatMessage"' "$STUBLOG" | grep -q "\"message_id\":$STRAY" && fail "the stray message is not pinned" "pinned $STRAY" || pass "the stray message is not pinned"
 until_more $GENERAL_CREATES count createForumTopic ok && pass "the misrouted topic is recreated" || fail "the misrouted topic is recreated"
 : > "$MODE"
+
+exec 8>&-
+CTL_OPEN=0
+kill $SERVE_PID 2>/dev/null
+wait $SERVE_PID 2>/dev/null
+SERVE_PID=0
+
+SUPPORT_CONV="$T/support-conv"
+LOG_CONV="$T/conv.log"
+SERVE_CONV="$T/conv.out"
+CTL_CONV="$T/ctl-conv"
+mkdir -p "$SUPPORT_CONV"
+print -r -- '[]' > "$T/conv-updates.json"
+start_stub "$T/conv-updates.json" || { print "FAIL stub did not start"; exit 1; }
+mkfifo "$CTL_CONV"
+VIBE_JUMP_SUPPORT_DIR="$SUPPORT_CONV" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG_CONV" \
+  VIBE_JUMP_TG_STATUS_FLOOR=0 \
+  "$BIN" --telegram-serve --no-poll < "$CTL_CONV" > "$SERVE_CONV" 2>&1 &
+SERVE_PID=$!
+exec 8> "$CTL_CONV"
+CTL_OPEN=1
+print -r -- "$TOKEN" >&8
+for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT_CONV/hook.curlrc" ]] && break; sleep 0.05; done
+[[ -f "$SUPPORT_CONV/hook.curlrc" ]] && pass "the conversation instance starts its hook server" || fail "the conversation instance starts its hook server"
+HOOK_DIR="$SUPPORT_CONV"
+
+session_start startup
+wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "the conversation session gets a pinned status" || fail "the conversation session gets a pinned status"
+CONV_THREAD="$(Q last-thread)"
+ECHO_LEN=$(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; print(len(("🧑 "+b["prompt"]).encode()))' "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json")
+IDLE_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "⏳ Waiting for your input")
+CSTART_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "🗜 Compacting the conversation")
+CEND_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "✅ Compaction finished")
+FAIL_LEN=$(python3 -I -c 'import sys; print(len(sys.argv[1].encode()))' "⚠️ Error: rate_limit")
+
+post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
+wait_sends $CONV_THREAD 3 && pass "a prompt posts an echo into the topic" || fail "a prompt posts an echo into the topic"
+CONV_ECHO="$(Q sends $CONV_THREAD | awk '{print $3}')"
+same "the echo lands in the session thread" "$(Q thread-of $CONV_ECHO)" "$CONV_THREAD"
+same "the echo carries the prompt behind the person marker" "$(Q len $CONV_ECHO)" "$ECHO_LEN"
+same "the echo is silent" "$(Q silent $CONV_THREAD | awk '{print $3}')" "$CONV_ECHO"
+
+post_sample "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
+wait_sends $CONV_THREAD 4 && pass "a finished turn posts its reply" || fail "a finished turn posts its reply"
+CONV_REPLY="$(Q sends $CONV_THREAD | awk '{print $4}')"
+same "the reply lands in the session thread" "$(Q thread-of $CONV_REPLY)" "$CONV_THREAD"
+same "the reply carries the Stop message" "$(Q len $CONV_REPLY)" "6"
+same "the reply is the first sounding message" "$(Q sound $CONV_THREAD | awk '{print $1}')" "$CONV_REPLY"
+ECHO_POS="$(Q pos $CONV_THREAD $CONV_ECHO)"
+REPLY_POS="$(Q pos $CONV_THREAD $CONV_REPLY)"
+(( ECHO_POS >= 0 && ECHO_POS < REPLY_POS )) && pass "the echo is sent before the reply" || fail "the echo is sent before the reply"
+
+post_as "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "$SID" "$START"
+wait_sends $CONV_THREAD 5 && pass "an idle notification posts one line" || fail "an idle notification posts one line"
+CONV_IDLE="$(Q sends $CONV_THREAD | awk '{print $5}')"
+same "the idle line says it waits for the owner" "$(Q len $CONV_IDLE)" "$IDLE_LEN"
+same "the idle line sounds" "$(Q sound $CONV_THREAD | awk '{print $2}')" "$CONV_IDLE"
+
+post_as "$ROOT/app/Tests/hook-samples/doc-s21-001-PreCompact.json" "$SID" "$START"
+wait_sends $CONV_THREAD 6 && pass "compaction start posts one line" || fail "compaction start posts one line"
+CONV_CSTART="$(Q sends $CONV_THREAD | awk '{print $6}')"
+same "the compaction start line is the expected copy" "$(Q len $CONV_CSTART)" "$CSTART_LEN"
+same "the compaction start line is silent" "$(Q silent $CONV_THREAD | awk '{print $4}')" "$CONV_CSTART"
+
+post_as "$ROOT/app/Tests/hook-samples/doc-s21-002-PostCompact.json" "$SID" "$START"
+wait_sends $CONV_THREAD 7 && pass "compaction end posts one line" || fail "compaction end posts one line"
+CONV_CEND="$(Q sends $CONV_THREAD | awk '{print $7}')"
+same "the compaction end line is the expected copy" "$(Q len $CONV_CEND)" "$CEND_LEN"
+same "the compaction end line is silent" "$(Q silent $CONV_THREAD | awk '{print $5}')" "$CONV_CEND"
+
+post_as "$ROOT/app/Tests/hook-samples/doc-s21-003-StopFailure.json" "$SID" "$START"
+wait_sends $CONV_THREAD 8 && pass "a StopFailure posts one line" || fail "a StopFailure posts one line"
+CONV_FAIL="$(Q sends $CONV_THREAD | awk '{print $8}')"
+same "the failure line names the error kind" "$(Q len $CONV_FAIL)" "$FAIL_LEN"
+same "the failure line sounds" "$(Q sound $CONV_THREAD | awk '{print $3}')" "$CONV_FAIL"
+
+hasnt "the reply text is absent from the app log" "$LOG_CONV" "PONG-A"
+hasnt "the prompt text is absent from the app log" "$LOG_CONV" "Run the command pwd"
+hasnt "the failure details are absent from the app log" "$LOG_CONV" "SECRET-DETAILS"
+hasnt "the failure reply is absent from the app log" "$LOG_CONV" "SECRET-LAST"
+hasnt "the compaction summary is absent from the app log" "$LOG_CONV" "SECRET-SUMMARY"
+hasnt "the compaction instructions are absent from the app log" "$LOG_CONV" "SECRET-INSTRUCTIONS"
 
 exec 8>&-
 CTL_OPEN=0
@@ -567,7 +679,8 @@ same "a check with an allowlist connects and exits 0" "$RCC3 $(<"$T/check3.out")
 same "a connected check calls getMe, getChat, getChatMember" "$(grep -o '"method":"[a-zA-Z]*"' "$STUBLOG" | tr '\n' ' ')" '"method":"getMe" "method":"getChat" "method":"getChatMember" '
 
 if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$SERVE2_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" \
-     "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out "$LOG_BAD" "$SUPPORT_BAD" "$T"/bad1.out 2>/dev/null; then
+     "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out "$LOG_BAD" "$SUPPORT_BAD" "$T"/bad1.out \
+     "$LOG_CONV" "$SUPPORT_CONV" "$SERVE_CONV" 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

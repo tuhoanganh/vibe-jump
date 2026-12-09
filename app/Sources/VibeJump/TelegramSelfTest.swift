@@ -88,6 +88,7 @@ extension SelfTest {
         checkTelegramSettles()
         await checkTelegramDriver()
         checkTelegramTopics()
+        checkTelegramConversation()
         await checkBridgeNotify()
         await checkRuntimeReadiness()
         await checkTopicListedNames()
