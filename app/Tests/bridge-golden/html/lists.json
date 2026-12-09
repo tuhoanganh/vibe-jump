@@ -1,0 +1,6 @@
+{
+  "markdown" : "Shopping:\n- milk\n- eggs\n  - brown\n  - white\n- bread\n\n1. First\n2. Second\n   1. Nested one\n   2. Nested two\n3. Third",
+  "parts" : [
+    "Shopping:\n\n• milk\n• eggs\n  • brown\n  • white\n• bread\n\n1. First\n2. Second\n  1. Nested one\n  2. Nested two\n3. Third"
+  ]
+}

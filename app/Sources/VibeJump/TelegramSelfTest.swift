@@ -92,6 +92,7 @@ extension SelfTest {
         await checkRuntimeReadiness()
         await checkTopicListedNames()
         await checkTelegramPins()
+        checkTelegramHTML()
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],

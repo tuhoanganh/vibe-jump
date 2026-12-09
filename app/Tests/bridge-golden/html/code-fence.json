@@ -1,0 +1,6 @@
+{
+  "markdown" : "Run this:\n\n```sh\nmake release VERSION=2.0.0\necho \"<done> & shipped\"\n```\n\nDone.",
+  "parts" : [
+    "Run this:\n\n<pre><code class=\"language-sh\">make release VERSION=2.0.0\necho \"&lt;done&gt; &amp; shipped\"</code></pre>\n\nDone."
+  ]
+}
