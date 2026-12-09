@@ -26,6 +26,11 @@ enum PaneAnswer: Equatable {
     case refused(String, dialogShown: Bool)
 }
 
+struct BridgeResult: Equatable {
+    let ok: Bool
+    let word: String
+}
+
 struct LocalAgent: Decodable, Equatable {
     let sessionId: String
     let kind: String
@@ -162,6 +167,61 @@ struct Engine {
 
     func open(url: URL) async throws {
         _ = try await run([url.absoluteString], requireSuccess: true)
+    }
+
+    /// A failure resolves to a short `VJ_NOTIFY_FAIL <word>`, never the payload text.
+    func bridgeNotify(host: String, payload: Data) async -> String {
+        do {
+            let out = try await run(["--bridge-notify", host], stdin: payload, requireSuccess: false)
+            let line = String(decoding: out.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line == "VJ_NOTIFY_OK" || line.hasPrefix("VJ_NOTIFY_FAIL ") { return line }
+            return "VJ_NOTIFY_FAIL exit-\(out.status)"
+        } catch EngineError.engineMissing {
+            return "VJ_NOTIFY_FAIL no-engine"
+        } catch EngineError.timedOut {
+            return "VJ_NOTIFY_FAIL timeout"
+        } catch {
+            return "VJ_NOTIFY_FAIL engine"
+        }
+    }
+
+    func bridgeSetup(host: String, payload: Data) async -> BridgeResult {
+        await bridge(["--bridge-setup", host], stdin: payload, parse: Self.setupResult)
+    }
+
+    func bridgeUninstall(host: String) async -> BridgeResult {
+        await bridge(["--bridge-uninstall", host], stdin: nil, parse: Self.uninstallResult)
+    }
+
+    private static func setupResult(_ text: String, status: Int32) -> BridgeResult {
+        let lines = text.split(whereSeparator: \.isNewline)
+        let mode = lines.last { $0.hasPrefix("VJ_SETUP_OK ") }?
+            .split(separator: " ").first { $0.hasPrefix("bridge=") }?.dropFirst("bridge=".count)
+        if status == 0, let mode { return BridgeResult(ok: true, word: String(mode)) }
+        let reason = lines.last { $0.hasPrefix("VJ_BRIDGE_FAIL ") }?.dropFirst("VJ_BRIDGE_FAIL ".count)
+        return BridgeResult(ok: false, word: String(mode ?? reason ?? "exit-\(status)"))
+    }
+
+    private static func uninstallResult(_ text: String, status: Int32) -> BridgeResult {
+        let line = text.split(whereSeparator: \.isNewline).last { $0.hasPrefix("VJ_BRIDGE_UNINSTALL_") }
+        if status == 0, line?.hasPrefix("VJ_BRIDGE_UNINSTALL_OK") == true { return BridgeResult(ok: true, word: "removed") }
+        let reason = line.flatMap { $0.hasPrefix("VJ_BRIDGE_UNINSTALL_FAIL ") ? $0.dropFirst("VJ_BRIDGE_UNINSTALL_FAIL ".count) : nil }
+        return BridgeResult(ok: false, word: String(reason ?? "exit-\(status)"))
+    }
+
+    private func bridge(_ args: [String], stdin: Data?, parse: (String, Int32) -> BridgeResult) async -> BridgeResult {
+        var engine = self
+        engine.timeout = 120
+        do {
+            let out = try await engine.run(args, stdin: stdin, requireSuccess: false)
+            return parse(String(decoding: out.stdout, as: UTF8.self), out.status)
+        } catch EngineError.timedOut {
+            return BridgeResult(ok: false, word: "timeout")
+        } catch EngineError.engineMissing {
+            return BridgeResult(ok: false, word: "no-engine")
+        } catch {
+            return BridgeResult(ok: false, word: "engine")
+        }
     }
 
     func tunnelProcess(host: String, localPort: UInt16) -> Process {
