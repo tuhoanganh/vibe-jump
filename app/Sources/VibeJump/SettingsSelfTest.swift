@@ -14,15 +14,20 @@ enum SettingsRender {
     /// `omniRoute` answers the usage fetch, so the Usage pane shows accounts; without it the pane is not set up.
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
                      accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
-                     step: Duration = .milliseconds(150)) async -> Shot? {
+                     connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil, telegramPins: [TelegramPin] = [],
+                     telegramSupport: URL? = nil, step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
         if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
         let router = RouterUsagePoller(defaults: defaults, readKey: { _ in omniRoute == nil ? nil : "render-key" },
                                        fetch: { _ in (200, omniRoute ?? Data()) }, onReport: { store.applyRouterReport($0) })
+        let telegram = TelegramSettings(defaults: defaults, secrets: telegramSecrets ?? EphemeralSecrets())
+        if let telegramSupport { telegram.storePins(in: telegramSupport) }
+        telegramPins.forEach(telegram.pin)
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
-                         defaults: defaults, router: router, useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover)
+                         defaults: defaults, router: router, telegram: telegram,
+                         useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover, connectedHostsFixture: connectedHosts)
                 // An offscreen window never becomes key, so draw what a key window shows.
                 .environment(\.controlActiveState, .key))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -125,6 +130,45 @@ extension SelfTest {
         } else {
             check("the General pane renders in dark mode", false, "no bitmap")
         }
+
+        await checkAllowedIdsField(settingsFile: settingsFile)
+    }
+
+    private static func checkAllowedIdsField(settingsFile: URL) async {
+        let suite = "local.vibejump.selftest.settings.allowed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SettingsPane.telegram.store(in: defaults)
+        defaults.set(true, forKey: TelegramSettings.enabledKey)
+        defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
+        let secrets = EphemeralSecrets([TelegramSettings.macAccount: "render"])
+        guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [],
+                                                   telegramSecrets: secrets, step: .milliseconds(60)),
+              let content = shot.window.contentView else {
+            check("the allowed-ids field renders", false, "no window")
+            return
+        }
+        var fields: [NSTextField] = []
+        func walk(_ view: NSView) {
+            if let field = view as? NSTextField, field.isEditable, !(field is NSSecureTextField) { fields.append(field) }
+            view.subviews.forEach(walk)
+        }
+        walk(content)
+        guard let field = fields.first(where: { $0.stringValue.isEmpty }),
+              shot.window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+            check("the allowed-ids field takes focus", false, "\(fields.map(\.stringValue))")
+            return
+        }
+        var saved: [String] = []
+        for character in "263847120, 42" {
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+            try? await Task.sleep(for: .milliseconds(10))
+            saved.append(defaults.string(forKey: TelegramSettings.allowedKey) ?? "")
+        }
+        check("the allowed-ids field saves each keystroke while it has focus",
+              saved.first == "2" && saved.last == "263847120, 42" && field.currentEditor() != nil, "\(saved)")
+        check("a typed id with a comma and a space parses",
+              TelegramSettings(defaults: defaults, secrets: secrets).allowlist == TelegramAllowlist([.id(263847120), .id(42)]))
     }
 
     static func renderSettings(into directory: String) async -> Int32 {
@@ -134,17 +178,63 @@ extension SelfTest {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settingsFile = AppDelegate.supportDir.appendingPathComponent("render-settings.json")
+        let telegramHosts = ["juniper@10.98.99.100", "build@10.98.99.101"]
+        let telegramSecrets = EphemeralSecrets([
+            TelegramSettings.macAccount: "render",
+            TelegramSettings.vmAccount(telegramHosts[0]): "render",
+        ])
+        defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
+        defaults.set("263847120", forKey: TelegramSettings.allowedKey)
+        defaults.set(true, forKey: TelegramSettings.enabledKey)
+        defaults.set([telegramHosts[0]], forKey: TelegramSettings.remoteHostsKey)
 
         for pane in SettingsPane.allCases {
             pane.store(in: defaults)
+            let isTelegram = pane == .telegram
             for dark in [false, true] where !dark || pane == .general || pane == .notifications {
-                guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark),
+                guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark,
+                                                           connectedHosts: isTelegram ? telegramHosts : nil,
+                                                           telegramSecrets: isTelegram ? telegramSecrets : nil),
                       let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
                 let name = "render-settings-\(pane.rawValue)\(dark ? "-dark" : "").png"
                 try? data.write(to: dir.appendingPathComponent(name))
                 let size = shot.window.frame.size
                 print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
             }
+        }
+
+        SettingsPane.telegram.store(in: defaults)
+        defaults.set([String](), forKey: TelegramSettings.remoteHostsKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [], telegramSecrets: telegramSecrets),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-empty.png"))
+            print("wrote render-settings-telegram-empty.png")
+        }
+
+        defaults.set("", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [], telegramSecrets: telegramSecrets),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-no-allowed.png"))
+            print("wrote render-settings-telegram-no-allowed.png")
+        }
+
+        defaults.set("263847120, @tuhoang0, @teammate_x", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [], telegramSecrets: telegramSecrets,
+                                                telegramPins: [TelegramPin(username: "tuhoang0", userId: 263847120)]),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-pins.png"))
+            print("wrote render-settings-telegram-pins.png")
+        }
+
+        let badSupport = dir.appendingPathComponent("telegram-support-bad")
+        try? FileManager.default.createDirectory(at: badSupport, withIntermediateDirectories: true)
+        try? Data("{not json".utf8).write(to: badSupport.appendingPathComponent(TelegramPinFile.fileName))
+        defaults.set("263847120, @tuhoang0", forKey: TelegramSettings.allowedKey)
+        if let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [],
+                                                telegramSecrets: telegramSecrets, telegramSupport: badSupport),
+           let data = shot.frame.representation(using: .png, properties: [:]) {
+            try? data.write(to: dir.appendingPathComponent("render-settings-telegram-pins-unreadable.png"))
+            print("wrote render-settings-telegram-pins-unreadable.png")
         }
 
         SettingsPane.shortcuts.store(in: defaults)

@@ -26,12 +26,48 @@ mkdir -p "$T/pybin" "$T/tmuxtmp"
 ln -s "$PYREAL" "$T/pybin/python3"
 PY="$T/pybin/python3"
 
+# Service-manager shims: the bridge step must be testable with no real systemd, linger, or crontab.
+mkdir -p "$T/bin"
+export VJ_TEST_T="$T"
+cat > "$T/bin/systemctl" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_TEST_T/systemctl.log"
+case "$*" in
+  *"--user show-environment"*) [ "${VJ_TEST_NO_SYSTEMD:-0}" = 1 ] && exit 1 ;;
+esac
+exit 0
+SHIM
+cat > "$T/bin/loginctl" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_TEST_T/loginctl.log"
+case "$1" in show-user) echo "Linger=${VJ_TEST_LINGER:-no}" ;; esac
+exit 0
+SHIM
+cat > "$T/bin/crontab" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VJ_TEST_T/crontab.log"
+case "$1" in
+  -l) [ -f "$VJ_TEST_T/crontab.txt" ] && { cat "$VJ_TEST_T/crontab.txt"; exit 0; }; exit 1 ;;
+  -) cat > "$VJ_TEST_T/crontab.txt" ;;
+esac
+exit 0
+SHIM
+chmod +x "$T/bin/systemctl" "$T/bin/loginctl" "$T/bin/crontab"
+
+BRIDGE_SRC="$ROOT/app/Bridge"
+BRIDGE_PYZ="$T/vj-bridge.pyz"
+( cd "$BRIDGE_SRC" && zip -q -X "$BRIDGE_PYZ" *.py ) || { print "FAIL cannot build the bridge pyz"; exit 1; }
+BRIDGE_PYZ_B64="$(base64 < "$BRIDGE_PYZ" | tr -d '\r\n')"
+BRIDGE_CTL_B64="$(base64 < "$BRIDGE_SRC/vj-bridge-ctl" | tr -d '\r\n')"
+
 cat > "$T/fx.py" <<'VJ_FX'
 import json, sys
 
 MARK = "vibe-jump/hook.curlrc"
 CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 3 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @- -o /dev/null; exit 0"""
 PERMISSION_CMD = r"""f="$HOME/.config/vibe-jump/hook.curlrc"; [ -r "$f" ] && curl -sf --connect-timeout 1 -m 86400 -K "$f" -H "X-VJ-Pane: $TMUX_PANE" --data-binary @-; exit 0"""
+BRIDGE_MARK = "vibe-jump/bridge/"
+BRIDGE_CMD = r"""f="$HOME/.config/vibe-jump/bridge/vj-bridge-ctl"; if [ -x "$f" ]; then exec "$f" hook; fi; cat >/dev/null; exit 0"""
 EVENTS = [("SessionStart", "startup|resume|clear|fork"), ("UserPromptSubmit", None), ("PreToolUse", None),
           ("PermissionRequest", None), ("PostToolUse", None), ("Notification", None), ("Stop", None), ("SessionEnd", None),
           ("PreCompact", None), ("PostCompact", None), ("StopFailure", None), ("SubagentStart", None),
@@ -60,6 +96,16 @@ def desired(n, m):
 
 def ours(h):
     return MARK in h.get("command", "")
+
+
+def bours(h):
+    return BRIDGE_MARK in h.get("command", "")
+
+
+def bdesired(n, m):
+    g = {"matcher": m} if m else {}
+    g["hooks"] = [{"type": "command", "command": BRIDGE_CMD, "timeout": 5}]
+    return g
 
 
 def load(p):
@@ -99,8 +145,22 @@ elif cmd == "stats":
     mine = [h for h in hooks if ours(h)]
     exact = sum(1 for n, m in EVENTS
                 if [g for g in ev.get(n, []) if any(ours(h) for h in g["hooks"])] == [desired(n, m)])
+    foreign = sum(1 for h in hooks if not ours(h) and not bours(h))
     print("ours=%d current=%d exact=%d foreign=%d" % (
-        len(mine), sum(1 for n, m in EVENTS for g in ev.get(n, []) if g == desired(n, m)), exact, len(hooks) - len(mine)))
+        len(mine), sum(1 for n, m in EVENTS for g in ev.get(n, []) if g == desired(n, m)), exact, foreign))
+elif cmd == "bstats":
+    o = load(path)
+    ev = o.get("hooks", {})
+    hooks = [h for gs in ev.values() for g in gs for h in g["hooks"]]
+    mine = [h for h in hooks if bours(h)]
+    exact = sum(1 for n, m in EVENTS
+                if [g for g in ev.get(n, []) if any(bours(h) for h in g["hooks"])] == [bdesired(n, m)])
+    print("bridge=%d current=%d exact=%d" % (
+        len(mine), sum(1 for n, m in EVENTS for g in ev.get(n, []) if g == bdesired(n, m)), exact))
+elif cmd == "bcmd":
+    ev = load(path).get("hooks", {})
+    gs = [g for g in ev.get(sys.argv[3], []) if any(bours(h) for h in g.get("hooks", []))]
+    print(json.dumps(gs[0]) if gs else "None")
 elif cmd == "mk-sl":
     put(path, stringify({"model": "opus", "statusLine": {"type": "command", "command": "/opt/vi/bridge --flag", "padding": 2, "refreshInterval": 5}}))
 elif cmd == "mk-full":
@@ -132,24 +192,35 @@ fmode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
 # run_setup <home> [args]: sets OUT and RC
 run_setup() {
   local h=$1; shift
-  OUT="$(PATH="$T/pybin:$PATH" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" sh -s -- "$@" < "$SETUP" 2>&1)"; RC=$?
+  OUT="$( {
+    print -r -- "VJ_BRIDGE_PYZ_B64='$BRIDGE_PYZ_B64'"
+    print -r -- "VJ_BRIDGE_CTL_B64='$BRIDGE_CTL_B64'"
+    [[ -n "${BRIDGE_ENV_TEXT:-}" ]] && print -r -- "VJ_BRIDGE_ENV_B64='$(print -rn -- "$BRIDGE_ENV_TEXT" | base64 | tr -d '\r\n')'"
+    cat "$SETUP"
+  } | PATH="$T/bin:$T/pybin:$PATH" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" sh -s -- "$@" 2>&1 )"; RC=$?
 }
 backups() { local -a b; b=( $1/.claude/settings.json.vibejump-*.bak(N) ); REPLY=${#b}; }
 
 # 1. fresh HOME
 newhome; h=$REPLY
 run_setup $h
-assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=8 tmux=" "hooks=changed" "statusline=changed"
+assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=14 tmux=" "hooks=changed" "statusline=changed"
 S="$h/.claude/settings.json"
 assert "1 settings.json is 0600" [ "$(fmode $S)" = 600 ]
 assert "1 15 of our groups, all exact" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
-assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 8 ]
+assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 14 ]
+assert "1 15 bridge groups, all exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
+bp=$(fx bcmd $S PermissionRequest)
+assert "1 PermissionRequest bridge group times out at 5" [ "$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["timeout"])' "$bp")" = 5 ]
+assert "1 PermissionRequest bridge command runs vj-bridge-ctl hook" has "$bp" "vj-bridge-ctl" "hook"
+assert "1 panel PermissionRequest group still times out at 86400" [ "$("$PY" -I -c 'import json,sys; gs=json.load(open(sys.argv[1]))["hooks"]["PermissionRequest"]; print([g["hooks"][0]["timeout"] for g in gs if "hook.curlrc" in g["hooks"][0]["command"]][0])' $S)" = 86400 ]
 sum1=$(sha $S); backups $h; nb1=$REPLY
 run_setup $h
 assert "1 second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 assert "1 settings.json bytes identical" [ "$(sha $S)" = "$sum1" ]
 assert "1 second run reports statusline=unchanged" has "$OUT" "statusline=unchanged"
 backups $h; assert "1 second run wrote no new backup" [ $REPLY -eq $nb1 ]
+assert "1 second run leaves bridge groups exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 
 # 2. apple-style fixture
 newhome; h=$REPLY; mkdir -p $h/.claude; S="$h/.claude/settings.json"
@@ -191,6 +262,7 @@ fx mk-v5 $S
 run_setup $h
 assert "4b v5 install is rewritten" has "$OUT" "hooks=changed"
 assert "4b all 15 now exact, PermissionRequest passes the reply through" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "4b all 15 bridge groups exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 run_setup $h
 assert "4b second run reports hooks=unchanged" has "$OUT" "hooks=unchanged"
 
@@ -234,8 +306,9 @@ assert "8 statusline files removed" [ ! -e $h/.config/vibe-jump/statusline.sh -a
 assert "8 hook.curlrc removed" [ ! -e $h/.config/vibe-jump/hook.curlrc ]
 assert "8 .bashrc untouched" [ "$(sha $h/.bashrc)" = "$rc_sum" ]
 assert "8 .tmux.conf untouched" [ "$(sha $h/.tmux.conf)" = "$tm_sum" ]
-assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 8 ]
+assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 14 ]
 assert "8 no hooks left" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1])))' $S)" = "{}" ]
+assert "8 no bridge groups left" [ "$(fx bstats $S)" = "bridge=0 current=0 exact=0" ]
 run_setup $h --uninstall-hooks
 assert "8 second uninstall unchanged" [ "$OUT" = "VJ_UNINSTALL_OK hooks=unchanged statusline=skipped-no-helper" ]
 
@@ -244,7 +317,7 @@ newhome; h=$REPLY
 mkdir -p $T/nopy
 for tool in awk grep cat cp tail mkdir rm tr cut; do ln -sf "$(command -v $tool)" $T/nopy/$tool; done
 OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP" 2>&1)"; RC=$?
-assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=8 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3" ]
+assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=14 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
 # 10. tunnel VM-side command
@@ -315,7 +388,7 @@ assert "10 last exit removes it" [ ! -e $cfg ]
 # 11. setup writes the wrapper files and reports statusline=
 newhome; h=$REPLY; d=$h/.config/vibe-jump; S=$h/.claude/settings.json
 run_setup $h
-assert "11 setup output ends with hooks and statusline fields" [ "${OUT##*hooks=changed }" = "statusline=changed" ]
+assert "11 setup output ends with hooks and statusline fields" [ "${OUT##*hooks=changed }" = "statusline=changed bridge=systemd" ]
 assert "11 config dir is 0700" [ "$(fmode $d)" = 700 ]
 assert "11 wrapper is executable and helper is readable" [ "$(fmode $d/statusline.sh)" = 755 -a "$(fmode $d/statusline.py)" = 644 ]
 assert "11 absent statusLine was added with our command" [ "$(fx sl-get $S)" = "{\"command\": \"sh \\\"$d/statusline.sh\\\"\", \"type\": \"command\"}" ]
@@ -459,10 +532,39 @@ assert "19 no helper installed is fine" wait_for "[ -f $h/.config/vibe-jump/hook
 exec {fg}>&-; reap $pg
 assert "19 and exits 0" [ $TRC -eq 0 ]
 
+# 19b. the statusLine meta writer: model, effort, and usage into bridge/meta/<sid>.json
+MSID=ABCDEF12-3456-7890-ABCD-EF1234567890
+MBODY="{\"session_id\":\"$MSID\",\"version\":\" 2.1.337 \",\"session_name\":\" Casual greeting \",\"cwd\":\"/home/u/proj/sub\",\"workspace\":{\"current_dir\":\"/home/u/proj/sub\",\"project_dir\":\"/home/u/proj\"},\"model\":{\"display_name\":\"  Opus 4.5  \"},\"effort\":{\"level\":\"XHIGH\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":49.6,\"resets_at\":1700000000.5},\"seven_day\":{\"used_percentage\":123.4,\"resets_at\":null}}}"
+MEXPECT="{\"effort\":\"xhigh\",\"five_hour\":{\"resets_at\":1700000000.5,\"used\":50},\"model\":\"Opus 4.5\",\"project_dir\":\"/home/u/proj\",\"session_id\":\"$MSID\",\"session_name\":\"Casual greeting\",\"seven_day\":{\"resets_at\":null,\"used\":100},\"version\":\"2.1.337\"}"
+meta_home() { slhome; mkdir -p $d/bridge; chmod 700 $d/bridge; M=$d/bridge/meta/$MSID.json; }
+mrun() { HOME=$h PATH="$T/pybin:$PATH" sh $d/statusline.sh; }
+meta_home
+print -rn -- "$MBODY" | mrun
+assert "19b meta file written" wait_for "[ -f $M ]"
+assert "19b meta file is 0600" [ "$(fmode $M)" = 600 ]
+assert "19b meta dir is 0700" [ "$(fmode $d/bridge/meta)" = 700 ]
+assert "19b meta JSON is exact (trimmed text, lowered effort, rounded and clamped used, project dir not cwd)" [ "$(<$M)" = "$MEXPECT" ]
+msum=$(sha $M)
+print -rn -- "$MBODY" | mrun
+sleep 0.3
+assert "19b an identical body leaves the file byte-identical" [ "$(sha $M)" = "$msum" ]
+print -rn -- "${MBODY/49.6/12.0}" | mrun
+assert "19b a changed body updates the file" wait_for "grep -q '\"used\":12' $M"
+print -rn -- "{\"session_id\":\"$MSID\",\"session_name\":\"two\\nlines\",\"workspace\":{\"project_dir\":\"home/u/proj\"}}" | mrun
+assert "19b a relative project dir and a control character in the session name are dropped" wait_for "grep -q '\"project_dir\":null,.*\"session_name\":null' $M"
+meta_home
+print -rn -- '{"model":{"display_name":"x"},"effort":{"level":"high"}}' | mrun
+sleep 0.3
+assert "19b no session_id writes nothing" [ ! -e $d/bridge/meta ]
+meta_home
+print -rn -- '{"session_id":"../x","model":{"display_name":"x"}}' | mrun
+sleep 0.3
+assert "19b an unsafe session_id writes nothing outside meta/" [ ! -e $d/bridge/meta -a ! -e $d/bridge/x.json -a ! -e $d/x.json ]
+
 # 20. a failing statusline step does not fail setup
 newhome; h=$REPLY; mkdir -p $h/.config/vibe-jump/statusline.next
 run_setup $h
-assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=8" "hooks=changed" "statusline=failed-"
+assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=14" "hooks=changed" "statusline=failed-"
 assert "20 and exits 0" [ $RC -eq 0 ]
 assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
 
@@ -527,6 +629,97 @@ run_setup $h
 OUT="$(PATH="$T/nopy" HOME="$h" /bin/sh -s -- --uninstall < "$SETUP" 2>&1)"; RC=$?
 assert "25 without python3, hooks still in settings.json fail the uninstall" [ "$OUT" = "VJ_UNINSTALL_FAIL hooks=failed-no-python3 statusline=failed-no-python3 rc=.bashrc,.tmux.conf dir=kept" -a $RC -eq 1 ]
 assert "25 and ~/.config/vibe-jump stays for the statusLine wrapper" [ -e $h/.config/vibe-jump/statusline.sh ]
+
+# 26. bridge install with secrets: files, unit, linger, and no token on disk outside bridge.env
+TOK="123456789:$(printf 'a%.0s' {1..32})"
+newhome; h=$REPLY; d=$h/.config/vibe-jump; u=$h/.config/systemd/user/vj-bridge.service
+: > $T/systemctl.log; : > $T/loginctl.log; : > $T/crontab.log; rm -f $T/crontab.txt
+export BRIDGE_ENV_TEXT="VJ_BRIDGE_TOKEN=$TOK
+VJ_BRIDGE_CHAT_ID=-1001234567890
+VJ_BRIDGE_ALLOW=263847120"
+run_setup $h
+unset BRIDGE_ENV_TEXT
+assert "26 setup reports bridge=systemd" has "$OUT" "VJ_SETUP_OK version=14" "bridge=systemd"
+assert "26 bridge dir is 0700" [ "$(fmode $d/bridge)" = 700 ]
+assert "26 bridge.env is 0600" [ "$(fmode $d/bridge/bridge.env)" = 600 ]
+assert "26 pyz is 0600" [ "$(fmode $d/bridge/vj-bridge.pyz)" = 600 ]
+assert "26 ctl is 0700" [ "$(fmode $d/bridge/vj-bridge-ctl)" = 700 -a -x "$d/bridge/vj-bridge-ctl" ]
+assert "26 unit has KillMode=process" grep -qF 'KillMode=process' $u
+assert "26 unit has UMask=0077" grep -qF 'UMask=0077' $u
+assert "26 unit has no PrivateTmp/ProtectHome" eval '! grep -q -e PrivateTmp -e ProtectHome $u'
+assert "26 linger stamp is 0600" [ "$(fmode $d/bridge/linger-by-vj)" = 600 ]
+assert "26 logged enable-linger" grep -qF 'enable-linger' $T/loginctl.log
+assert "26 logged systemctl enable and restart" eval 'grep -qF "enable vj-bridge.service" $T/systemctl.log && grep -qF "restart vj-bridge.service" $T/systemctl.log'
+assert "26 hooks still 15 exact" [ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "26 token absent from stdout" [ -z "$(print -r -- "$OUT" | grep -F "$TOK")" ]
+for f in $h/.claude/settings.json $h/.bashrc $h/.tmux.conf $u; do
+  assert "26 token absent from ${${f:t}}" eval '! grep -qF "$TOK" "$f"'
+done
+
+# 27. uninstall after a bridge install keeps the exact result fields and tears the service down
+: > $T/systemctl.log; : > $T/loginctl.log
+run_setup $h --uninstall
+assert "27 uninstall reports the same fields" [ "$OUT" = "VJ_UNINSTALL_OK hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed" ]
+assert "27 bridge dir removed" [ ! -e $d/bridge ]
+assert "27 unit file removed" [ ! -e $u ]
+assert "27 logged disable-linger" grep -qF 'disable-linger' $T/loginctl.log
+
+# 28. bridge-only uninstall: the service and its hooks go, the panel hooks, statusLine wrapper and version stay
+newhome; h=$REPLY; d=$h/.config/vibe-jump; u=$h/.config/systemd/user/vj-bridge.service
+: > $T/systemctl.log; : > $T/loginctl.log; : > $T/crontab.log; rm -f $T/crontab.txt
+export BRIDGE_ENV_TEXT="VJ_BRIDGE_TOKEN=123456789:$(printf 'c%.0s' {1..32})
+VJ_BRIDGE_CHAT_ID=-1001234567890
+VJ_BRIDGE_ALLOW=263847120"
+run_setup $h
+unset BRIDGE_ENV_TEXT
+assert "28 setup installs the bridge" has "$OUT" "VJ_SETUP_OK version=14" "bridge=systemd"
+assert "28 setup leaves 15 panel and 15 bridge groups" eval '[[ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" && "$(fx bstats $h/.claude/settings.json)" = "bridge=15 current=15 exact=15" ]]'
+: > $T/systemctl.log; : > $T/loginctl.log
+run_setup $h --uninstall-bridge
+assert "28 bridge uninstall reports removed and changed" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_OK service=removed hooks=changed" -a $RC -eq 0 ]
+assert "28 bridge dir removed" [ ! -e $d/bridge ]
+assert "28 unit file removed" [ ! -e $u ]
+assert "28 logged disable --now and disable-linger" eval 'grep -qF "disable --now vj-bridge.service" $T/systemctl.log && grep -qF "disable-linger" $T/loginctl.log'
+assert "28 panel hooks stay exact" [ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" ]
+assert "28 bridge hooks gone" [ "$(fx bstats $h/.claude/settings.json)" = "bridge=0 current=0 exact=0" ]
+assert "28 statusLine wrapper and version stay" eval '[[ -f $d/statusline.sh && -f $d/statusline.py && "$(<$d/version)" = 14 ]]'
+run_setup $h --uninstall-bridge
+assert "28 a second run is absent and unchanged" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_OK service=absent hooks=unchanged" -a $RC -eq 0 ]
+
+# 29. no user systemd: cron fallback with two marked lines, no unit file
+newhome; h=$REPLY; d=$h/.config/vibe-jump; u=$h/.config/systemd/user/vj-bridge.service
+: > $T/systemctl.log; : > $T/loginctl.log; : > $T/crontab.log; rm -f $T/crontab.txt
+export VJ_TEST_NO_SYSTEMD=1
+run_setup $h
+unset VJ_TEST_NO_SYSTEMD
+assert "29 setup reports bridge=cron" has "$OUT" "bridge=cron"
+assert "29 crontab holds two marked lines" [ "$(grep -cF '# vibe-jump-bridge' $T/crontab.txt)" = 2 ]
+assert "29 crontab has @reboot and */5" eval 'grep -qF "@reboot" $T/crontab.txt && grep -qF "*/5 * * * *" $T/crontab.txt'
+assert "29 no unit file written" [ ! -e $u ]
+run_setup $h --uninstall
+assert "29 uninstall removes the cron lines" [ -z "$(grep -F '# vibe-jump-bridge' $T/crontab.txt)" ]
+assert "29 uninstall leaves no unit file" [ ! -e $u ]
+
+# 30. the shipped zipapp's own selftest passes on this machine
+newhome; h=$REPLY; d=$h/.config/vibe-jump
+run_setup $h
+assert "30 pyz selftest prints ALL PASSED" [ "$("$PY" -I "$d/bridge/vj-bridge.pyz" selftest 2>&1 | tail -1)" = "ALL PASSED" ]
+
+# 31. the installed bridge command drains stdin without the ctl, then appends one record through it
+newhome; h=$REPLY; S=$h/.claude/settings.json
+run_setup $h
+BCMD="$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["command"])' "$(fx bcmd $S PermissionRequest)")"
+rm -f $h/.config/vibe-jump/bridge/vj-bridge-ctl
+out="$(print -r -- '{"hook_event_name":"Stop"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD")"; rc=$?
+assert "31 no ctl exits 0 and prints nothing" [ $rc -eq 0 -a -z "$out" ]
+mkdir -p $h/.config/vibe-jump/bridge
+printf '%s' "$BRIDGE_CTL_B64" | base64 -d > $h/.config/vibe-jump/bridge/vj-bridge-ctl
+chmod 700 $h/.config/vibe-jump/bridge/vj-bridge-ctl
+SP=$h/.config/vibe-jump/bridge/spool.jsonl
+print -r -- '{"hook_event_name":"Stop","session_id":"s1"}' | HOME=$h TMUX_PANE='%3' sh -c "$BCMD"; rc=$?
+assert "31 ctl exits 0" [ $rc -eq 0 ]
+assert "31 spool holds exactly one record" [ "$("$PY" -I -c 'import sys; print(sum(1 for l in open(sys.argv[1]) if l.strip()))' $SP)" = 1 ]
+assert "31 record is the hook body for pane %3" [ "$("$PY" -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()][0]; print(r["kind"], r["pane"], json.dumps(r["body"], sort_keys=True))' $SP)" = 'hook %3 {"hook_event_name": "Stop", "session_id": "s1"}' ]
 
 if (( fails )); then print "$fails FAILED"; exit 1; fi
 print "ALL PASSED"

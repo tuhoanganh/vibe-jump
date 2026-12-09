@@ -31,6 +31,22 @@ enum RenameTarget: Equatable {
 enum NameKey {
     static func pane(host: String, session: String) -> String { "pane|\(host)|\(session)" }
     static func hook(host: String, sessionId: String) -> String { "hook|\(host)|\(sessionId)" }
+
+    static func parse(_ raw: String) -> NameKeyTarget? {
+        let parts = raw.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        let host = String(parts[1]), value = String(parts[2])
+        switch String(parts[0]) {
+        case "pane": return .pane(host: host, session: value)
+        case "hook": return .hook(host: host, sessionId: value)
+        default: return nil
+        }
+    }
+}
+
+enum NameKeyTarget: Equatable {
+    case pane(host: String, session: String)
+    case hook(host: String, sessionId: String)
 }
 
 /// Custom names keyed by a stable id: a pane-backed session by host and tmux session, a hook-only session by host and Claude session id, a host by its key.

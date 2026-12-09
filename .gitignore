@@ -1,6 +1,9 @@
 .DS_Store
+__pycache__/
 app/.build/
 app/build/
 dev/in-progress/
 dev/backlog/
 dev/completed/
+.audit/
+.claude/

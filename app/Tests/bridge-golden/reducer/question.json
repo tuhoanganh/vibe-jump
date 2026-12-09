@@ -1,0 +1,204 @@
+{
+  "case" : "question",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "hook_event_name" : "UserPromptSubmit",
+        "permission_mode" : "default",
+        "prompt" : "Use the AskUserQuestion tool to ask me exactly one question. The question text is: Pick a color. The header is: Color. It is single select with exactly two options, Red and Blue, in that order. After you get the answer, reply with exactly ANSWER-<LABEL>, where <LABEL> is the chosen option label in upper case.",
+        "prompt_id" : "15ad7823-ee28-41f8-9c23-807badb6e556",
+        "session_id" : "01750bff-26af-4ccd-a2ea-ac6cc9f8af11",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/01750bff-26af-4ccd-a2ea-ac6cc9f8af11.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "s04-ask-perm-001-UserPromptSubmit.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PreToolUse",
+        "permission_mode" : "default",
+        "prompt_id" : "15ad7823-ee28-41f8-9c23-807badb6e556",
+        "session_id" : "01750bff-26af-4ccd-a2ea-ac6cc9f8af11",
+        "tool_input" : {
+          "questions" : [
+            {
+              "header" : "Color",
+              "multiSelect" : false,
+              "options" : [
+                {
+                  "description" : "Choose red.",
+                  "label" : "Red"
+                },
+                {
+                  "description" : "Choose blue.",
+                  "label" : "Blue"
+                }
+              ],
+              "question" : "Pick a color."
+            }
+          ]
+        },
+        "tool_name" : "AskUserQuestion",
+        "tool_use_id" : "toolu_0127sdpfS5hnEFPvkNCFQScc",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/01750bff-26af-4ccd-a2ea-ac6cc9f8af11.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "working",
+        "running" : 0,
+        "status" : "working",
+        "tasks" : null
+      },
+      "sample" : "s04-ask-perm-002-PreToolUse.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PermissionRequest",
+        "permission_mode" : "default",
+        "prompt_id" : "15ad7823-ee28-41f8-9c23-807badb6e556",
+        "session_id" : "01750bff-26af-4ccd-a2ea-ac6cc9f8af11",
+        "tool_input" : {
+          "questions" : [
+            {
+              "header" : "Color",
+              "multiSelect" : false,
+              "options" : [
+                {
+                  "description" : "Choose red.",
+                  "label" : "Red"
+                },
+                {
+                  "description" : "Choose blue.",
+                  "label" : "Blue"
+                }
+              ],
+              "question" : "Pick a color."
+            }
+          ]
+        },
+        "tool_name" : "AskUserQuestion",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/01750bff-26af-4ccd-a2ea-ac6cc9f8af11.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "answeringQuestion(1)",
+        "running" : 0,
+        "status" : "asking a question",
+        "tasks" : null
+      },
+      "sample" : "s04-ask-perm-003-PermissionRequest.json"
+    },
+    {
+      "body" : {
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "duration_ms" : 1,
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "PostToolUse",
+        "permission_mode" : "default",
+        "prompt_id" : "15ad7823-ee28-41f8-9c23-807badb6e556",
+        "session_id" : "01750bff-26af-4ccd-a2ea-ac6cc9f8af11",
+        "tool_input" : {
+          "answers" : {
+            "Pick a color." : "Blue"
+          },
+          "questions" : [
+            {
+              "header" : "Color",
+              "multiSelect" : false,
+              "options" : [
+                {
+                  "description" : "Choose red.",
+                  "label" : "Red"
+                },
+                {
+                  "description" : "Choose blue.",
+                  "label" : "Blue"
+                }
+              ],
+              "question" : "Pick a color."
+            }
+          ]
+        },
+        "tool_name" : "AskUserQuestion",
+        "tool_response" : {
+          "answers" : {
+            "Pick a color." : "Blue"
+          },
+          "questions" : [
+            {
+              "header" : "Color",
+              "multiSelect" : false,
+              "options" : [
+                {
+                  "description" : "Choose red.",
+                  "label" : "Red"
+                },
+                {
+                  "description" : "Choose blue.",
+                  "label" : "Blue"
+                }
+              ],
+              "question" : "Pick a color."
+            }
+          ]
+        },
+        "tool_use_id" : "toolu_0127sdpfS5hnEFPvkNCFQScc",
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/01750bff-26af-4ccd-a2ea-ac6cc9f8af11.jsonl"
+      },
+      "expect" : {
+        "finishes" : false,
+        "phase" : "thinking",
+        "running" : 0,
+        "status" : "thinking",
+        "tasks" : null
+      },
+      "sample" : "s04-ask-perm-004-PostToolUse.json"
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/private/tmp/vj-s01-scratch",
+        "effort" : {
+          "level" : "xhigh"
+        },
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "ANSWER-BLUE",
+        "permission_mode" : "default",
+        "prompt_id" : "15ad7823-ee28-41f8-9c23-807badb6e556",
+        "session_crons" : [
+
+        ],
+        "session_id" : "01750bff-26af-4ccd-a2ea-ac6cc9f8af11",
+        "stop_hook_active" : false,
+        "transcript_path" : "/Users/user/.claude/projects/-private-tmp-vj-s01-scratch/01750bff-26af-4ccd-a2ea-ac6cc9f8af11.jsonl"
+      },
+      "expect" : {
+        "finishes" : true,
+        "phase" : "done",
+        "running" : 0,
+        "status" : "done",
+        "tasks" : null
+      },
+      "sample" : "s04-ask-perm-005-Stop.json"
+    }
+  ]
+}
