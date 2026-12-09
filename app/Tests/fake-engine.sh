@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail | focusfail | agentsfail
+# Stand-in for the vibe-jump engine. FAKE_MODE: ok (default) | fail | garbage | slow | killfail | focusfail | agentsfail | planrepro
 LOG=${FAKE_ENGINE_LOG:-/tmp/vj-fake-engine.log}
 print -r -- "$(date +%H:%M:%S) $*" >> "$LOG"
 
@@ -33,6 +33,10 @@ JSON
     ;;
   --local-agents)
     if [[ "${FAKE_MODE:-ok}" == agentsfail ]]; then print -u2 "claude agents failed"; exit 1; fi
+    if [[ "${FAKE_MODE:-ok}" == planrepro ]]; then
+      print '[{"pid":4242,"cwd":"/Users/user/Dropbox/git/svtech/grafana-entities","kind":"interactive","startedAt":1,"sessionId":"planrepro","name":"grafana-entities-24","status":"idle"}]'
+      exit 0
+    fi
     cat <<JSON
 [
  {"pid":1001,"id":"0badf00d","cwd":"/work/bg-one","kind":"background","startedAt":1,"sessionId":"0badf00d-aaaa-bbbb-cccc-000000000001","name":"nightly-sweep","status":"busy","state":"working"},

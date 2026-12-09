@@ -179,6 +179,14 @@ extension SessionCard {
         case .host: project
         case .project: hostLabel
         }
-        return (prefix.isEmpty || prefix == name ? nil : prefix, name)
+        let shown = shownName
+        return (prefix.isEmpty || prefix == shown ? nil : prefix, shown)
+    }
+
+    /// Custom name, then Claude's session name, then the session id's first eight characters, as `TopicNaming.name` orders them.
+    /// A pane with no hook record yet has only its tmux name.
+    private var shownName: String {
+        guard let sessionKey else { return name }
+        return TopicNaming.name(sessionId: sessionKey.sessionId, custom: nil, sessionName: sessionName)
     }
 }

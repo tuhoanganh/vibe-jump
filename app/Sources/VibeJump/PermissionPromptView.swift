@@ -70,10 +70,32 @@ extension PermissionAnswer {
     var ink: NSColor { self == .allowOnce ? NSColor(hex: 0x1D1D1F) : .white }
 }
 
-private struct AnswerButtonStyle: ButtonStyle {
-    let answer: PermissionAnswer
+extension PlanMode {
+    var answerStyle: AnswerButtonStyle {
+        switch self {
+        case .auto: AnswerButtonStyle(answer: .alwaysAllow)
+        case .manual: AnswerButtonStyle(answer: .allowOnce)
+        case .bypass: AnswerButtonStyle(answer: .bypass)
+        }
+    }
+}
+
+struct AnswerButtonStyle: ButtonStyle {
+    let fill: NSColor
+    let ink: NSColor
+    let outlined: Bool
 
     @Environment(\.isEnabled) private var isEnabled
+
+    init(answer: PermissionAnswer) {
+        self.init(fill: answer.fill, ink: answer.ink, outlined: answer == .allowOnce)
+    }
+
+    init(fill: NSColor, ink: NSColor, outlined: Bool) {
+        self.fill = fill
+        self.ink = ink
+        self.outlined = outlined
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control)
@@ -82,10 +104,10 @@ private struct AnswerButtonStyle: ButtonStyle {
             .fontWeight(.medium)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .foregroundStyle(Color(nsColor: answer.ink))
+            .foregroundStyle(Color(nsColor: ink))
             .frame(maxWidth: .infinity, minHeight: 26)
-            .background(shape.fill(Color(nsColor: answer.fill)))
-            .overlay(shape.strokeBorder(Ink.separator, lineWidth: answer == .allowOnce ? 0.5 : 0))
+            .background(shape.fill(Color(nsColor: fill)))
+            .overlay(shape.strokeBorder(Ink.separator, lineWidth: outlined ? 0.5 : 0))
             .contentShape(shape)
             .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
     }

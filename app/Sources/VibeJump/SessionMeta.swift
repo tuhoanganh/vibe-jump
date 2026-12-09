@@ -25,6 +25,19 @@ struct SessionMeta: Equatable, Sendable {
     }
 }
 
+extension ModelName {
+    private static let families = ["opus", "sonnet", "haiku", "fable"]
+
+    /// A display name with a space or a capital is already for people. A router can report its own id there, such as `claude-combo-opus-5-5`.
+    /// Only an id naming a known family is rewritten, so an unknown id reaches the card as sent.
+    static func readable(_ raw: String) -> String {
+        if raw.contains(where: { $0 == " " || $0.isUppercase }) { return raw }
+        let id = raw.split(separator: "[", maxSplits: 1).first.map(String.init) ?? raw
+        guard families.contains(where: id.contains) else { return raw }
+        return short(id) ?? raw
+    }
+}
+
 enum StatuslineText {
     static let pathLimit = 1024
 
