@@ -104,6 +104,7 @@ extension SelfTest {
         await checkTopicTransportOrder()
         checkTelegramTopics()
         checkTelegramConversation(samplesDir: samplesDir)
+        await checkTelegramAsks()
         await checkBridgeNotify()
         await checkRuntimeReadiness()
         await checkTopicListedNames()

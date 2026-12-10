@@ -242,6 +242,9 @@ enum TelegramPollOutcome: Equatable, Sendable {
 /// The offset is committed before any reply is queued, so a restart never replays an action.
 final class TelegramPoller: @unchecked Sendable {
     typealias Provider = @Sendable () async -> (TelegramPollSettings, TelegramBot)?
+    /// The callback answer for a button press: its token and button index in, the text the owner sees out.
+    typealias PressHandler = @Sendable (String, Int) async -> String
+    static let noAsks: PressHandler = { _, _ in "expired" }
 
     static let pollTimeout = 50
     static let httpTimeout: TimeInterval = 60
@@ -254,6 +257,7 @@ final class TelegramPoller: @unchecked Sendable {
     private let log: @Sendable (String) -> Void
     private let onConflict: @Sendable () async -> Void
     private let onPin: @Sendable (TelegramPin) async -> Void
+    private let onPress: PressHandler
     private let ownsTopic: (@Sendable (Int?) -> Bool)?
     private let sleep: @Sendable (TimeInterval) async -> Void
     private var task: Task<Void, Never>?
@@ -263,6 +267,7 @@ final class TelegramPoller: @unchecked Sendable {
          log: @escaping @Sendable (String) -> Void,
          onConflict: @escaping @Sendable () async -> Void = {},
          onPin: @escaping @Sendable (TelegramPin) async -> Void,
+         onPress: @escaping PressHandler = TelegramPoller.noAsks,
          ownsTopic: (@Sendable (Int?) -> Bool)? = nil,
          sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
              guard seconds > 0 else { return }
@@ -273,6 +278,7 @@ final class TelegramPoller: @unchecked Sendable {
         self.log = log
         self.onConflict = onConflict
         self.onPin = onPin
+        self.onPress = onPress
         self.ownsTopic = ownsTopic
         self.sleep = sleep
     }
@@ -303,8 +309,8 @@ final class TelegramPoller: @unchecked Sendable {
             }
             let outcome = await Self.pollOnce(client: bot.client, config: config, queue: bot.queue,
                                               offsetURL: offsetURL, botUsername: bot.username,
-                                              botId: bot.botId, log: log, onPin: onPin, drain: false,
-                                              ownsTopic: ownsTopic)
+                                              botId: bot.botId, log: log, onPin: onPin, onPress: onPress,
+                                              drain: false, ownsTopic: ownsTopic)
             switch outcome {
             case .ok:
                 failures = 0
@@ -336,6 +342,7 @@ final class TelegramPoller: @unchecked Sendable {
     static func pollOnce(client: TelegramClient, config: TelegramPollSettings, queue: TelegramBotQueue,
                          offsetURL: URL, botUsername: String, botId: Int64? = nil,
                          log: @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
+                         onPress: PressHandler = TelegramPoller.noAsks,
                          drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
         let state = TelegramOffset.resume(offsetURL, botId: botId, log: log)
         let payload: [String: Any] = [
@@ -355,14 +362,14 @@ final class TelegramPoller: @unchecked Sendable {
         case .updates(let updates):
             return await apply(updates, config: config, queue: queue, offset: state.offset,
                                offsetURL: offsetURL, botId: botId, botUsername: botUsername, log: log,
-                               onPin: onPin, drain: drain, ownsTopic: ownsTopic)
+                               onPin: onPin, onPress: onPress, drain: drain, ownsTopic: ownsTopic)
         }
     }
 
     private static func apply(_ updates: [TelegramUpdate], config: TelegramPollSettings,
                               queue: TelegramBotQueue, offset: Int, offsetURL: URL, botId: Int64?,
                               botUsername: String, log: @Sendable (String) -> Void,
-                              onPin: @Sendable (TelegramPin) async -> Void,
+                              onPin: @Sendable (TelegramPin) async -> Void, onPress: PressHandler,
                               drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
         guard !updates.isEmpty else { return .ok(accepted: 0, dropped: 0) }
 
@@ -402,9 +409,9 @@ final class TelegramPoller: @unchecked Sendable {
                 await deliver(notice("Not yet", chatId: config.chatId, thread: thread,
                                      updateId: update.updateId, silent: true),
                               queue: queue, drain: drain)
-            case .press(_, _, let callbackId):
+            case .press(let token, let index, let callbackId):
                 accepted += 1
-                await deliver(answer(callbackId), queue: queue, drain: drain)
+                await deliver(answer(callbackId, text: await onPress(token, index)), queue: queue, drain: drain)
             }
         }
         if drain { while await queue.step() == .more {} }
@@ -421,10 +428,10 @@ final class TelegramPoller: @unchecked Sendable {
         return TelegramOp(key: "notice:\(updateId)", priority: .notice, calls: [.json("sendMessage", fields)])
     }
 
-    private static func answer(_ callbackId: String) -> TelegramOp {
-        TelegramOp(key: "answer:\(callbackId)", priority: .notice,
-                   calls: [.json("answerCallbackQuery",
-                                 ["callback_query_id": callbackId, "text": "expired"])])
+    private static func answer(_ callbackId: String, text: String) -> TelegramOp {
+        var fields: [String: Any] = ["callback_query_id": callbackId]
+        if !text.isEmpty { fields["text"] = text }
+        return TelegramOp(key: "answer:\(callbackId)", priority: .ask, calls: [.json("answerCallbackQuery", fields)])
     }
 }
 

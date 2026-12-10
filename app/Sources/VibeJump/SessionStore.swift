@@ -34,6 +34,18 @@ struct HeldAsk {
     var card: CardAsk { CardAsk(id: id, prompt: prompt, route: route, sending: sending) }
 }
 
+enum AnswerSource: String, Equatable, Sendable {
+    case mac, telegram
+}
+
+/// How a held ask ended, which the Telegram bridge writes on the ask's message.
+enum AskEnd: Equatable, Sendable {
+    case answered(by: AnswerSource, label: String?)
+    case terminal
+    case replaced
+    case gone
+}
+
 struct CardAsk: Equatable {
     let id: UUID
     let prompt: HeldPrompt
@@ -79,6 +91,8 @@ enum SessionChange: Equatable, Sendable {
     case archiveChanged(SessionKey, archived: Bool)
     /// A hook event the Telegram bridge turns into a reply, an echo, or a one-liner.
     case telegram(TelegramHook)
+    case askHeld(SessionKey)
+    case askEnded(SessionKey, id: UUID, AskEnd)
 }
 
 struct ScrollRequest: Equatable {
@@ -324,32 +338,35 @@ final class SessionStore: ObservableObject {
                 hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .hook(continuation)))
             }
         } onCancel: {
-            Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed) }
+            Task { @MainActor in self.release(key, id: id, reason: "peer closed", outcome: .dismissed, end: .terminal) }
         }
     }
 
     private func hold(_ key: SessionKey, _ ask: HeldAsk) {
-        release(key, reason: "replaced")
+        release(key, reason: "replaced", end: .replaced)
         held[key] = ask
         AppLog.write("ask hold \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name)\(ask.route == .pane ? " on the pane" : "")")
+        changeFeed.send(.askHeld(key))
         onAttention(.raised(ask.prompt.isQuestion ? .question : .permission, key))
     }
 
-    func answer(_ key: SessionKey, _ answer: PermissionAnswer) {
+    func answer(_ key: SessionKey, _ answer: PermissionAnswer, by source: AnswerSource = .mac) {
         guard let ask = held[key], case .permission(let prompt) = ask.prompt, ask.sending == nil, prompt.offers(answer, on: ask.route) else { return }
         answeredAt[key] = Date()
         switch ask.channel {
         case .hook:
             guard let reply = answer.hookReply(suggestions: prompt.suggestions) else { return }
-            release(key, reply, reason: "answered \(answer.rawValue)", outcome: answer.outcome(on: .hook))
+            release(key, reply, reason: "answered \(answer.rawValue)", outcome: answer.outcome(on: .hook),
+                    end: .answered(by: source, label: answer.label(on: .hook)))
         case .pane(let host, let pane):
             held[key]?.sending = answer
             AppLog.write("ask send \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(answer.rawValue) to \(pane)")
-            Task { await send(answer, to: host, pane: pane, for: key, ask: ask.id, expect: prompt.expect) }
+            Task { await send(answer, to: host, pane: pane, for: key, ask: ask.id, expect: prompt.expect, by: source) }
         }
     }
 
-    private func send(_ answer: PermissionAnswer, to host: String, pane: String, for key: SessionKey, ask id: UUID, expect: String) async {
+    private func send(_ answer: PermissionAnswer, to host: String, pane: String, for key: SessionKey, ask id: UUID, expect: String,
+                      by source: AnswerSource) async {
         let result: Result<PaneAnswer, Error>
         do { result = .success(try await engine.answer(host: host, pane: pane, answer, expect: expect)) } catch { result = .failure(error) }
         guard held[key]?.id == id else { return }
@@ -357,12 +374,13 @@ final class SessionStore: ObservableObject {
         switch result {
         case .success(.sent(cleared: true)):
             answeredAt[key] = Date()
-            release(key, reason: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane))
+            release(key, reason: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane),
+                    end: .answered(by: source, label: answer.label(on: .pane)))
         case .success(.sent(cleared: false)):
             held[key]?.sending = nil
             report(headline, EngineError.rejected("The key was sent, but Claude still shows the prompt."))
         case .success(.refused(let reason, dialogShown: false)):
-            release(key, reason: "no dialog on the pane", outcome: .dismissed)
+            release(key, reason: "no dialog on the pane", outcome: .dismissed, end: .gone)
             report(headline, EngineError.rejected(reason))
         case .success(.refused(let reason, dialogShown: true)):
             held[key]?.sending = nil
@@ -378,31 +396,34 @@ final class SessionStore: ObservableObject {
         guard let ask = held[key], case .plan(let prompt) = ask.prompt, case .hook = ask.channel,
               let reply = prompt.hookReply(answer) else { return }
         answeredAt[key] = Date()
-        release(key, reply, reason: "answered plan \(answer.logLabel)", outcome: answer.outcome)
+        release(key, reply, reason: "answered plan \(answer.logLabel)", outcome: answer.outcome,
+                end: .answered(by: .mac, label: nil))
     }
 
     func answer(_ key: SessionKey, choices: [QuestionChoice]) {
         guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
         answeredAt[key] = Date()
-        release(key, reply, reason: "answered question", outcome: .allowed)
+        release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: .mac, label: nil))
     }
 
-    private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil) {
+    private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil,
+                         end: AskEnd) {
         guard let ask = held[key], id == nil || ask.id == id else { return }
         held[key] = nil
         AppLog.write("ask release \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(reason)")
         if let outcome { log(live.resolve(key, tool: ask.tool, outcome)) }
         if case .hook(let continuation) = ask.channel { continuation.resume(returning: reply) }
         if held.isEmpty { onAttention(.emptied) }
+        changeFeed.send(.askEnded(key, id: ask.id, end))
     }
 
     private func releaseStale() {
         for (key, ask) in held {
             switch live.records[key]?.phase {
             case let phase? where phase.prompt(for: ask.tool) != nil: continue
-            case .needsPermission?, .answeringQuestion?: release(key, reason: "replaced")
-            case nil: release(key, reason: "session gone")
-            default: release(key, reason: "phase changed")
+            case .needsPermission?, .answeringQuestion?: release(key, reason: "replaced", end: .replaced)
+            case nil: release(key, reason: "session gone", end: .gone)
+            default: release(key, reason: "phase changed", end: .terminal)
             }
         }
     }
