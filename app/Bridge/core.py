@@ -23,7 +23,7 @@ import store
 import subagents
 import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
-                   Drop, DropReason, EditAgentList, EditOpening, EditStatus, Ended, EventKind, Live,
+                   Done, Drop, DropReason, EditAgentList, EditOpening, EditStatus, Ended, EventKind, Live,
                    MessagePost, MetaSeen, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult,
                    PaneId, PanesSeen, Pinned, PostAgentList, PostMessage, PostOpening, PostStatus, Press,
                    Priority, ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId,
@@ -344,7 +344,9 @@ class Core:
                 self._hold(session_id, post)
             return
         if kind is EventKind.STOP:
-            if change is None or not change.finishes:
+            # The reply ignores the panel's Finished rule. A turn that leaves background work running, or a
+            # system turn, still ends with text the owner reads. A repeated Stop at done changes no phase.
+            if change is None or not isinstance(change.new, Done):
                 return
         elif kind in (EventKind.PRE_COMPACT, EventKind.POST_COMPACT):
             if change is None:

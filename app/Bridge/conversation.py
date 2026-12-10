@@ -1,8 +1,9 @@
 """What a hook event posts into its topic: a reply, a prompt echo, or a one-liner.
 
-Mirrors the Mac's TelegramBridge.receive, PromptEchoes, and MessagePost. The finish gate and the
+Mirrors the Mac's TelegramBridge.receive, PromptEchoes, and MessagePost. The reply gate and the
 echo skip are state decisions, so core applies them; everything here is a pure transform over one
-HookEvent, which is what app/Tests/bridge-golden/conversation pins against the Swift output.
+HookEvent. app/Tests/bridge-golden/conversation pins both against the Swift output: a sample file
+holds one event's posts, a turn file a hook sequence's posts through core.
 """
 from __future__ import annotations
 
@@ -29,8 +30,8 @@ COMPACTING_FINISHED = "✅ Compaction finished"
 def posts_for(event: model.HookEvent) -> tuple[MessagePost, ...]:
     """The messages one hook produces when it is allowed to post. Empty for anything else.
 
-    The caller gates a Stop on change.finishes and compaction on a phase change; a UserPromptSubmit
-    on the echo skip. A system-injected prompt yields nothing because display_prompt returns None.
+    The caller posts a main-thread Stop only when its phase change lands in done, not on the panel's
+    Finished, and compaction only on a phase change; a UserPromptSubmit on the echo skip. A system-injected prompt yields nothing because display_prompt returns None.
     """
     if event.agent is not None:
         return ()

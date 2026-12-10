@@ -132,7 +132,7 @@ extension SelfTest {
         hooks = []
 
         feed(.stop(lastAssistantMessage: "Done."))
-        check("plumbing: a real Finished carries the Stop message", hooks == [.finished(key, text: "Done.")], "\(hooks)")
+        check("plumbing: a Stop carries its reply", hooks == [.reply(key, text: "Done.")], "\(hooks)")
         hooks = []
 
         feed(.stop(lastAssistantMessage: "Done."))
@@ -171,11 +171,32 @@ extension SelfTest {
         check("plumbing: a subagent event posts nothing", hooks.isEmpty)
 
         let bgSession = "88f2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let bgKey = SessionKey(host: SessionKey.local, sessionId: bgSession)
         feed(.userPromptSubmit(prompt: "start work"), session: bgSession)
         hooks = []
         feed(.stop(lastAssistantMessage: "partial"),
-             background: BackgroundTasks(agents: [], jobs: ["job1"]), session: bgSession)
-        check("plumbing: a Stop while a background job runs is not a Finished", hooks.isEmpty)
+             background: BackgroundTasks(agents: ["a-bg"], jobs: ["job1"]), session: bgSession)
+        check("plumbing: a Stop while background work runs carries its reply",
+              hooks == [.reply(bgKey, text: "partial")], "\(hooks)")
+        hooks = []
+        feed(.userPromptSubmit(prompt: "<task-notification>\n<task-id>job1</task-id>\n</task-notification>"),
+             session: bgSession)
+        feed(.stop(lastAssistantMessage: "The job finished."), background: BackgroundTasks(), session: bgSession)
+        check("plumbing: a task-notification turn carries its own reply and not the earlier one",
+              hooks == [.reply(bgKey, text: "The job finished.")], "\(hooks)")
+        hooks = []
+
+        let restartSession = "99e2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let restartKey = SessionKey(host: SessionKey.local, sessionId: restartSession)
+        feed(.stop(lastAssistantMessage: "After the restart."), session: restartSession)
+        check("plumbing: a Stop on a record that never saw its prompt carries its reply",
+              hooks == [.reply(restartKey, text: "After the restart.")], "\(hooks)")
+        hooks = []
+        feed(.userPromptSubmit(prompt: "delegate"), session: restartSession)
+        hooks = []
+        feed(.stop(lastAssistantMessage: "from inside"), agent: AgentOrigin(id: "a1", type: "Explore"),
+             session: restartSession)
+        check("plumbing: a subagent's Stop posts nothing", hooks.isEmpty, "\(hooks)")
     }
 
     private static func checkTelegramBridgeMessages() {
@@ -235,9 +256,9 @@ extension SelfTest {
               log.all.contains("tg message post 99f2544e thread=55 parts=1 silent")
                 && !log.all.joined().contains("hello"), "\(log.all)")
 
-        bridge.handle(.telegram(.finished(key, text: "**PONG-A**")))
+        bridge.handle(.telegram(.reply(key, text: "**PONG-A**")))
         let replyOp = recorder.take().first
-        check("messages: a Finished posts one sounding HTML reply",
+        check("messages: a reply posts one sounding HTML message",
               replyOp == .postMessage(key, threadId: 55,
                                       post: MessagePost(parts: ["<b>PONG-A</b>"], silent: false, html: true,
                                                         priority: .reply, sequence: 2)),
@@ -257,7 +278,7 @@ extension SelfTest {
         let long = (1...3).map { "Paragraph \($0): " + String(repeating: "word ", count: 900) }.joined(separator: "\n\n")
         let parts = TelegramHTML.parts(long)
         check("messages: a long reply splits into several parts", parts.count >= 2, "\(parts.count)")
-        bridge.handle(.telegram(.finished(key, text: long)))
+        bridge.handle(.telegram(.reply(key, text: long)))
         let longOp = recorder.take().first
         let longCalls = longOp?.calls(chatId: -100) ?? []
         let longTexts = longCalls.compactMap {
@@ -425,7 +446,7 @@ extension SelfTest {
         _ = openTopic(thread: 55, firstMessage: 98)
 
         bridge.handle(.telegram(.prompt(key, text: "first", raw: "first")))
-        bridge.handle(.telegram(.finished(key, text: "second")))
+        bridge.handle(.telegram(.reply(key, text: "second")))
         let sent = recorder.take().filter { $0.kind == .message }
         guard sent.count == 2 else { check("requeue: the echo and the reply go out", false, "\(sent)"); return }
         let echoPost = MessagePost(parts: PromptEchoes.htmlParts("first"), silent: true, html: true,
@@ -450,7 +471,7 @@ extension SelfTest {
         let third = recorder.take().filter { $0.kind == .message }
         guard third.count == 1 else { check("requeue: two queued messages keep their order", false, "\(third)"); return }
         bridge.finish(third[0], .threadGone)
-        bridge.handle(.telegram(.finished(key, text: "fourth")))
+        bridge.handle(.telegram(.reply(key, text: "fourth")))
         let recreating = recorder.take()
         check("requeue: nothing is sent while the topic is being recreated",
               recreating.allSatisfy { $0.kind != .message }, "\(recreating)")
@@ -485,7 +506,7 @@ extension SelfTest {
         apply(.sessionStart(source: "startup"))
         bridge.handle(.live)
         bridge.handle(.telegram(.prompt(key, text: "Reply PONG", raw: "Reply PONG")))
-        bridge.handle(.telegram(.finished(key, text: "PONG")))
+        bridge.handle(.telegram(.reply(key, text: "PONG")))
         apply(.sessionEnd(reason: "other"))
         bridge.handle(.live)
 
@@ -764,5 +785,143 @@ extension SelfTest {
               "\(String(describing: TelegramAvatar.load(url)))")
         let missing = dir.appendingPathComponent("absent.json")
         check("avatar: a missing record loads as none", TelegramAvatar.load(missing) == nil)
+    }
+
+    /// Hook sequences replayed through SessionStore and TelegramBridge, so the VM bridge's core posts the
+    /// same messages. Every main-thread turn posts its reply once, whatever background work still runs
+    /// and whoever started the turn; a subagent's Stop and a repeated Stop post nothing.
+    static func writeConversationTurnsGolden(to outDir: URL) {
+        let sid = "60fe5f43-0000-4000-8000-000000000001"
+        func body(_ name: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+            var object: [String: Any] = ["hook_event_name": name, "session_id": sid,
+                                         "cwd": "/home/jun/proj", "transcript_path": "/t"]
+            object.merge(extra) { _, new in new }
+            return object
+        }
+        let start = body("SessionStart", ["source": "startup"])
+        let bgAgentInput: [String: Any] = ["description": "Long review", "subagent_type": "general-purpose",
+                                           "run_in_background": true]
+        let fgAgentInput: [String: Any] = ["description": "Quick look", "subagent_type": "Explore"]
+        let bashInput: [String: Any] = ["command": "sleep 15", "description": "Sleep", "run_in_background": true]
+        let readInput: [String: Any] = ["file_path": "/home/jun/proj/notes.md"]
+        let bgAgent: [String: Any] = ["id": "a-bg", "type": "subagent", "status": "running", "description": "Long review"]
+        let bgJob: [String: Any] = ["id": "bt1", "type": "shell", "status": "running", "description": "Sleep",
+                                    "command": "sleep 15"]
+        let notification = "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n</task-notification>"
+        let idle = body("Notification", ["notification_type": "idle_prompt", "message": "Claude is waiting for your input"])
+        let cases: [(name: String, replies: [String], steps: [[String: Any]])] = [
+            ("turn-background-agent", ["Started the <b>review</b>.", "Still reviewing."], [
+                start,
+                body("UserPromptSubmit", ["prompt": "start a background review"]),
+                body("PreToolUse", ["tool_name": "Agent", "tool_input": bgAgentInput, "tool_use_id": "call-bg"]),
+                body("SubagentStart", ["agent_id": "a-bg", "agent_type": "general-purpose"]),
+                body("PostToolUse", ["tool_name": "Agent", "tool_input": bgAgentInput, "tool_use_id": "call-bg",
+                                     "tool_response": ["agentId": "a-bg", "status": "async_launched"]]),
+                body("Stop", ["last_assistant_message": "Started the **review**.", "background_tasks": [bgAgent]]),
+                idle,
+                body("UserPromptSubmit", ["prompt": "anything else?"]),
+                body("Stop", ["last_assistant_message": "Still reviewing.", "background_tasks": [bgAgent]]),
+            ]),
+            ("turn-deferred-finish", ["Started it.", "It printed BG-DONE."], [
+                start,
+                body("UserPromptSubmit", ["prompt": "run the sleep in the background"]),
+                body("PreToolUse", ["tool_name": "Bash", "tool_input": bashInput, "tool_use_id": "call-bash"]),
+                body("PostToolUse", ["tool_name": "Bash", "tool_input": bashInput, "tool_use_id": "call-bash",
+                                     "tool_response": ["stdout": "", "backgroundTaskId": "bt1"]]),
+                body("Stop", ["last_assistant_message": "Started it.", "background_tasks": [bgJob]]),
+                body("UserPromptSubmit", ["prompt": notification]),
+                body("Stop", ["last_assistant_message": "It printed BG-DONE.", "background_tasks": []]),
+                body("Stop", ["last_assistant_message": "It printed BG-DONE.", "background_tasks": []]),
+                idle,
+            ]),
+            ("turn-task-notification", ["Hello.", "The job finished."], [
+                start,
+                body("UserPromptSubmit", ["prompt": "hello"]),
+                body("Stop", ["last_assistant_message": "Hello.", "background_tasks": []]),
+                body("UserPromptSubmit", ["prompt": notification]),
+                body("Stop", ["last_assistant_message": "The job finished.", "background_tasks": []]),
+            ]),
+            ("turn-fresh-record", ["After the restart."], [
+                start,
+                body("PreToolUse", ["tool_name": "Read", "tool_input": readInput, "tool_use_id": "call-read"]),
+                body("PostToolUse", ["tool_name": "Read", "tool_input": readInput, "tool_use_id": "call-read",
+                                     "tool_response": ["content": "notes"]]),
+                body("Stop", ["last_assistant_message": "After the restart."]),
+            ]),
+            ("turn-subagent-stop", ["The agent finished."], [
+                start,
+                body("UserPromptSubmit", ["prompt": "run one agent"]),
+                body("PreToolUse", ["tool_name": "Agent", "tool_input": fgAgentInput, "tool_use_id": "call-fg"]),
+                body("SubagentStart", ["agent_id": "a-fg", "agent_type": "Explore"]),
+                body("Stop", ["agent_id": "a-fg", "agent_type": "Explore", "last_assistant_message": "From inside."]),
+                body("SubagentStop", ["agent_id": "a-fg", "agent_type": "Explore", "last_assistant_message": "Report."]),
+                body("PostToolUse", ["tool_name": "Agent", "tool_input": fgAgentInput, "tool_use_id": "call-fg",
+                                     "tool_response": ["agentId": "a-fg", "status": "completed"]]),
+                body("Stop", ["last_assistant_message": "The agent finished.", "background_tasks": []]),
+            ]),
+        ]
+        for (name, replies, steps) in cases {
+            guard let posts = conversationTurnPosts(steps) else {
+                check("bridge conversation golden \(name)", false, "a step did not decode")
+                continue
+            }
+            let sounding = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }
+                .flatMap { $0["parts"] as? [String] ?? [] }
+            check("conversation turns \(name): each main-thread turn posts its reply once, and nothing else sounds",
+                  sounding == replies, "\(sounding)")
+            let document: [String: Any] = [
+                "case": name,
+                "steps": zip(steps, posts).map { ["body": $0.0, "posts": $0.1] },
+            ]
+            do {
+                let data = try JSONSerialization.data(withJSONObject: document,
+                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                try (data + Data("\n".utf8)).write(to: outDir.appendingPathComponent("\(name).json"), options: .atomic)
+                check("bridge conversation golden \(name) (\(steps.count) steps)", true)
+            } catch {
+                check("bridge conversation golden \(name)", false, "\(error)")
+            }
+        }
+    }
+
+    /// Each step's messages, after every op the bridge sends is answered. Nil when a step does not decode.
+    private static func conversationTurnPosts(_ steps: [[String: Any]]) -> [[[String: Any]]]? {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-turns-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { _ in })
+        bridge.start()
+        var changes: [SessionChange] = []
+        let sink = store.changeFeed.sink { changes.append($0) }
+        defer { sink.cancel() }
+        var nextMessage = 100
+        var result: [[[String: Any]]] = []
+        for step in steps {
+            guard let data = try? JSONSerialization.data(withJSONObject: step),
+                  let event = try? HookEvent.decode(from: data) else { return nil }
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+            let pending = changes
+            changes = []
+            pending.forEach(bridge.handle)
+            var posts: [[String: Any]] = []
+            for _ in 0..<10 {
+                let ops = recorder.take()
+                if ops.isEmpty { break }
+                for op in ops {
+                    if case .postMessage(_, _, let post) = op {
+                        posts.append(["parts": post.parts, "silent": post.silent, "html": post.html])
+                    }
+                    nextMessage += 1
+                    bridge.finish(op, .ok(op.kind == .create ? TelegramReply(threadId: 55)
+                                                             : TelegramReply(messageId: nextMessage)))
+                }
+            }
+            result.append(posts)
+        }
+        return result
     }
 }

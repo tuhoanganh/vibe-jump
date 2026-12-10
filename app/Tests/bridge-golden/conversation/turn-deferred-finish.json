@@ -1,0 +1,163 @@
+{
+  "case" : "turn-deferred-finish",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "run the sleep in the background",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "<b>Your prompt</b>\n<blockquote expandable>run the sleep in the background</blockquote>"
+          ],
+          "silent" : true
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "command" : "sleep 15",
+          "description" : "Sleep",
+          "run_in_background" : true
+        },
+        "tool_name" : "Bash",
+        "tool_use_id" : "call-bash",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PostToolUse",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "command" : "sleep 15",
+          "description" : "Sleep",
+          "run_in_background" : true
+        },
+        "tool_name" : "Bash",
+        "tool_response" : {
+          "backgroundTaskId" : "bt1",
+          "stdout" : ""
+        },
+        "tool_use_id" : "call-bash",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+          {
+            "command" : "sleep 15",
+            "description" : "Sleep",
+            "id" : "bt1",
+            "status" : "running",
+            "type" : "shell"
+          }
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Started it.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Started it."
+          ],
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n</task-notification>",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "It printed BG-DONE.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "It printed BG-DONE."
+          ],
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "It printed BG-DONE.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Notification",
+        "message" : "Claude is waiting for your input",
+        "notification_type" : "idle_prompt",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    }
+  ]
+}

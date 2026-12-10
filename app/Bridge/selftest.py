@@ -9,6 +9,12 @@ Python side never writes them.
         "body": {...}, "expect": {"phase": "...", "status": "...", "finishes": false,
         "running": 0, "tasks": null}}]}
 
+    bridge-golden/conversation/<sample>.json
+      {"sample": "remote-010-Stop.json", "posts": [{"parts": [...], "silent": false, "html": true}]}
+
+    bridge-golden/conversation/turn-<case>.json
+      {"case": "...", "steps": [{"body": {...}, "posts": [...]}]}
+
     bridge-golden/subagents/<case>.json
       {"case": "...", "steps": [{"kind": "call|start|stop|turn", ...}], "texts": [null, "..."]}
 """
@@ -924,8 +930,10 @@ def _check_core_stop(tmp: Path) -> None:
     core = core_module.Core.start(store.Saved())
     _open_session(core)
     effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="hi")])], 1000.0)
-    _eq([type(op) for op in effects.ops], [model.EditStatus])
-    _eq(effects.ops[0].text.split("\n")[0], "done")
+    statuses = [op for op in effects.ops if isinstance(op, model.EditStatus)]
+    _eq([op.text.split("\n")[0] for op in statuses], ["done"])
+    # The record never saw this turn's prompt, as after a restart, and the reply still posts.
+    _eq([m.post.parts for m in _messages(effects)], [("hi",)])
 
 
 def _check_core_end(tmp: Path) -> None:
@@ -1589,18 +1597,41 @@ def _check_golden_conversation(root: Path) -> tuple[int, int]:
     for path in sorted((root / "conversation").glob("*.json")):
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
-            fixture = json.loads((samples / document["sample"]).read_text(encoding="utf-8"))
-            event = reducer.decode(fixture.get("body", fixture))
-            posts = conversation.posts_for(event)
-            got = [{"parts": list(post.parts), "silent": post.silent, "html": post.html} for post in posts]
-            _eq(got, document["posts"])
+            if "steps" in document:
+                _replay_conversation_turns(document["steps"])
+                count = f"{len(document['steps'])} steps"
+            else:
+                fixture = json.loads((samples / document["sample"]).read_text(encoding="utf-8"))
+                event = reducer.decode(fixture.get("body", fixture))
+                _eq(_post_dicts(conversation.posts_for(event)), document["posts"])
+                count = f"{len(document['posts'])} posts"
         except Exception as err:
             failed += 1
             print(f"FAIL golden conversation {path.stem} ({err})")
         else:
             passed += 1
-            print(f"PASS golden conversation {path.stem} ({len(document['posts'])} posts)")
+            print(f"PASS golden conversation {path.stem} ({count})")
     return passed, failed
+
+
+def _post_dicts(posts) -> list[dict]:
+    return [{"parts": list(post.parts), "silent": post.silent, "html": post.html} for post in posts]
+
+
+def _replay_conversation_turns(steps: list) -> None:
+    """Each step's hook through core, every op answered, must post what the Mac posted."""
+    core = core_module.Core.start(store.Saved())
+    for index, step in enumerate(steps):
+        effects = core.handle([_batch([model.Record(0, model.RecordKind.HOOK, model.PaneId.parse("%1"),
+                                                    step["body"])])], 1000.0)
+        got = []
+        for _ in range(10):
+            if not effects.ops:
+                break
+            got += _post_dicts(message.post for message in _messages(effects))
+            effects = _accept_all(core, effects, 1000.0)
+        if got != step["posts"]:
+            raise AssertionError(f"step {index} {step['body']['hook_event_name']}: {got!r} != {step['posts']!r}")
 
 
 def _step_meta(step: dict) -> subagents.Meta | None:

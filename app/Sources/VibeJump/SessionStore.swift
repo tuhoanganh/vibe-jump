@@ -55,8 +55,8 @@ struct CardAsk: Equatable {
 
 /// The hook payload a conversation message needs. The text lives only in memory: it is never logged or persisted.
 enum TelegramHook: Equatable, Sendable {
-    /// A real Finished, carrying the Stop hook's `last_assistant_message`.
-    case finished(SessionKey, text: String)
+    /// A main-thread turn's reply, carrying the Stop hook's `last_assistant_message`.
+    case reply(SessionKey, text: String)
     /// A user turn reached the session, with what the card shows and the raw payload for the echo match.
     case prompt(SessionKey, text: String, raw: String)
     case notification(SessionKey, type: String)
@@ -73,7 +73,7 @@ enum TelegramHook: Equatable, Sendable {
 
     var key: SessionKey {
         switch self {
-        case .finished(let key, _), .prompt(let key, _, _), .notification(let key, _),
+        case .reply(let key, _), .prompt(let key, _, _), .notification(let key, _),
              .failure(let key, _), .compacting(let key, _),
              .agentCall(let key, _, _), .agentStart(let key, _, _, _), .agentStop(let key, _, _, _, _):
             key
@@ -253,9 +253,11 @@ final class SessionStore: ObservableObject {
         guard request.event.agent == nil else { return nil }
         switch request.event.kind {
         case .stop(let message):
-            guard change?.finishes == true, let message,
+            // The reply ignores the panel's Finished rule. A turn that leaves background work running, or a
+            // system turn, still ends with text the owner reads. A repeated Stop at done changes no phase.
+            guard change?.new.isDone == true, let message,
                   !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return .finished(key, text: message)
+            return .reply(key, text: message)
         case .userPromptSubmit(let prompt):
             guard let shown = PromptText.display(prompt) else { return nil }
             return .prompt(key, text: shown, raw: prompt)

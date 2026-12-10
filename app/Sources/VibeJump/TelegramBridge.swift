@@ -786,7 +786,7 @@ final class TelegramBridge {
         let key = hook.key
         var posts: [MessagePost] = []
         switch hook {
-        case .finished(_, let text):
+        case .reply(_, let text):
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
             for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
