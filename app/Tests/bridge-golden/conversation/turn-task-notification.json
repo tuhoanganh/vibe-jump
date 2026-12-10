@@ -1,0 +1,89 @@
+{
+  "case" : "turn-task-notification",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "hello",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "<b>Your prompt</b>\n<blockquote expandable>hello</blockquote>"
+          ],
+          "silent" : true
+        }
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Hello.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Hello."
+          ],
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n</task-notification>",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "The job finished.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "The job finished."
+          ],
+          "silent" : false
+        }
+      ]
+    }
+  ]
+}

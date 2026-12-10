@@ -1,0 +1,70 @@
+{
+  "case" : "turn-fresh-record",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "file_path" : "/home/jun/proj/notes.md"
+        },
+        "tool_name" : "Read",
+        "tool_use_id" : "call-read",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PostToolUse",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "file_path" : "/home/jun/proj/notes.md"
+        },
+        "tool_name" : "Read",
+        "tool_response" : {
+          "content" : "notes"
+        },
+        "tool_use_id" : "call-read",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "After the restart.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "After the restart."
+          ],
+          "silent" : false
+        }
+      ]
+    }
+  ]
+}

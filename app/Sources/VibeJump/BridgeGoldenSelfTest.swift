@@ -263,6 +263,7 @@ extension SelfTest {
         }
         check("bridge conversation golden writes one file per sample", written == names.count,
               "wrote \(written) of \(names.count)")
+        writeConversationTurnsGolden(to: outDir)
     }
 
     private static func writeTopicsGolden(to outDir: URL) {
