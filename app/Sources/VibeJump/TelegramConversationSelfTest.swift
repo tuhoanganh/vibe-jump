@@ -19,6 +19,14 @@ private final class ConversationLog: @unchecked Sendable {
     var all: [String] { lock.withLock { lines } }
 }
 
+private final class ConversationClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+    init(_ start: Date) { current = start }
+    func now() -> Date { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
+}
+
 extension SelfTest {
     static func checkTelegramConversation(samplesDir: URL) {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -39,6 +47,7 @@ extension SelfTest {
         checkTelegramQuickSession()
         checkCloseWaits()
         checkSubagentList(samplesDir: samplesDir)
+        checkSubagentListsAcrossTurns()
         checkSubagentFormatting()
         checkTelegramAvatar()
 
@@ -571,19 +580,32 @@ extension SelfTest {
         let store = SessionStore(engine: Engine(path: "/nonexistent"))
         let recorder = ConversationTransport()
         let log = ConversationLog()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = ConversationClock(Date(timeIntervalSince1970: 1_796_860_992))
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, clock: { now }, log: { log.append($0) })
+                                    transport: recorder, clock: clock.now, log: { log.append($0) })
         bridge.start()
         let sid = "eef2544e-fb61-4cc9-811d-6f6f217ab16b"
         let key = SessionKey(host: SessionKey.local, sessionId: sid)
         let fixture = samplesDir.deletingLastPathComponent()
             .appendingPathComponent("fixtures/agent-aefa466a22bcab1ca.jsonl").path
+        // A synthetic running transcript: first stamp 3m 12s before the clock, 41.2k tokens.
+        let runningDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-running-\(UUID().uuidString.prefix(6))")
+        let runningSession = runningDir.appendingPathComponent("\(sid).jsonl").path
+        let runningTranscript = runningDir.appendingPathComponent("\(sid)/subagents/agent-a1.jsonl")
+        try? FileManager.default.createDirectory(at: runningTranscript.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let runningLines = [
+            #"{"type":"user","timestamp":"2026-12-10T00:00:00.000Z"}"#,
+            #"{"type":"assistant","timestamp":"2026-12-10T00:00:30.000Z","message":{"usage":{"input_tokens":41000,"output_tokens":200}}}"#,
+        ]
+        try? Data((runningLines.joined(separator: "\n") + "\n").utf8).write(to: runningTranscript)
+        defer { try? FileManager.default.removeItem(at: runningDir) }
 
         func apply(_ kind: HookEventKind) {
             let event = HookEvent(sessionId: sid, cwd: "/tmp/subagents", transcriptPath: "/tmp/s.jsonl",
                                   permissionMode: nil, kind: kind)
-            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: clock.now()))
         }
         apply(.sessionStart(source: "startup"))
         bridge.handle(.live)
@@ -602,7 +624,7 @@ extension SelfTest {
         check("subagents: an Agent call alone posts nothing", recorder.take().isEmpty)
 
         bridge.handle(.telegram(.agentStart(key, agentId: "a1", type: "pstack:poteto-agent",
-                                            sessionTranscript: "/tmp/s.jsonl")))
+                                            sessionTranscript: runningSession)))
         let posted = recorder.take()
         check("subagents: the first start posts one silent HTML list",
               posted == [.postList(key, threadId: 55, listId: 1,
@@ -616,6 +638,27 @@ extension SelfTest {
         check("subagents: the list rides the reply tier", posted.first?.queuePriority == .reply)
         if let op = posted.first { bridge.finish(op, .ok(TelegramReply(messageId: 300))) }
         check("subagents: a confirmed post plans no repeat", recorder.take().isEmpty)
+
+        // A refresh tick reads the running transcript: elapsed runs from its first stamp to now.
+        bridge.tick()
+        let ticked = recorder.take()
+        check("subagents: a tick adds the running row's elapsed time and tokens",
+              ticked == [.editList(key, threadId: 55, messageId: 300, listId: 1,
+                                   text: "○ pstack:poteto-agent · Telegram S2.3 VM replies · running · 3m 12s · 41.2k tokens")],
+              "\(ticked)")
+        if let op = ticked.first { bridge.finish(op, .ok(TelegramReply())) }
+        check("subagents: a tick with no text change plans nothing", {
+            bridge.tick()
+            return recorder.take().isEmpty
+        }())
+        clock.advance(60)
+        bridge.tick()
+        let grown = recorder.take()
+        check("subagents: the next tick grows the elapsed time in one edit",
+              grown == [.editList(key, threadId: 55, messageId: 300, listId: 1,
+                                  text: "○ pstack:poteto-agent · Telegram S2.3 VM replies · running · 4m 12s · 41.2k tokens")],
+              "\(grown)")
+        if let op = grown.first { bridge.finish(op, .ok(TelegramReply())) }
 
         bridge.handle(.telegram(.agentStop(key, agentId: "a1", type: "pstack:poteto-agent",
                                            transcript: fixture, sessionTranscript: "/tmp/s.jsonl")))
@@ -698,6 +741,95 @@ extension SelfTest {
               recorder.take().first?.kind == .close)
     }
 
+    /// A turn's list stays live while a row runs: a stop from an earlier turn edits that turn's message
+    /// after a later turn posted its own, and one session keeps only its last few lists.
+    private static func checkSubagentListsAcrossTurns() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-turns-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let clock = ConversationClock(Date(timeIntervalSince1970: 1_796_860_992))
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: clock.now, log: { _ in })
+        bridge.start()
+        let sid = "aa11bb22-cc33-4d44-8e55-ff6677889900"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        store.apply(HookRequest(source: HookSource(iterm: "test"),
+                                event: HookEvent(sessionId: sid, cwd: "/tmp/turns", transcriptPath: "/tmp/t.jsonl",
+                                                 permissionMode: nil, kind: .sessionStart(source: "startup")),
+                                receivedAt: clock.now()))
+        bridge.handle(.live)
+        for (step, reply) in [(TopicOpKind.create, TelegramReply(threadId: 77)),
+                              (.opening, TelegramReply(messageId: 201)),
+                              (.status, TelegramReply(messageId: 202)),
+                              (.pin, TelegramReply())] {
+            guard let op = recorder.take().first else { check("subagents: turn topic step \(step)", false); return }
+            check("subagents: turn topic step \(step)", op.kind == step)
+            bridge.finish(op, .ok(reply))
+        }
+
+        /// Drains the recorder, settling the prompt echo, and returns the list work.
+        func takeLists(_ step: String) -> [TopicOp] {
+            let ops = recorder.take()
+            for op in ops where op.kind == .message { bridge.finish(op, .ok(TelegramReply())) }
+            let lists = ops.filter { $0.kind != .message }
+            check("subagents: \(step) posts one list", lists.count == 1 && lists.first?.kind == .list,
+                  "\(lists)")
+            return lists
+        }
+
+        // Turn 1 posts list 1 with a running row.
+        bridge.handle(.telegram(.prompt(key, text: "turn one", raw: "turn one")))
+        bridge.handle(.telegram(.agentCall(key, type: "Explore", description: "first")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "t1", type: "Explore",
+                                            sessionTranscript: "/tmp/t.jsonl")))
+        guard let first = takeLists("turn 1").first else { return }
+        bridge.finish(first, .ok(TelegramReply(messageId: 300)))
+
+        // Turn 2 starts a fresh list; a stop for turn 1's agent still edits turn 1's message.
+        bridge.handle(.telegram(.prompt(key, text: "turn two", raw: "turn two")))
+        for op in recorder.take() where op.kind == .message { bridge.finish(op, .ok(TelegramReply())) }
+        check("subagents: a new turn posts no list until its first agent", recorder.take().isEmpty)
+        bridge.handle(.telegram(.agentCall(key, type: "Explore", description: "second")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "t2", type: "Explore",
+                                            sessionTranscript: "/tmp/t.jsonl")))
+        guard let second = takeLists("turn 2").first else { return }
+        check("subagents: turn 2's list starts with only its own agent",
+              second == .postList(key, threadId: 77, listId: 2, text: "○ Explore · second · running"),
+              "\(second)")
+        bridge.finish(second, .ok(TelegramReply(messageId: 301)))
+
+        bridge.handle(.telegram(.agentStop(key, agentId: "t1", type: "Explore",
+                                           transcript: "/tmp/absent.jsonl", sessionTranscript: "/tmp/t.jsonl")))
+        let late = recorder.take()
+        check("subagents: turn 1's agent stopping edits turn 1's message",
+              late == [.editList(key, threadId: 77, messageId: 300, listId: 1,
+                                 text: "● Explore · first · done")], "\(late)")
+        if let op = late.first { bridge.finish(op, .ok(TelegramReply())) }
+
+        // Turn 2's agent keeps running while five more turns post lists. Six live lists exceed the cap,
+        // so the oldest running list is dropped and its agent's late stop lands in the newest list.
+        var lastMessage = 301
+        for turn in 3...7 {
+            bridge.handle(.telegram(.prompt(key, text: "turn \(turn)", raw: "turn \(turn)")))
+            bridge.handle(.telegram(.agentCall(key, type: "Explore", description: "run \(turn)")))
+            bridge.handle(.telegram(.agentStart(key, agentId: "t\(turn)", type: "Explore",
+                                                sessionTranscript: "/tmp/t.jsonl")))
+            lastMessage = 300 + turn - 1
+            guard let op = takeLists("turn \(turn)").first else { return }
+            bridge.finish(op, .ok(TelegramReply(messageId: lastMessage)))
+        }
+        bridge.handle(.telegram(.agentStop(key, agentId: "t2", type: "Explore",
+                                           transcript: "/tmp/absent.jsonl", sessionTranscript: "/tmp/t.jsonl")))
+        let dropped = recorder.take()
+        check("subagents: the capped-out list's stop edits the newest list instead",
+              dropped.count == 1 && dropped.first.map { op in
+                if case .editList(_, _, let messageId, _, _) = op { return messageId == lastMessage }
+                return false
+              } == true, "\(dropped)")
+    }
+
     private static func checkSubagentFormatting() {
         check("subagents: 45 s", AgentListFormat.time(45_000) == "45s", AgentListFormat.time(45_000) ?? "nil")
         check("subagents: 22m 27s", AgentListFormat.time(1_347_582) == "22m 27s",
@@ -735,6 +867,25 @@ extension SelfTest {
         check("subagents: a repeat start clears the stop's numbers and keeps its description",
               resumed.rows.first?.done == false && resumed.rows.first?.stats == nil
                 && resumed.rows.first?.description == "find it", "\(resumed.rows)")
+
+        var running = SubagentList()
+        running.call(type: "Explore", description: "tick me")
+        running.start(id: "r", type: "Explore", transcript: "/transcripts/r.jsonl")
+        running.observe(id: "r", stats: AgentRunStats(tokens: 41_200, elapsedMS: 192_000))
+        check("subagents: a running row shows elapsed time and tokens in the done row's formats",
+              running.text == "○ Explore · tick me · running · 3m 12s · 41.2k tokens", running.text ?? "nil")
+        check("subagents: a tick reads each running row's transcript",
+              running.refreshRunning(stats: { path in
+                  path == "/transcripts/r.jsonl" ? AgentRunStats(tokens: 50_000, elapsedMS: 252_000)
+                                                 : AgentRunStats()
+              }) && running.text == "○ Explore · tick me · running · 4m 12s · 50.0k tokens",
+              running.text ?? "nil")
+        check("subagents: a tick that reads the same numbers changes nothing",
+              !running.refreshRunning(stats: { _ in AgentRunStats(tokens: 50_000, elapsedMS: 252_000) }))
+        running.stop(id: "r", type: "Explore", stats: AgentRunStats(tokens: 60_000, elapsedMS: 300_000))
+        check("subagents: a tick leaves a done row's own numbers alone",
+              !running.refreshRunning(stats: { _ in AgentRunStats() })
+                && running.text == "● Explore · tick me · done · 5m 0s · 60.0k tokens", running.text ?? "nil")
 
         var fromMeta = SubagentList()
         fromMeta.start(id: "m", type: "", meta: AgentMeta(type: "Explore", description: "From meta"))

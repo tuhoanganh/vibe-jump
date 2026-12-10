@@ -1658,6 +1658,9 @@ def _check_golden_subagents(root: Path) -> tuple[int, int]:
                     agents.call(step["type"], step.get("description"))
                 elif kind == "start":
                     agents.start(step["id"], step["type"], meta)
+                elif kind == "run":
+                    agents.observe(step["id"],
+                                   subagents.Stats(step.get("tokens"), step.get("elapsed_ms")))
                 elif kind == "stop":
                     agents.stop(step["id"], step["type"],
                                 subagents.Stats(step.get("tokens"), step.get("elapsed_ms")), meta)
@@ -1682,7 +1685,7 @@ def _check_golden_subagents(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
-def _check_subagent_formatting() -> None:
+def _check_subagent_formatting(tmp: Path) -> None:
     _eq(subagents.time_text(45_000), "45s")
     _eq(subagents.time_text(1_347_582), "22m 27s")
     _eq(subagents.time_text(3_720_000), "1h 2m")
@@ -1725,6 +1728,29 @@ def _check_subagent_formatting() -> None:
     nested.stop("c", "Explore", None, subagents.Meta("Explore", "child", "p"))
     _eq(len(nested.rows), 1)
 
+    # A running row shows the done row's formats; a done row keeps the stop's own figures.
+    running = subagents.AgentList()
+    running.call("Explore", "tick me")
+    running.start("r", "Explore", transcript=str(tmp / "r.jsonl"))
+    _eq(running.has_running, True)
+    running.observe("r", subagents.Stats(41_200, 192_000))
+    _eq(running.text(), "○ Explore · tick me · running · 3m 12s · 41.2k tokens")
+    running.observe("r", subagents.Stats(50_000, 252_000))
+    _eq(running.text(), "○ Explore · tick me · running · 4m 12s · 50.0k tokens")
+    running.stop("r", "Explore", subagents.Stats(60_000, 300_000))
+    _eq(running.has_running, False)
+    running.observe("r", subagents.Stats())
+    _eq(running.text(), "● Explore · tick me · done · 5m 0s · 60.0k tokens")
+
+    live = tmp / "live-running.jsonl"
+    live.write_text(
+        '{"type":"user","timestamp":"2026-12-10T00:00:00.000Z"}\n'
+        '{"type":"assistant","timestamp":"2026-12-10T00:00:30.000Z","message":{"usage":'
+        '{"input_tokens":41000,"output_tokens":200}}}\n',
+        encoding="utf-8")
+    _eq(subagents.running_stats(str(live), 1_796_860_992.0), subagents.Stats(41_200, 192_000))
+    _eq(subagents.running_stats("/nonexistent/agent.jsonl", 1_796_860_992.0), subagents.Stats())
+
 
 def _check_core_subagent_list(tmp: Path) -> None:
     core = core_module.Core.start(store.Saved())
@@ -1736,12 +1762,17 @@ def _check_core_subagent_list(tmp: Path) -> None:
         '{"input_tokens":100,"cache_creation_input_tokens":200,"cache_read_input_tokens":300,'
         '"output_tokens":350}}}\n',
         encoding="utf-8")
+    # The start derives the transcript beside the session transcript, so the tick can find it.
+    running_path = tmp / SID / "subagents" / "agent-a1.jsonl"
+    running_path.parent.mkdir(parents=True)
+    running_path.write_text(transcript.read_text(encoding="utf-8"), encoding="utf-8")
 
     effects = core.handle([_batch([
         _hook("UserPromptSubmit", prompt="run one agent"),
         _hook("PreToolUse", tool_name="Agent",
               tool_input={"subagent_type": "Explore", "description": "find it"}, tool_use_id="c1"),
-        _hook("SubagentStart", agent_id="a1", agent_type="Explore"),
+        _hook("SubagentStart", agent_id="a1", agent_type="Explore",
+              transcript_path=str(tmp / f"{SID}.jsonl")),
     ])], 1001.0)
     posts = [op for op in effects.ops if isinstance(op, model.PostAgentList)]
     _eq(len(posts), 1)
@@ -1754,6 +1785,17 @@ def _check_core_subagent_list(tmp: Path) -> None:
             core.handle([_accept(op, message_id=601)], 1001.5)
     effects = core.handle([_accept(posts[0], message_id=600)], 1002.0)
     _eq([op for op in effects.ops if isinstance(op, model.PostAgentList)], [])
+
+    # A refresh tick reads the running transcript and edits the row; the same numbers change nothing.
+    tick = model.AgentTicks(((model.SessionId(SID), "a1", 950, 192_000),))
+    effects = core.handle([tick], 1_796_860_992.0)
+    edits = [op for op in effects.ops if isinstance(op, model.EditAgentList)]
+    _eq(len(edits), 1)
+    _eq(edits[0].text, "○ Explore · find it · running · 3m 12s · 950 tokens")
+    _eq(edits[0].message_id, 600)
+    core.handle([_accept(edits[0])], 1_796_860_992.5)
+    effects = core.handle([tick], 1_796_860_992.5)
+    _eq([op for op in effects.ops if isinstance(op, model.EditAgentList)], [])
 
     effects = core.handle([_batch([_hook("SubagentStop", agent_id="a1", agent_type="Explore",
                                          agent_transcript_path=str(transcript))])], 1003.0)
@@ -1797,6 +1839,50 @@ def _check_core_subagent_list(tmp: Path) -> None:
     ])], 1010.0)
     posts = [op.text for op in effects.ops if isinstance(op, model.PostAgentList)]
     _eq(posts, ["○ Explore · From the meta file · running"])
+
+
+def _check_core_agent_turns(tmp: Path) -> None:
+    """A turn's list outlives its turn while a row runs, and one session keeps only its last lists."""
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+
+    def turn(number: int):
+        effects = core.handle([_batch([
+            _hook("UserPromptSubmit", prompt=f"turn {number}"),
+            _hook("PreToolUse", tool_name="Agent",
+                  tool_input={"subagent_type": "Explore", "description": f"run {number}"},
+                  tool_use_id=f"c{number}"),
+            _hook("SubagentStart", agent_id=f"t{number}", agent_type="Explore"),
+        ])], 1100.0 + number)
+        posts = [op for op in effects.ops if isinstance(op, model.PostAgentList)]
+        for op in posts:
+            core.handle([_accept(op, message_id=600 + number)], 1100.5 + number)
+        return posts
+
+    first = turn(1)
+    _eq(len(first), 1)
+    second = turn(2)
+    _eq(len(second), 1)
+    _eq(second[0].list_id != first[0].list_id, True)
+    _eq(second[0].text, "○ Explore · run 2 · running")
+
+    # Turn 1's agent stopping edits turn 1's message, not the newer turn's list.
+    effects = core.handle([_batch([_hook("SubagentStop", agent_id="t1", agent_type="Explore",
+                                         agent_transcript_path=str(tmp / "absent.jsonl"))])], 1103.0)
+    edits = [op for op in effects.ops if isinstance(op, model.EditAgentList)]
+    _eq(len(edits), 1)
+    _eq((edits[0].message_id, edits[0].list_id), (601, first[0].list_id))
+    core.handle([_accept(edits[0])], 1103.5)
+
+    # Six running lists exceed the cap, so the oldest running list is dropped and its agent's late
+    # stop lands in the newest list instead of editing a message that was dropped.
+    for number in range(3, 8):
+        _eq(len(turn(number)), 1)
+    effects = core.handle([_batch([_hook("SubagentStop", agent_id="t2", agent_type="Explore",
+                                         agent_transcript_path=str(tmp / "absent.jsonl"))])], 1110.0)
+    edits = [op for op in effects.ops if isinstance(op, model.EditAgentList)]
+    _eq(len(edits), 1)
+    _eq(edits[0].message_id, 607)
 
 
 class _AvatarApi:
@@ -2224,8 +2310,10 @@ def main(argv: list[str]) -> int:
             ("a 429 pauses and retries only the unaccepted call", _check_outbox_rate_limit),
             ("an unreachable call retries with backoff", _check_outbox_backoff),
             ("notModified settles the op as success", _check_outbox_not_modified),
-            ("a subagent row formats time and tokens like the Mac", _check_subagent_formatting),
+            ("a subagent row formats time and tokens like the Mac", lambda: _check_subagent_formatting(tmp)),
             ("one subagent list is posted per turn and edited per stop", lambda: _check_core_subagent_list(tmp)),
+            ("a running row ticks, an older turn's list stays live, and six lists cap at five",
+             lambda: _check_core_agent_turns(tmp)),
             ("the avatar is set once per bot and file", lambda: _check_avatar(tmp)),
         ]
         for name, check in checks:

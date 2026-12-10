@@ -24,9 +24,10 @@ import avatar
 import core as core_module
 import service
 import store
+import subagents
 import telegram
 import topics
-from model import Cursor, MetaSeen, PaneId, PanesSeen, Update
+from model import AgentTicks, Cursor, MetaSeen, PaneId, PanesSeen, Update
 from spool import SpoolReader
 
 USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selftest [golden-dir]"
@@ -191,6 +192,14 @@ def run() -> int:
             ok, panes = _scan_panes()
             inbox.put(MetaSeen(metas))
             inbox.put(PanesSeen(ok, panes))
+            # The refresh rides the same tick: read each running subagent's transcript here, keeping
+            # file I/O out of core, and hand the numbers in.
+            ticks = []
+            for session_id, agent_id, path in core.running_agents():
+                live = subagents.running_stats(path, now)
+                ticks.append((session_id, agent_id, live.tokens, live.elapsed_ms))
+            if ticks:
+                inbox.put(AgentTicks(tuple(ticks)))
             next_tick = now + tick
 
         timeout = min(core_module.SPOOL_TICK_S, max(0.0, next_tick - now))

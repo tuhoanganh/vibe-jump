@@ -13,11 +13,18 @@ struct AgentRow: Equatable, Sendable {
     var description: String? = nil
     var done = false
     var stats: AgentRunStats? = nil
+    /// Where this agent's transcript sits, so a refresh tick can read its running numbers.
+    var transcriptPath: String? = nil
+}
+
+/// How often a live list's running rows refresh.
+enum AgentListTick {
+    static let interval: TimeInterval = 60
 }
 
 /// One turn's subagent list, from the Agent tool's PreToolUse calls, SubagentStart, and SubagentStop.
-/// A row shows the agent type and the call's short description, never the subagent's prompt. The turn
-/// ends at the next user prompt, which starts a fresh list and a fresh message.
+/// A row shows the agent type and the call's short description, never the subagent's prompt. The next
+/// user prompt starts a fresh list; a list with running rows stays live beside it until they stop.
 struct SubagentList: Sendable {
     static let maxRows = 20
 
@@ -27,6 +34,9 @@ struct SubagentList: Sendable {
     private var ignored: Set<String> = []
 
     var isEmpty: Bool { rows.isEmpty }
+
+    /// True while any row still runs, which is when the list keeps refreshing.
+    var hasRunning: Bool { rows.contains { !$0.done } }
 
     mutating func startTurn() {
         rows = []
@@ -43,13 +53,14 @@ struct SubagentList: Sendable {
     /// A repeat for a known agent flips it back to running, which a subagent that resumes after
     /// background work does. A new id is listed only when it is the main thread's: a meta file naming
     /// a parent, or a start with no readable meta and no pending main-thread call, is a nested agent.
-    mutating func start(id: String, type: String, meta: AgentMeta? = nil) {
+    mutating func start(id: String, type: String, meta: AgentMeta? = nil, transcript: String? = nil) {
         let cleaned = Self.clean(type)
         if let index = rows.firstIndex(where: { $0.agentId == id }) {
             rows[index].done = false
             rows[index].stats = nil
             if rows[index].type.isEmpty { rows[index].type = Self.metaType(meta) }
             if rows[index].description == nil { rows[index].description = Self.metaDescription(meta) }
+            if let transcript { rows[index].transcriptPath = transcript }
             return
         }
         if Self.nested(meta) {
@@ -60,18 +71,21 @@ struct SubagentList: Sendable {
         guard !resolved.isEmpty else { return }
         if meta == nil, !hasCall(type: cleaned) { ignored.insert(id); return }
         append(AgentRow(agentId: id, type: resolved,
-                        description: takeCall(type: cleaned) ?? Self.metaDescription(meta)))
+                        description: takeCall(type: cleaned) ?? Self.metaDescription(meta),
+                        transcriptPath: transcript))
     }
 
     /// A SubagentStop edits the row keyed by agent_id and never makes a new row without a type: an
     /// event with nothing to show is dropped, and a nested agent's stop stays out.
-    mutating func stop(id: String, type: String, stats: AgentRunStats?, meta: AgentMeta? = nil) {
+    mutating func stop(id: String, type: String, stats: AgentRunStats?, meta: AgentMeta? = nil,
+                       transcript: String? = nil) {
         let cleaned = Self.clean(type)
         if let index = rows.firstIndex(where: { $0.agentId == id }) {
             rows[index].done = true
             rows[index].stats = stats
             if rows[index].type.isEmpty { rows[index].type = Self.metaType(meta) }
             if rows[index].description == nil { rows[index].description = Self.metaDescription(meta) }
+            if let transcript { rows[index].transcriptPath = transcript }
             return
         }
         if ignored.contains(id) || Self.nested(meta) {
@@ -82,7 +96,28 @@ struct SubagentList: Sendable {
         guard !resolved.isEmpty else { return }
         append(AgentRow(agentId: id, type: resolved,
                         description: Self.metaDescription(meta) ?? takeCall(type: cleaned),
-                        done: true, stats: stats))
+                        done: true, stats: stats, transcriptPath: transcript))
+    }
+
+    /// A refresh tick's numbers for one running row. A done row keeps the stop's own figures.
+    mutating func observe(id: String, stats: AgentRunStats) {
+        guard let index = rows.firstIndex(where: { $0.agentId == id }), !rows[index].done else { return }
+        rows[index].stats = stats
+    }
+
+    /// Re-reads each running row's transcript at `stats`, returning whether any row's numbers moved.
+    /// A file that yields neither number leaves the row plain `running`.
+    mutating func refreshRunning(stats: (String) -> AgentRunStats) -> Bool {
+        var changed = false
+        for index in rows.indices where !rows[index].done {
+            guard let path = rows[index].transcriptPath else { continue }
+            let fresh = stats(path)
+            if rows[index].stats != fresh {
+                rows[index].stats = fresh
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// The message Telegram shows, or nil while the turn has no subagent.

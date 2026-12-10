@@ -55,6 +55,8 @@ enum TopicOpKind: String, Sendable {
 struct TopicOpKey: Hashable, Sendable {
     let kind: TopicOpKind
     let topic: SessionKey
+    /// A session keeps several live lists, so one list's edit does not hold another's.
+    var listId: Int = 0
 }
 
 enum TopicOp: Equatable, Sendable {
@@ -122,6 +124,8 @@ enum TopicOp: Equatable, Sendable {
     var opKey: TopicOpKey {
         switch self {
         case .probeTopic: TopicOpKey(kind: .status, topic: key)
+        case .postList(_, _, let listId, _), .editList(_, _, _, let listId, _):
+            TopicOpKey(kind: kind, topic: key, listId: listId)
         default: TopicOpKey(kind: kind, topic: key)
         }
     }
@@ -544,9 +548,10 @@ final class TelegramBridge {
     /// Messages handed to the queue and not yet answered, per session. The topic's close waits for them.
     private var sending: [SessionKey: Int] = [:]
     private var messageSequence = 0
-    /// One turn's subagent list per session. An edit is planned only while the list's text differs from
-    /// what Telegram last confirmed, so a stop adds one edit and nothing repeats.
-    private var lists: [SessionKey: ListState] = [:]
+    /// Each session's live subagent lists, oldest first. A new turn appends its own list and leaves the
+    /// older ones live while they have running rows, so a late stop still edits the message that holds it.
+    /// An edit is planned only while a list's text differs from what Telegram last confirmed.
+    private var lists: [SessionKey: [ListState]] = [:]
     private var listSequence = 0
     /// One turn's one-liner bookkeeping. A reply already says the session waits, so an idle
     /// notification adds its line only in a turn that ended without one, and only once.
@@ -566,6 +571,9 @@ final class TelegramBridge {
         var text: String? = nil
     }
     private static let pendingCap = 8
+    /// The most lists one session keeps live. Each list costs at most one edit per refresh tick, so a
+    /// small cap keeps the refresh inside the Bot API's shared per-chat budget.
+    private static let liveListCap = 5
     /// An op cannot exceed the per-window budget, so a reply longer than this many parts goes in several ops.
     private static let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
 
@@ -712,15 +720,15 @@ final class TelegramBridge {
         let key = op.key
         let left = (sending[key] ?? 1) - 1
         sending[key] = left > 0 ? left : nil
-        let rows = lists[key]?.model.rows.count ?? 0
         switch op {
         case .postList(_, _, let listId, let text):
+            let rows = listState(key, listId)?.model.rows.count ?? 0
             switch result {
             case .ok(let reply):
-                if var state = lists[key], state.listId == listId {
+                if var state = listState(key, listId) {
                     state.messageId = reply.messageId
                     state.text = text
-                    lists[key] = state
+                    setListState(key, state)
                 }
                 log("tg list post \(sid8(key)) rows=\(rows)")
             case .threadGone:
@@ -730,25 +738,27 @@ final class TelegramBridge {
                 forget(op)
                 return
             case .failed:
-                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                if var state = listState(key, listId) { state.text = text; setListState(key, state) }
                 log("tg list post failed \(sid8(key))")
             default:
                 break
             }
         case .editList(_, _, _, let listId, let text):
+            let rows = listState(key, listId)?.model.rows.count ?? 0
             switch result {
             case .ok, .notModified:
-                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                if var state = listState(key, listId) { state.text = text; setListState(key, state) }
                 log("tg list edit \(sid8(key)) rows=\(rows)")
             case .threadGone:
                 clearList(key, listId)
             default:
-                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                if var state = listState(key, listId) { state.text = text; setListState(key, state) }
                 log("tg list edit failed \(sid8(key))")
             }
         default:
             break
         }
+        pruneLists(key)
         reconcile()
     }
 
@@ -773,11 +783,22 @@ final class TelegramBridge {
         reconcile()
     }
 
+    private func listState(_ key: SessionKey, _ listId: Int) -> ListState? {
+        lists[key]?.first { $0.listId == listId }
+    }
+
+    private func setListState(_ key: SessionKey, _ state: ListState) {
+        guard var states = lists[key],
+              let index = states.firstIndex(where: { $0.listId == state.listId }) else { return }
+        states[index] = state
+        lists[key] = states
+    }
+
     private func clearList(_ key: SessionKey, _ listId: Int) {
-        guard var state = lists[key], state.listId == listId else { return }
+        guard var state = listState(key, listId) else { return }
         state.messageId = nil
         state.text = nil
-        lists[key] = state
+        setListState(key, state)
     }
 
     /// Turns a hook event into the message to post. Text is never written to the log, only counted.
@@ -834,40 +855,96 @@ final class TelegramBridge {
             posts = [MessagePost(parts: [line], silent: true, html: false,
                                  priority: .notice, sequence: nextSequence())]
         case .agentCall(let key, let type, let description):
-            var state = listState(key)
-            state.model.call(type: type, description: description)
-            lists[key] = state
+            let index = currentListIndex(key)
+            var states = lists[key] ?? []
+            states[index].model.call(type: type, description: description)
+            lists[key] = states
+            pruneLists(key)
         case .agentStart(let key, let id, let type, let sessionTranscript):
-            var state = listState(key)
-            let path = SubagentTranscript.metaPath(agentId: id, sessionId: key.sessionId,
-                                                   sessionTranscript: sessionTranscript, explicit: nil)
-            let meta = path.flatMap { SubagentTranscript.meta(atPath: $0) }
-            state.model.start(id: id, type: type, meta: meta)
-            lists[key] = state
+            let index = listIndex(holding: key, id: id) ?? currentListIndex(key)
+            let metaPath = SubagentTranscript.metaPath(agentId: id, sessionId: key.sessionId,
+                                                       sessionTranscript: sessionTranscript, explicit: nil)
+            let meta = metaPath.flatMap { SubagentTranscript.meta(atPath: $0) }
+            let transcript = SubagentTranscript.path(agentId: id, sessionId: key.sessionId,
+                                                      sessionTranscript: sessionTranscript, explicit: nil)
+            var states = lists[key] ?? []
+            states[index].model.start(id: id, type: type, meta: meta, transcript: transcript)
+            lists[key] = states
+            pruneLists(key)
         case .agentStop(let key, let id, let type, let transcript, let sessionTranscript):
-            var state = listState(key)
+            let index = listIndex(holding: key, id: id) ?? currentListIndex(key)
             let path = SubagentTranscript.path(agentId: id, sessionId: key.sessionId,
                                                sessionTranscript: sessionTranscript, explicit: transcript)
             let stats = path.map { SubagentTranscript.stats(atPath: $0) } ?? AgentRunStats()
             let metaPath = SubagentTranscript.metaPath(agentId: id, sessionId: key.sessionId,
                                                        sessionTranscript: sessionTranscript, explicit: transcript)
             let meta = metaPath.flatMap { SubagentTranscript.meta(atPath: $0) }
-            state.model.stop(id: id, type: type, stats: stats, meta: meta)
-            lists[key] = state
+            var states = lists[key] ?? []
+            states[index].model.stop(id: id, type: type, stats: stats, meta: meta, transcript: path)
+            lists[key] = states
+            pruneLists(key)
         }
         hold(posts, for: key)
     }
 
-    private func listState(_ key: SessionKey) -> ListState {
-        if let state = lists[key] { return state }
+    /// Re-reads every running row and plans the edits their new numbers need. A list with no running
+    /// rows is skipped, and a tick whose text is unchanged plans nothing.
+    func tick() {
+        guard running, isEnabled() else { return }
+        let now = clock()
+        var changed = false
+        for key in lists.keys {
+            guard var states = lists[key], !states.isEmpty else { continue }
+            for index in states.indices where states[index].model.hasRunning {
+                if states[index].model.refreshRunning(stats: { path in
+                    SubagentTranscript.runningStats(atPath: path, now: now)
+                }) {
+                    changed = true
+                }
+            }
+            lists[key] = states
+        }
+        if changed { reconcile() }
+    }
+
+    /// The index of the list that holds an agent's row, newest first, so a late stop finds the message
+    /// a busy earlier turn posted. Nil means the agent is new to this session.
+    private func listIndex(holding key: SessionKey, id: String) -> Int? {
+        guard let states = lists[key] else { return nil }
+        for index in states.indices.reversed()
+        where states[index].model.rows.contains(where: { $0.agentId == id }) {
+            return index
+        }
+        return nil
+    }
+
+    /// The newest list, which a prompt, an Agent call, or a new agent belongs to, made on demand.
+    private func currentListIndex(_ key: SessionKey) -> Int {
+        if lists[key]?.isEmpty ?? true { appendList(key) }
+        return (lists[key]?.count ?? 1) - 1
+    }
+
+    private func appendList(_ key: SessionKey) {
         listSequence += 1
-        return ListState(listId: listSequence)
+        lists[key, default: []].append(ListState(listId: listSequence))
     }
 
     private func resetList(_ key: SessionKey) {
         guard lists[key] != nil else { return }
-        listSequence += 1
-        lists[key] = ListState(listId: listSequence)
+        appendList(key)
+        pruneLists(key)
+    }
+
+    /// Keeps the newest list plus any older one that still has a running row or owes an edit, then caps
+    /// the rest so a long session's list state cannot grow without limit.
+    private func pruneLists(_ key: SessionKey) {
+        guard var states = lists[key], states.count > 1 else { return }
+        let newest = states.count - 1
+        states = states.enumerated().filter { index, state in
+            index == newest || state.model.hasRunning || state.text != state.model.text
+        }.map(\.element)
+        while states.count > Self.liveListCap { states.removeFirst() }
+        lists[key] = states
     }
 
     /// Holds messages until their topic can take them. A message re-queued after its topic vanished
@@ -905,20 +982,26 @@ final class TelegramBridge {
         return views[key]?.state.isOpen == true ? nil : record.threadId
     }
 
-    /// The subagent list work this reconcile owes: one post for the turn, or one edit when its text moved.
-    /// It waits for the topic and its opening and pinned status, like a conversation message, so the list is
-    /// the topic's third message at the earliest, and its session stays owed until the op is answered.
+    /// The subagent list work this reconcile owes, per live list: one post for the turn, or one edit when
+    /// its text moved. It waits for the topic and its opening and pinned status, like a conversation
+    /// message, so a list is the topic's third message at the earliest, and its session stays owed until
+    /// the op is answered.
     private func pendingListOps(_ views: [SessionKey: TopicView]) -> [TopicOp] {
         var ops: [TopicOp] = []
         for key in lists.keys.sorted(by: { ($0.host, $0.sessionId) < ($1.host, $1.sessionId) }) {
-            guard let state = lists[key], let text = state.model.text,
-                  let threadId = takingThread(key, views) else { continue }
-            if let messageId = state.messageId {
-                guard state.text != text, !inflight.contains(TopicOpKey(kind: .listEdit, topic: key)) else { continue }
-                ops.append(.editList(key, threadId: threadId, messageId: messageId,
-                                     listId: state.listId, text: text))
-            } else if state.text != text, !inflight.contains(TopicOpKey(kind: .list, topic: key)) {
-                ops.append(.postList(key, threadId: threadId, listId: state.listId, text: text))
+            guard let states = lists[key], let threadId = takingThread(key, views) else { continue }
+            for state in states {
+                guard let text = state.model.text else { continue }
+                if let messageId = state.messageId {
+                    guard state.text != text,
+                          !inflight.contains(TopicOpKey(kind: .listEdit, topic: key, listId: state.listId))
+                    else { continue }
+                    ops.append(.editList(key, threadId: threadId, messageId: messageId,
+                                         listId: state.listId, text: text))
+                } else if state.text != text,
+                          !inflight.contains(TopicOpKey(kind: .list, topic: key, listId: state.listId)) {
+                    ops.append(.postList(key, threadId: threadId, listId: state.listId, text: text))
+                }
             }
         }
         return ops
@@ -1142,6 +1225,7 @@ final class TelegramRuntime {
     let threads = TopicThreads()
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
+    private var tickTimer: Timer?
     private var changeSink: AnyCancellable?
     private var usageSink: AnyCancellable?
     private var settingsSink: AnyCancellable?
@@ -1171,6 +1255,11 @@ final class TelegramRuntime {
         self.bridge = bridge
         bridge.start()
         readinessChanged()
+        // A live list's running rows refresh on this tick; an idle list costs one clock read.
+        tickTimer = Timer.scheduledTimer(withTimeInterval: AgentListTick.interval, repeats: true) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.bridge?.tick() }
+        }
         // objectWillChange fires before the new value is stored, so read readiness on the next turn.
         settingsSink = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             MainActor.assumeIsolated { self?.readinessChanged() }
@@ -1210,6 +1299,8 @@ final class TelegramRuntime {
         usageSink = nil
         settingsSink?.cancel()
         settingsSink = nil
+        tickTimer?.invalidate()
+        tickTimer = nil
         poller?.stop()
         poller = nil
     }

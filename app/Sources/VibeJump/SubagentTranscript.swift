@@ -7,8 +7,8 @@ struct AgentMeta: Equatable, Sendable {
     var parentAgentId: String? = nil
 }
 
-/// Reads a finished subagent's transcript for the two numbers a row shows: tokens and elapsed time.
-/// Only `type`, `message.usage`, and `timestamp` are read; nothing from the transcript is logged or posted.
+/// Reads a running or finished subagent's transcript for the two numbers a row shows: tokens and
+/// elapsed time. Only `type`, `message.usage`, and `timestamp` are read; nothing is logged or posted.
 enum SubagentTranscript {
     /// The transcript the SubagentStop payload names, or the file Claude Code keeps beside the session
     /// transcript: `<project>/<session>/subagents/agent-<id>.jsonl`.
@@ -25,6 +25,13 @@ enum SubagentTranscript {
     static func stats(atPath path: String) -> AgentRunStats {
         guard let data = FileManager.default.contents(atPath: path) else { return AgentRunStats() }
         return stats(in: data)
+    }
+
+    /// A running agent's numbers: the same token sum, but elapsed runs from the first transcript
+    /// timestamp to `now`, since the run has no last timestamp yet.
+    static func runningStats(atPath path: String, now: Date) -> AgentRunStats {
+        guard let data = FileManager.default.contents(atPath: path) else { return AgentRunStats() }
+        return runningStats(in: data, now: now)
     }
 
     /// The meta file Claude Code writes beside the transcript, `agent-<id>.meta.json`.
@@ -49,6 +56,27 @@ enum SubagentTranscript {
     }
 
     static func stats(in data: Data) -> AgentRunStats {
+        let scan = scan(in: data)
+        var stats = AgentRunStats()
+        stats.tokens = scan.tokens
+        if let first = scan.first, let last = scan.last, last >= first {
+            stats.elapsedMS = Int((last.timeIntervalSince(first) * 1000).rounded())
+        }
+        return stats
+    }
+
+    static func runningStats(in data: Data, now: Date) -> AgentRunStats {
+        let scan = scan(in: data)
+        var stats = AgentRunStats()
+        stats.tokens = scan.tokens
+        if let first = scan.first, now >= first {
+            stats.elapsedMS = Int((now.timeIntervalSince(first) * 1000).rounded())
+        }
+        return stats
+    }
+
+    /// The token sum from every assistant usage line, and the transcript's first and last timestamps.
+    private static func scan(in data: Data) -> (tokens: Int?, first: Date?, last: Date?) {
         var tokens: Int?
         var first: Date?
         var last: Date?
@@ -65,12 +93,7 @@ enum SubagentTranscript {
             tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
                 .reduce(0) { $0 + (usage[$1] as? Int ?? 0) }
         }
-        var stats = AgentRunStats()
-        stats.tokens = tokens
-        if let first, let last, last >= first {
-            stats.elapsedMS = Int((last.timeIntervalSince(first) * 1000).rounded())
-        }
-        return stats
+        return (tokens, first, last)
     }
 
     private static let fractional: ISO8601DateFormatter = {
