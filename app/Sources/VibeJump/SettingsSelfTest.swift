@@ -183,29 +183,30 @@ extension SelfTest {
     }
 
     /// An offscreen window builds no accessibility tree until an assistive client asks, so ask the way
-    /// one does: order the window in at zero alpha and turn enhanced user interface on for the walk.
+    /// one does: order the window in at zero alpha and read the app's role through the AX API. The read
+    /// goes off the main thread, because AppKit answers it there.
     private static func checkComponentsAccessibility() async {
         guard let shot = await SettingsRender.shotComponents(dark: false, step: .milliseconds(60)),
               let content = shot.window.contentView else {
             check("the components fixture renders for the accessibility walk", false, "no window")
             return
         }
-        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
         shot.window.alphaValue = 0
         shot.window.ignoresMouseEvents = true
         shot.window.orderFrontRegardless()
-        NSApp.accessibilitySetValue(true as NSNumber, forAttribute: enhanced)
-        defer {
-            NSApp.accessibilitySetValue(false as NSNumber, forAttribute: enhanced)
-            shot.window.orderOut(nil)
-        }
+        defer { shot.window.orderOut(nil) }
+        let asked = await Task.detached { () -> Int32 in
+            var role: CFTypeRef?
+            return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role).rawValue
+        }.value
         try? await Task.sleep(for: .milliseconds(300))
         let nodes = accessibilityNodes(under: content)
         let buttons = nodes.filter { $0.role == NSAccessibility.Role.button.rawValue }
         let named = ["Add Machine…", "A closed disclosure", "Add a machine"]
         let found = named.map { name in buttons.filter { $0.label == name } }
         check("the fixture's add row, disclosure header, and icon button each expose one labeled button",
-              found.allSatisfy { $0.count == 1 }, "\(found.map { $0.count }) of \(buttons.count) buttons, \(nodes.count) nodes")
+              found.allSatisfy { $0.count == 1 },
+              "\(found.map { $0.count }) of \(buttons.count) buttons, \(nodes.count) nodes, AX read \(asked), trusted \(AXIsProcessTrusted())")
         let unnamed = buttons.filter { $0.label.isEmpty }
         check("no button in the fixture's accessibility tree has an empty label", !buttons.isEmpty && unnamed.isEmpty,
               "\(unnamed.count) unnamed of \(buttons.count)")

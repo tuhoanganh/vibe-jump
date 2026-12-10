@@ -90,10 +90,11 @@ JSON
 
 start_stub() {
   local updates_file=$1 poll_sleep=${2:-0}
+  shift $(( $# < 2 ? $# : 2 ))
   (( STUB_PID > 0 )) && { kill $STUB_PID 2>/dev/null; wait $STUB_PID 2>/dev/null; }
   PORT=$(( 20000 + (RANDOM % 20000) ))
   : > "$STUBLOG"
-  python3 -I "$STUB" --port $PORT --mode-file "$MODE" --updates-file "$updates_file" --poll-sleep $poll_sleep >"$STUBLOG" 2>&1 &
+  python3 -I "$STUB" --port $PORT --mode-file "$MODE" --updates-file "$updates_file" --poll-sleep $poll_sleep "$@" >"$STUBLOG" 2>&1 &
   STUB_PID=$!
   local i
   for (( i=0; i<100; i++ )); do nc -z 127.0.0.1 $PORT 2>/dev/null && return 0; sleep 0.05; done
@@ -352,6 +353,29 @@ elif op == "ask-close-t":
     found = [r for r in rows if r.get("method") == "editMessageText" and r.get("ok")
              and r.get("message_id") == int(sys.argv[3]) and "buttons" in r]
     print(found[0].get("t") if found else "")
+elif op in ("after", "first-after"):
+    # The Bot API calls after time T, named for the ask message ASK; `after` marks with `*` a call
+    # that opened a connection and gives each one's seconds after T.
+    start, ask = float(sys.argv[3]), int(sys.argv[4])
+    def name(r):
+        m = r.get("method")
+        if m == "editMessageText":
+            return "close" if r.get("message_id") == ask and "buttons" in r else "edit"
+        return {"answerCallbackQuery": "answer", "editForumTopic": "rename", "sendMessage": "send"}.get(m, m)
+    calls = [r for r in rows if r.get("method") != "getUpdates" and r.get("t", 0) > start]
+    if op == "after":
+        print(" ".join("%s%s@%.2f" % (name(r), "*" if r.get("fresh") else "", r["t"] - start) for r in calls))
+    else:
+        print(" ".join(name(r) for r in calls[:int(sys.argv[5])]))
+elif op == "fresh":
+    print(sum(1 for r in rows if r.get("method") != "getUpdates" and r.get("fresh")
+              and r.get("t", 0) > float(sys.argv[3])))
+elif op == "poll-across":
+    t = float(sys.argv[3])
+    print("yes" if any(r.get("method") == "getUpdates" and r.get("t0", t) < t < r.get("t", 0) for r in rows) else "no")
+elif op == "poll-shared":
+    polls = {r.get("conn") for r in rows if r.get("method") == "getUpdates"}
+    print(sum(1 for r in rows if r.get("method") != "getUpdates" and r.get("conn") in polls))
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -906,7 +930,9 @@ mkdir -p "$SUPPORT_ASK"
 mkfifo "$CTL_ASK"
 defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
 print -r -- '[]' > "$T/ask-updates.json"
-start_stub "$T/ask-updates.json" 0.2 || { print "FAIL stub did not start"; exit 1; }
+# The fake answers like api.telegram.org from here: 0.2 s per request plus 0.4 s for a new
+# connection's TCP and TLS, and a getUpdates that holds 25 s unless an update arrives.
+start_stub "$T/ask-updates.json" 25 --long-poll --latency 0.2 --handshake 0.4 || { print "FAIL stub did not start"; exit 1; }
 # The real status floor stays on here: every hold and answer changes the status, and the ask's post and
 # close must not wait for that edit's floor.
 ask_serve() {
@@ -974,6 +1000,11 @@ until_q 10 callback-len && pass "the press is answered with its label" || fail "
 for (( i=0; i<600; i++ )); do [[ -n "$(Q ask-close ${ASK_MID:-0})" ]] && break; sleep 0.05; done
 same "the answered message loses its buttons" "$(Q ask-close ${ASK_MID:-0} | cut -d' ' -f2)" "0"
 quick "the ask close follows the press update" "$(lag "$(Q press-t)" "$(Q ask-close-t ${ASK_MID:-0})")"
+print "  calls after the press: $(Q after "$(Q press-t)" ${ASK_MID:-0})"
+same "the press's close goes first, then its answer" "$(Q first-after "$(Q press-t)" ${ASK_MID:-0} 2)" "close answer"
+same "the close and the answer reuse a kept-alive connection" "$(Q fresh "$(Q ask-post-t ${ASK_MID:-0})")" "0"
+same "the ask post went while a long poll was open" "$(Q poll-across "$(Q ask-post-t ${ASK_MID:-0})")" "yes"
+same "no call rides the long poll's connection" "$(Q poll-shared)" "0"
 same "a permission_prompt notification adds no line beside the ask's own message" "$(Q count-len 27)" "0"
 has "the press is logged by session and answer only" "$LOG_ASK" "tg ask press ${SID:0:8} allowOnce"
 
@@ -986,6 +1017,7 @@ ASK_CURL2=$!
 ASK2=$(until_ask ${ASK_MID:-0})
 ASK_MID2=${ASK2%% *}
 quick "the next ask post follows its held hook" "$(lag $ASK_HOOK_T "$(Q ask-post-t ${ASK_MID2:-0})")"
+print "  calls after the first ask post: $(Q after "$(Q ask-post-t ${ASK_MID:-0})" ${ASK_MID:-0})"
 wait_for "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" && pass "a pending ask's message id is persisted" || fail "a pending ask's message id is persisted"
 ask_stop
 until_exit $ASK_CURL2

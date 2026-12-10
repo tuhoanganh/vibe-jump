@@ -191,6 +191,7 @@ extension SelfTest {
         await checkTelegramYields()
         await checkTelegramBesidePoll()
         await checkTopicTransportOrder()
+        await checkPressOrder()
         checkTelegramTopics()
         checkTelegramConversation(samplesDir: samplesDir)
         await checkTelegramAsks()
@@ -881,6 +882,7 @@ extension SelfTest {
         clock.advance(5)
         await queue.send(op("status:7", .status, ["editMessageText"], topic: 7, text: "waiting", results: results))
         await queue.settleForTest()
+        _ = await waitFor { alarm.armed == 1 }
         check("wakes: a status edit inside its floor arms a wake for the floor's end",
               wire.bodies == ["working"] && alarm.armed == 1 && near(alarm.waits.last, 15), "\(wire.bodies) \(alarm.waits)")
 
@@ -1131,5 +1133,44 @@ extension SelfTest {
             waited += 1
         }
         check("messages released together reach Telegram in send order", wire.texts == texts, "\(wire.texts)")
+    }
+
+    /// A press: the bridge sends the ask's close through the transport, and the poller enqueues the
+    /// callback answer once the transport has settled. Both go before a rename, a reply, and a status
+    /// edit that were already due, and the close goes first, because the owner sees it.
+    private static func checkPressOrder() async {
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { _, _ in (200, TelegramFixture.okMessage) }
+        let gate = TelegramGate("editMessageText")
+        let client = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                    transport: { request in
+                                        await gate.pass(request)
+                                        return try wire.send(request)
+                                    })
+        let queue = TelegramBotQueue(client: client, clock: { clock.now() }, sleep: { seconds in clock.advance(seconds) })
+        let settings = TelegramPollSettings(token: TelegramFixture.token, chatId: -100, allowlist: TelegramAllowlist([]),
+                                            pins: [:], base: TelegramFixture.base)
+        let transport = QueueTopicTransport(bot: {
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            return TelegramBot(client: client, queue: queue, username: "vj_bot", botId: 1, settings: settings)
+        })
+        await queue.stageForTest(op("status:7", .status, ["editMessageText"], topic: 7, text: "status"))
+        await queue.stageForTest(op("rename", .lifecycle, ["editForumTopic"]))
+        await queue.stageForTest(op("reply", .reply, ["sendMessage"]))
+        let key = SessionKey(host: SessionKey.local, sessionId: "9re55000-0000-0000-0000-000000000000")
+        let results = TelegramResults()
+        transport.send(.ask(.close(key, messageId: 619, askId: UUID(), text: "close"))) { results.record("close", $0) }
+        await transport.settle()
+        await queue.send(op("answer", .ask, ["answerCallbackQuery"], results: results))
+        _ = await waitFor { gate.holding }
+        gate.open()
+        _ = await waitFor { wire.seen.count == 5 }
+        await queue.settleForTest()
+        check("press: the close, then its answer, then the rename, reply, and status edit that were due",
+              wire.seen == ["editMessageText", "answerCallbackQuery", "editForumTopic", "sendMessage", "editMessageText"]
+                && wire.texts.first == "close" && wire.bodies.last == "status",
+              "\(wire.seen)")
+        check("press: the close and the answer each report once", results.count("close") == 1 && results.count("answer") == 1)
     }
 }
