@@ -46,6 +46,33 @@ def parse_multipart(raw, content_type):
     return fields
 
 
+def validate_profile_photo(params):
+    """setMyProfilePhoto takes one `photo` parameter: a JSON-serialized InputProfilePhoto that names
+    its file with attach://<name>. Reject anything else, including the old three-field shape, the way
+    Telegram does: 400 with a description naming the missing parameter."""
+    raw = params.get("photo")
+    if not isinstance(raw, str):
+        return 'Bad Request: parameter "photo" is required'
+    try:
+        photo = json.loads(raw)
+    except ValueError:
+        return "Bad Request: can't parse profile photo JSON"
+    if not isinstance(photo, dict):
+        return "Bad Request: can't parse profile photo JSON"
+    kind = photo.get("type")
+    if kind not in ("static", "animated"):
+        return 'Bad Request: field "type" of the profile photo is required'
+    key = "photo" if kind == "static" else "animation"
+    attach = photo.get(key)
+    prefix = "attach://"
+    if not isinstance(attach, str) or not attach.startswith(prefix) or len(attach) == len(prefix):
+        return f'Bad Request: field "{key}" of the profile photo must be an attach:// reference'
+    name = attach[len(prefix):]
+    if params.get("file_field") != name or not params.get("files"):
+        return f'Bad Request: file part "{name}" is missing'
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     mode_file = ""
     updates_file = ""
@@ -116,6 +143,11 @@ class Handler(BaseHTTPRequestHandler):
         if method not in KNOWN:
             self.log(method, params, 404, False)
             return self.send(404, {"ok": False, "error_code": 404, "description": f"Not Found: {method}"})
+        if method == "setMyProfilePhoto":
+            error = validate_profile_photo(params)
+            if error:
+                self.log(method, params, 400, False)
+                return self.send(400, {"ok": False, "error_code": 400, "description": error})
         mode = self.mode()
         if mode != "general":
             Handler.general_done = False
@@ -265,9 +297,20 @@ class Handler(BaseHTTPRequestHandler):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")
         if method == "setMyProfilePhoto":
             entry["multipart"] = bool(params.get("files"))
-            entry["type"] = params.get("type")
-            entry["main_frame"] = params.get("main_frame_timestamp")
+            entry["file_field"] = params.get("file_field")
             entry["file_bytes"] = params.get("file_bytes")
+            photo = {}
+            raw = params.get("photo")
+            if isinstance(raw, str):
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    photo = parsed
+            entry["type"] = photo.get("type")
+            if photo.get("type") == "animated":
+                entry["main_frame"] = photo.get("main_frame_timestamp")
         print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
 
     def log_message(self, *args):

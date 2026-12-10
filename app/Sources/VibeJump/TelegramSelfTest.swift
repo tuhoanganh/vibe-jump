@@ -161,8 +161,8 @@ extension SelfTest {
         check("a boolean result is a success", TelegramClient.parse(status: 200, body: body(
             #"{"ok":true,"result":true}"#)) == .ok(TelegramReply()))
         check("a refusal keeps Telegram's description", TelegramClient.parse(status: 400, body: body(
-            #"{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_DATA_INVALID"}"#)) == .failed(description: "Bad Request: BUTTON_DATA_INVALID"))
-        check("an unreadable body is a refusal", TelegramClient.parse(status: 500, body: body("<html>")) == .failed(description: "unreadable response"))
+            #"{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_DATA_INVALID"}"#)) == .failed(code: 400, description: "Bad Request: BUTTON_DATA_INVALID"))
+        check("an unreadable body is a refusal", TelegramClient.parse(status: 500, body: body("<html>")) == .failed(code: nil, description: "unreadable response"))
     }
 
     private static func checkTelegramBaseURL() {
@@ -549,7 +549,7 @@ extension SelfTest {
 
         wire.reply = { _, _ in (400, Data("{\"ok\":false,\"description\":\"Bad Request: \(TelegramFixture.token)\"}".utf8)) }
         let echoed = await client.call("sendMessage")
-        check("a description that echoes the token is refused", echoed == .failed(description: "refused"))
+        check("a description that echoes the token is refused", echoed == .failed(code: 400, description: "refused"))
         check("the token never appears in a result", !String(describing: echoed).contains(TelegramFixture.token))
 
         let failing = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,

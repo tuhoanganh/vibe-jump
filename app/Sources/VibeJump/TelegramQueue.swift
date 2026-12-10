@@ -254,8 +254,8 @@ actor TelegramBotQueue {
                 op.onResult(.threadGone)
                 log("tg \(call.method) thread-gone")
                 return
-            case .failed(let description):
-                op.onResult(.failed(description: description))
+            case .failed(let code, let description):
+                op.onResult(.failed(code: code, description: description))
                 log("tg \(call.method) failed \(description)")
                 return
             }
@@ -281,7 +281,7 @@ actor TelegramBotQueue {
             switch result {
             case .ok, .notModified:
                 log("tg stray deleted \(id) message=\(message)")
-            case .failed(let description):
+            case .failed(_, let description):
                 log("tg stray delete failed \(id) reason=\(description)")
             case .threadGone:
                 log("tg stray delete failed \(id) reason=gone")

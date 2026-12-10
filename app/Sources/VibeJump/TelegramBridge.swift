@@ -489,7 +489,7 @@ final class QueueTopicTransport: TopicTransport {
         Task {
             for await job in stream {
                 guard let bot = await bot() else {
-                    job.completion(.failed(description: "telegram disabled"))
+                    job.completion(.failed(code: nil, description: "telegram disabled"))
                     continue
                 }
                 await bot.queue.send(job.op.telegramOp(chatId: bot.settings.chatId, onResult: job.completion))

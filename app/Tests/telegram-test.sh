@@ -776,7 +776,7 @@ same "the first avatar connect exits 0" "$RCAV1" "0"
 same "the first connect sets the avatar once" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "1"
 has "the avatar is an animated MP4 multipart upload" "$STUBLOG" '"method":"setMyProfilePhoto"'
 grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"type":"animated"' && pass "the avatar names the animated type" || fail "the avatar names the animated type"
-grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"main_frame":"3.5"' && pass "the avatar's static frame is the working creature" || fail "the avatar's static frame is the working creature"
+grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"main_frame":3.5' && pass "the avatar's static frame is the working creature" || fail "the avatar's static frame is the working creature"
 grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"multipart":true' && pass "the avatar arrives as multipart" || fail "the avatar arrives as multipart"
 AV_BYTES="$(stat -f %z "$ROOT/app/Resources/creature/creature-A-indigo.mp4")"
 same "the multipart carries the bundled MP4" "$(grep '"method":"setMyProfilePhoto"' "$STUBLOG" | head -1 | sed 's/.*"file_bytes":\([0-9]*\).*/\1/')" "$AV_BYTES"
@@ -792,11 +792,24 @@ rm -f "$SUPPORT_AV/telegram-avatar.json"
 av_poll "$T/av3.out"
 same "a refused avatar is tried once and not recorded" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "2"
 [[ ! -e "$SUPPORT_AV/telegram-avatar.json" ]] && pass "a refused avatar writes no record" || fail "a refused avatar writes no record"
-has "the refusal is logged as metadata only" "$LOG_AV" "tg avatar failed"
+has "the refusal is logged as metadata only" "$LOG_AV" "tg avatar failed code=400"
 : > "$MODE"
 av_poll "$T/av4.out"
 same "the next connect retries and sets it" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "3"
 [[ -e "$SUPPORT_AV/telegram-avatar.json" ]] && pass "the retry records the avatar" || fail "the retry records the avatar"
+
+# The fake validates setMyProfilePhoto the way Telegram does: one `photo` JSON field naming the file part.
+AV_MP4="$ROOT/app/Resources/creature/creature-A-indigo.mp4"
+OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
+  -F type=animated -F animation=attach://anim -F main_frame_timestamp=3.5 \
+  -F "anim=@$AV_MP4;type=video/mp4" \
+  "http://127.0.0.1:$PORT/bot$TOKEN/setMyProfilePhoto")"
+same "the fake rejects the old three-field avatar shape" "$OLD_CODE" "400"
+NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
+  --form-string 'photo={"type":"animated","animation":"attach://anim","main_frame_timestamp":3.5}' \
+  -F "anim=@$AV_MP4;type=video/mp4" \
+  "http://127.0.0.1:$PORT/bot$TOKEN/setMyProfilePhoto")"
+same "the fake accepts the photo JSON shape" "$NEW_CODE" "200"
 
 SUPPORT3="$T/support3"
 LOG3="$T/idle.log"

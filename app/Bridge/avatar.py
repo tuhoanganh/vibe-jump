@@ -8,6 +8,7 @@ retry on the next connect, never in a loop.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import zipfile
@@ -18,7 +19,7 @@ from model import Ok
 NAME = "creature-B-ember.mp4"
 FILENAME = "creature.mp4"
 CONTENT_TYPE = "video/mp4"
-MAIN_FRAME = "3.5"
+MAIN_FRAME = 3.5
 SEND_TIMEOUT_S = 30.0
 
 
@@ -49,14 +50,17 @@ def ensure(api, saved, log) -> bool:
     hash_value = digest(blob)
     if saved.avatar_hash == hash_value:
         return False
+    photo = json.dumps(
+        {"type": "animated", "animation": "attach://anim", "main_frame_timestamp": MAIN_FRAME}
+    )
     result = api.call_multipart(
         "setMyProfilePhoto",
-        {"type": "animated", "animation": "attach://anim", "main_frame_timestamp": MAIN_FRAME},
+        {"photo": photo},
         {"anim": (FILENAME, CONTENT_TYPE, blob)},
         SEND_TIMEOUT_S,
     )
     if not isinstance(result, Ok):
-        log.event("avatar failed")
+        log.event("avatar failed", code=getattr(result, "code", None))
         return False
     saved.avatar_hash = hash_value
     log.event("avatar set", bytes=len(blob))

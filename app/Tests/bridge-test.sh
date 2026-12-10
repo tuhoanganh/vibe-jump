@@ -314,6 +314,7 @@ ck "the first connect sets the bot's creature avatar once" [ "$(Q count setMyPro
 ck "the avatar is the animated MP4 multipart" [ "$(Q field setMyProfilePhoto type)" = animated ]
 ck "the avatar's static frame is the working creature" [ "$(Q field setMyProfilePhoto main_frame)" = 3.5 ]
 ck "the multipart carries the shipped MP4" [ "$(Q field setMyProfilePhoto file_bytes)" = "$AV_BYTES" ]
+ck "the multipart file part is named by the photo's attach ref" [ "$(Q field setMyProfilePhoto file_field)" = anim ]
 ck "a reconnect with the same bot and file sets no second avatar" [ "$(Q count setMyProfilePhoto)" = 1 ]
 ck "the avatar record holds only the hash" [ "$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(len(s.get("avatar_hash","")))' "$D/state.json")" = 64 ]
 hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH/sub\",\"prompt\":\"again\"}"

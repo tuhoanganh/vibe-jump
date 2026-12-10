@@ -668,6 +668,17 @@ extension SelfTest {
               !TelegramAvatar.needsSet(record, botId: 42, hash: "abc"))
         check("avatar: a new file needs a set", TelegramAvatar.needsSet(record, botId: 42, hash: "def"))
         check("avatar: a new bot needs a set", TelegramAvatar.needsSet(record, botId: 43, hash: "abc"))
+        let fields = TelegramAvatar.fields()
+        check("avatar: sends one photo field", fields.keys.sorted() == ["photo"])
+        if let raw = fields["photo"],
+           let photo = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
+            check("avatar: the photo is an animated attach ref",
+                  photo["type"] as? String == "animated"
+                    && photo["animation"] as? String == "attach://anim"
+                    && (photo["main_frame_timestamp"] as? NSNumber)?.doubleValue == 3.5)
+        } else {
+            check("avatar: the photo is an animated attach ref", false, "unparseable photo")
+        }
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("vj-selftest-avatar-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: dir) }

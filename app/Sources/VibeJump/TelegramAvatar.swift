@@ -14,7 +14,14 @@ enum TelegramAvatar {
     static let fileName = "telegram-avatar.json"
     static let resourceName = "creature-A-indigo"
     /// The static frame is the working creature, which is what a client shows before the clip plays.
-    static let mainFrame = "3.5"
+    static let mainFrame = 3.5
+    /// setMyProfilePhoto takes one `photo` parameter: a JSON-serialized InputProfilePhoto that names
+    /// the file part with attach://anim. The file part itself is separate.
+    static var photoJSON: String {
+        "{\"type\":\"animated\",\"animation\":\"attach://anim\",\"main_frame_timestamp\":\(mainFrame)}"
+    }
+
+    static func fields() -> [String: String] { ["photo": photoJSON] }
 
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -38,13 +45,15 @@ enum TelegramAvatar {
         guard needsSet(load(recordURL), botId: botId, hash: digest) else { return }
         let result = await client.callMultipart(
             "setMyProfilePhoto",
-            fields: ["type": "animated", "animation": "attach://anim", "main_frame_timestamp": mainFrame],
+            fields: Self.fields(),
             fileField: "anim", fileName: "creature.mp4", fileData: data,
             contentType: "video/mp4", timeout: 30)
         switch result {
         case .ok, .notModified:
             save(AvatarRecord(botId: botId, hash: digest), to: recordURL)
             log("tg avatar set bytes=\(data.count)")
+        case .failed(let code, _):
+            log(code.map { "tg avatar failed code=\($0)" } ?? "tg avatar failed")
         default:
             log("tg avatar failed")
         }

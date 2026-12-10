@@ -892,6 +892,7 @@ def _check_api_errors() -> None:
     _eq(type(api._http_error(_HttpErr(400, "Bad Request: message thread not found"))), model.ThreadGone)
     _eq(type(api._http_error(_HttpErr(400, "Bad Request: message is not modified: same"))), model.NotModified)
     _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NAME_INVALID"))), model.Refused)
+    _eq(api._http_error(_HttpErr(400, "Bad Request: PHOTO_INVALID")).code, 400)
 
 
 def _check_core_create(tmp: Path) -> None:
@@ -1725,7 +1726,9 @@ def _check_avatar(tmp: Path) -> None:
     _eq(len(api.calls), 1)
     method, fields, files = api.calls[0]
     _eq(method, "setMyProfilePhoto")
-    _eq(fields, {"type": "animated", "animation": "attach://anim", "main_frame_timestamp": "3.5"})
+    _eq(list(fields), ["photo"])
+    _eq(json.loads(fields["photo"]),
+        {"type": "animated", "animation": "attach://anim", "main_frame_timestamp": 3.5})
     _eq(list(files), ["anim"])
     _eq(files["anim"][1], "video/mp4")
     _eq(files["anim"][2] > 0, True)
@@ -1741,10 +1744,10 @@ def _check_avatar(tmp: Path) -> None:
     _eq(len(api.calls), 2)
 
     refused = store.Saved(bot_id=7)
-    failing = _AvatarApi(model.Refused("PHOTO_INVALID"))
+    failing = _AvatarApi(model.Refused("PHOTO_INVALID", 400))
     _eq(avatar.ensure(failing, refused, log), False)
     _eq(refused.avatar_hash, "")
-    _eq(log.lines[-1][0], "avatar failed")
+    _eq(log.lines[-1], ("avatar failed", {"code": 400}))
 
     state_path = tmp / "avatar-state.json"
     store.save_state(state_path, saved)

@@ -80,6 +80,7 @@ class NetworkDown:
 @dataclass(frozen=True)
 class Refused:
     description: str
+    code: int | None = None
 
 
 ApiResult = Union[Ok, NotModified, RetryAfter, ThreadGone, Conflict, NetworkDown, Refused]

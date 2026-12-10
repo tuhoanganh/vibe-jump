@@ -11,7 +11,7 @@ enum TelegramResult: Equatable, Sendable {
     case threadGone
     case notModified
     case unreachable
-    case failed(description: String)
+    case failed(code: Int?, description: String)
 }
 
 enum TelegramProbe {
@@ -148,8 +148,8 @@ struct TelegramClient: Sendable {
     }
 
     private static func guardEcho(_ result: TelegramResult, token: String) -> TelegramResult {
-        if case .failed(let description) = result, description.contains(token) {
-            return .failed(description: "refused")
+        if case .failed(let code, let description) = result, description.contains(token) {
+            return .failed(code: code, description: "refused")
         }
         return result
     }
@@ -184,7 +184,7 @@ struct TelegramClient: Sendable {
     /// treated as a gone topic even though Telegram answered 200.
     static func parseDetailed(status: Int, body: Data, sentTo thread: Int? = nil) -> ParsedSend {
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-            return ParsedSend(result: .failed(description: "unreadable response"))
+            return ParsedSend(result: .failed(code: nil, description: "unreadable response"))
         }
         let description = root["description"] as? String
         if status == 429 {
@@ -208,7 +208,8 @@ struct TelegramClient: Sendable {
         if lowered.contains("message is not modified") || lowered.contains("topic_not_modified") {
             return ParsedSend(result: .notModified)
         }
-        return ParsedSend(result: .failed(description: description ?? "HTTP \(status)"))
+        return ParsedSend(result: .failed(code: root["error_code"] as? Int ?? status,
+                                          description: description ?? "HTTP \(status)"))
     }
 
     static func requestedThread(_ body: Data) -> Int? {

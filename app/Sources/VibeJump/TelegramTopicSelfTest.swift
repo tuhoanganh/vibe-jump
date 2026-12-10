@@ -558,7 +558,7 @@ extension SelfTest {
         let failEdit = recorder.take()
         check("status bridge: a second task plans a status edit",
               failEdit == [.editStatus(key, threadId: 55, messageId: 99, text: "thinking\n2 open")], "\(failEdit)")
-        bridge.finish(failEdit.first!, .failed(description: "Bad Request: message to edit not found"))
+        bridge.finish(failEdit.first!, .failed(code: 400, description: "Bad Request: message to edit not found"))
         let probes = recorder.take()
         check("status bridge: a failed edit plans a probe on the topic, not a send",
               probes == [.probeTopic(key, threadId: 55, title: "Local · …/status · 44f2544e")], "\(probes)")
@@ -591,7 +591,7 @@ extension SelfTest {
         let secondEdit = recorder.take()
         check("status bridge: a third task plans a status edit",
               secondEdit == [.editStatus(key, threadId: 55, messageId: 100, text: "thinking\n3 open")], "\(secondEdit)")
-        bridge.finish(secondEdit.first!, .failed(description: "Bad Request: message to edit not found"))
+        bridge.finish(secondEdit.first!, .failed(code: 400, description: "Bad Request: message to edit not found"))
         let secondProbe = recorder.take()
         check("status bridge: a second failed edit still probes the topic",
               secondProbe == [.probeTopic(key, threadId: 55, title: "Local · …/status · 44f2544e")], "\(secondProbe)")
@@ -638,7 +638,7 @@ extension SelfTest {
         let edit = recorder.take()
         check("probe gone: the status edit targets the stored message",
               edit == [.editStatus(key, threadId: 304, messageId: 322, text: "thinking")], "\(edit)")
-        bridge.finish(edit.first!, .failed(description: "Bad Request: message to edit not found"))
+        bridge.finish(edit.first!, .failed(code: 400, description: "Bad Request: message to edit not found"))
         let probes = recorder.take()
         check("probe gone: the failed edit plans one probe and no send",
               probes == [.probeTopic(key, threadId: 304, title: "Local · …/probe · f80bd79a")], "\(probes)")

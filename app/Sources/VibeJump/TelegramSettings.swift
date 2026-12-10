@@ -267,7 +267,7 @@ enum TelegramCheck {
         switch result {
         case .unreachable: return .unreachable
         case .retryAfter(let seconds): return .failed("Telegram is rate limited. Try again in \(seconds) s.")
-        case .failed(let description):
+        case .failed(_, let description):
             if description.contains("Unauthorized") { return .badToken }
             if method == "getChat", description.contains("chat not found") { return .failed("Chat not found") }
             return .failed(description)

@@ -108,7 +108,7 @@ class BotApi:
                 return ThreadGone()
             if "message is not modified" in lowered or "topic_not_modified" in lowered:
                 return NotModified()
-        return Refused(self._redact(description))
+        return Refused(self._redact(description), err.code)
 
     def call_multipart(self, method: str, fields: dict, files: dict, timeout: float) -> object:
         """A multipart upload, for setMyProfilePhoto. `files` maps a form field to
@@ -146,7 +146,9 @@ class BotApi:
             return NetworkDown()
         if parsed.get("ok") is not True:
             description = parsed.get("description")
-            return Refused(self._redact(description if isinstance(description, str) else "refused"))
+            code = parsed.get("error_code")
+            return Refused(self._redact(description if isinstance(description, str) else "refused"),
+                           code if isinstance(code, int) else None)
         result = parsed.get("result")
         thread = result.get("message_thread_id") if isinstance(result, dict) else None
         message_id = result.get("message_id") if isinstance(result, dict) else None
@@ -171,7 +173,9 @@ class BotApi:
                 description = parsed.get("description")
                 if not isinstance(description, str):
                     description = "refused"
-                return Refused(self._redact(description)), None
+                code = parsed.get("error_code")
+                return Refused(self._redact(description),
+                               code if isinstance(code, int) else None), None
             result = parsed.get("result")
             misroute = misroute_of(params, result)
             if misroute is not None:
