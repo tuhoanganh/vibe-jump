@@ -39,12 +39,20 @@ extension SelfTest {
     }
 
     /// The VM bridge renders one subagent list per turn to the same HTML the Mac posts. One case per
-    /// shape the owner named: a single subagent, three, and two that finish out of order.
+    /// shape the owner named: a single subagent, three, and two that finish out of order, plus the
+    /// stop-resume-stop a background subagent produces and events that match no row.
     private static func writeSubagentsGolden(to outDir: URL) {
-        func stop(_ id: String, _ type: String, tokens: Int?, elapsedMS: Int?) -> [String: Any] {
+        func meta(_ type: String, _ description: String, parent: String? = nil) -> [String: Any] {
+            var value: [String: Any] = ["type": type, "description": description]
+            if let parent { value["parent"] = parent }
+            return value
+        }
+        func stop(_ id: String, _ type: String, tokens: Int?, elapsedMS: Int?,
+                  meta: [String: Any]? = nil) -> [String: Any] {
             var step: [String: Any] = ["kind": "stop", "id": id, "type": type]
             if let tokens { step["tokens"] = tokens }
             if let elapsedMS { step["elapsed_ms"] = elapsedMS }
+            if let meta { step["meta"] = meta }
             return step
         }
         let cases: [(name: String, steps: [[String: Any]])] = [
@@ -75,8 +83,51 @@ extension SelfTest {
                 stop("b2", "general-purpose", tokens: 12_345, elapsedMS: 61000),
                 stop("b1", "general-purpose", tokens: 180_666, elapsedMS: 1_347_582),
             ]),
+            // A subagent that stops with live background work is resumed: the repeat start flips its
+            // row back to running and the second stop replaces the first stop's numbers.
+            ("stop-resume-stop", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "pstack:poteto-agent", "description": "Run the suite in the background"],
+                ["kind": "start", "id": "r1", "type": "pstack:poteto-agent"],
+                stop("r1", "pstack:poteto-agent", tokens: 100, elapsedMS: 5000),
+                ["kind": "start", "id": "r1", "type": "pstack:poteto-agent"],
+                stop("r1", "pstack:poteto-agent", tokens: 200_000, elapsedMS: 1_200_000),
+            ]),
+            // An event that matches no row never makes an empty row; a row it can name from the
+            // meta file still shows, done.
+            ("unmatched", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "general-purpose", "description": "Sweep the logs"],
+                ["kind": "start", "id": "u1", "type": "general-purpose"],
+                stop("ghost", "", tokens: nil, elapsedMS: nil),
+                stop("ghost2", "", tokens: 700, elapsedMS: 3000,
+                     meta: meta("Explore", "Named only by its meta file")),
+            ]),
+            // A blank start falls back to the meta file for its type and description.
+            ("meta-fallback", [
+                ["kind": "turn"],
+                ["kind": "start", "id": "m1", "type": "",
+                 "meta": meta("Explore", "Found in the meta file")],
+                stop("m1", "", tokens: 1234, elapsedMS: 9000),
+            ]),
+            // A nested agent, one a subagent started, stays out of the main thread's list.
+            ("nested", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "general-purpose", "description": "Delegate the search"],
+                ["kind": "start", "id": "n1", "type": "general-purpose"],
+                ["kind": "start", "id": "n2", "type": "Explore",
+                 "meta": meta("Explore", "Child of n1", parent: "n1")],
+                stop("n2", "Explore", tokens: 10, elapsedMS: 1000,
+                     meta: meta("Explore", "Child of n1", parent: "n1")),
+            ]),
         ]
         var written = 0
+        func agentMeta(_ step: [String: Any]) -> AgentMeta? {
+            guard let fields = step["meta"] as? [String: Any] else { return nil }
+            return AgentMeta(type: fields["type"] as? String,
+                             description: fields["description"] as? String,
+                             parentAgentId: fields["parent"] as? String)
+        }
         for goldenCase in cases {
             var list = SubagentList()
             var texts: [Any] = []
@@ -87,11 +138,13 @@ extension SelfTest {
                 case "call":
                     list.call(type: step["type"] as? String ?? "", description: step["description"] as? String)
                 case "start":
-                    list.start(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "")
+                    list.start(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "",
+                               meta: agentMeta(step))
                 case "stop":
                     list.stop(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "",
                               stats: AgentRunStats(tokens: step["tokens"] as? Int,
-                                                   elapsedMS: step["elapsed_ms"] as? Int))
+                                                   elapsedMS: step["elapsed_ms"] as? Int),
+                              meta: agentMeta(step))
                 default:
                     break
                 }
@@ -132,6 +185,14 @@ extension SelfTest {
               expected ?? "nil")
         check("a missing transcript yields no numbers",
               SubagentTranscript.stats(atPath: path + ".absent") == AgentRunStats())
+        let meta = SubagentTranscript.meta(in: Data(#"{"agentType":"Explore","description":"From the meta file","parentAgentId":"p"}"#.utf8))
+        check("a meta file gives a row its type, description, and parent",
+              meta == AgentMeta(type: "Explore", description: "From the meta file", parentAgentId: "p"),
+              "\(String(describing: meta))")
+        check("the meta path sits beside the session transcript",
+              SubagentTranscript.metaPath(agentId: "a1", sessionId: "s",
+                                          sessionTranscript: "/p/s.jsonl", explicit: nil)
+                == "/p/s/subagents/agent-a1.meta.json")
     }
 
     /// The VM bridge turns the same hook samples into the same reply, echo, and one-liner posts.

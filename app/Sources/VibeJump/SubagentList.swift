@@ -9,7 +9,7 @@ struct AgentRunStats: Equatable, Sendable {
 
 struct AgentRow: Equatable, Sendable {
     let agentId: String
-    let type: String
+    var type: String
     var description: String? = nil
     var done = false
     var stats: AgentRunStats? = nil
@@ -23,12 +23,15 @@ struct SubagentList: Sendable {
 
     private(set) var rows: [AgentRow] = []
     private var calls: [(type: String, description: String?)] = []
+    /// Ids a start proved are not the main thread's, so their stop is dropped too.
+    private var ignored: Set<String> = []
 
     var isEmpty: Bool { rows.isEmpty }
 
     mutating func startTurn() {
         rows = []
         calls = []
+        ignored = []
     }
 
     mutating func call(type: String, description: String?) {
@@ -37,19 +40,48 @@ struct SubagentList: Sendable {
     }
 
     /// SubagentStart shares no id with the Agent call, so it takes the oldest pending call of its type.
-    mutating func start(id: String, type: String) {
-        guard !rows.contains(where: { $0.agentId == id }) else { return }
-        append(AgentRow(agentId: id, type: Self.clean(type), description: takeCall(type: type)))
+    /// A repeat for a known agent flips it back to running, which a subagent that resumes after
+    /// background work does. A new id is listed only when it is the main thread's: a meta file naming
+    /// a parent, or a start with no readable meta and no pending main-thread call, is a nested agent.
+    mutating func start(id: String, type: String, meta: AgentMeta? = nil) {
+        let cleaned = Self.clean(type)
+        if let index = rows.firstIndex(where: { $0.agentId == id }) {
+            rows[index].done = false
+            rows[index].stats = nil
+            if rows[index].type.isEmpty { rows[index].type = Self.metaType(meta) }
+            if rows[index].description == nil { rows[index].description = Self.metaDescription(meta) }
+            return
+        }
+        if Self.nested(meta) {
+            ignored.insert(id)
+            return
+        }
+        let resolved = cleaned.isEmpty ? Self.metaType(meta) : cleaned
+        guard !resolved.isEmpty else { return }
+        if meta == nil, !hasCall(type: cleaned) { ignored.insert(id); return }
+        append(AgentRow(agentId: id, type: resolved,
+                        description: takeCall(type: cleaned) ?? Self.metaDescription(meta)))
     }
 
-    /// A SubagentStop with no start (a missed hook) still shows its row, done.
-    mutating func stop(id: String, type: String, stats: AgentRunStats?) {
+    /// A SubagentStop edits the row keyed by agent_id and never makes a new row without a type: an
+    /// event with nothing to show is dropped, and a nested agent's stop stays out.
+    mutating func stop(id: String, type: String, stats: AgentRunStats?, meta: AgentMeta? = nil) {
+        let cleaned = Self.clean(type)
         if let index = rows.firstIndex(where: { $0.agentId == id }) {
             rows[index].done = true
             rows[index].stats = stats
+            if rows[index].type.isEmpty { rows[index].type = Self.metaType(meta) }
+            if rows[index].description == nil { rows[index].description = Self.metaDescription(meta) }
             return
         }
-        append(AgentRow(agentId: id, type: Self.clean(type), description: takeCall(type: type),
+        if ignored.contains(id) || Self.nested(meta) {
+            ignored.insert(id)
+            return
+        }
+        let resolved = cleaned.isEmpty ? Self.metaType(meta) : cleaned
+        guard !resolved.isEmpty else { return }
+        append(AgentRow(agentId: id, type: resolved,
+                        description: Self.metaDescription(meta) ?? takeCall(type: cleaned),
                         done: true, stats: stats))
     }
 
@@ -64,10 +96,29 @@ struct SubagentList: Sendable {
         if rows.count > Self.maxRows { rows.removeFirst() }
     }
 
+    private func hasCall(type: String) -> Bool {
+        calls.contains { $0.type == type }
+    }
+
     private mutating func takeCall(type: String) -> String? {
-        let cleaned = Self.clean(type)
-        guard let index = calls.firstIndex(where: { $0.type == cleaned }) else { return nil }
+        guard let index = calls.firstIndex(where: { $0.type == type }) else { return nil }
         return calls.remove(at: index).description
+    }
+
+    private static func nested(_ meta: AgentMeta?) -> Bool {
+        guard let parent = meta?.parentAgentId else { return false }
+        return !parent.isEmpty
+    }
+
+    private static func metaType(_ meta: AgentMeta?) -> String {
+        guard let type = meta?.type else { return "" }
+        return clean(type)
+    }
+
+    private static func metaDescription(_ meta: AgentMeta?) -> String? {
+        guard let description = meta?.description else { return nil }
+        let cleaned = clean(description)
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     static func clean(_ text: String) -> String { SessionWork.capped(text) }

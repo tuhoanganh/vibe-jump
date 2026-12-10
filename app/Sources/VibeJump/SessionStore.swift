@@ -53,7 +53,8 @@ enum TelegramHook: Equatable, Sendable {
     case compacting(SessionKey, started: Bool)
     /// A main-thread Agent call, which names the subagent the next SubagentStart will report.
     case agentCall(SessionKey, type: String, description: String?)
-    case agentStart(SessionKey, agentId: String, type: String)
+    /// The started subagent and the session transcript its meta file sits beside.
+    case agentStart(SessionKey, agentId: String, type: String, sessionTranscript: String)
     /// The finished subagent's transcript, when the payload names it, and the session transcript its
     /// fallback path derives from.
     case agentStop(SessionKey, agentId: String, type: String, transcript: String?, sessionTranscript: String)
@@ -62,7 +63,7 @@ enum TelegramHook: Equatable, Sendable {
         switch self {
         case .finished(let key, _), .prompt(let key, _, _), .notification(let key, _),
              .failure(let key, _), .compacting(let key, _),
-             .agentCall(let key, _, _), .agentStart(let key, _, _), .agentStop(let key, _, _, _, _):
+             .agentCall(let key, _, _), .agentStart(let key, _, _, _), .agentStop(let key, _, _, _, _):
             key
         }
     }
@@ -223,7 +224,8 @@ final class SessionStore: ObservableObject {
         // lifecycle events; a tool call inside the subagent stays out.
         switch request.event.kind {
         case .subagentStart(let agent):
-            return .agentStart(key, agentId: agent.id, type: agent.type)
+            return .agentStart(key, agentId: agent.id, type: agent.type,
+                               sessionTranscript: request.event.transcriptPath)
         case .subagentStop(let agent):
             return .agentStop(key, agentId: agent.id, type: agent.type,
                               transcript: request.event.agentTranscript,

@@ -1,5 +1,12 @@
 import Foundation
 
+/// What Claude Code writes beside a subagent transcript, read for a row the hook left blank.
+struct AgentMeta: Equatable, Sendable {
+    var type: String? = nil
+    var description: String? = nil
+    var parentAgentId: String? = nil
+}
+
 /// Reads a finished subagent's transcript for the two numbers a row shows: tokens and elapsed time.
 /// Only `type`, `message.usage`, and `timestamp` are read; nothing from the transcript is logged or posted.
 enum SubagentTranscript {
@@ -18,6 +25,27 @@ enum SubagentTranscript {
     static func stats(atPath path: String) -> AgentRunStats {
         guard let data = FileManager.default.contents(atPath: path) else { return AgentRunStats() }
         return stats(in: data)
+    }
+
+    /// The meta file Claude Code writes beside the transcript, `agent-<id>.meta.json`.
+    static func metaPath(agentId: String, sessionId: String, sessionTranscript: String, explicit: String?) -> String? {
+        guard let path = path(agentId: agentId, sessionId: sessionId,
+                              sessionTranscript: sessionTranscript, explicit: explicit) else { return nil }
+        return path.hasSuffix(".jsonl") ? String(path.dropLast(".jsonl".count)) + ".meta.json"
+                                        : path + ".meta.json"
+    }
+
+    /// The agent's type, description, and parent. nil when the file is missing or unreadable.
+    static func meta(atPath path: String) -> AgentMeta? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return meta(in: data)
+    }
+
+    static func meta(in data: Data) -> AgentMeta? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return AgentMeta(type: object["agentType"] as? String,
+                         description: object["description"] as? String,
+                         parentAgentId: object["parentAgentId"] as? String)
     }
 
     static func stats(in data: Data) -> AgentRunStats {

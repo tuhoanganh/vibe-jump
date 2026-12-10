@@ -1,0 +1,45 @@
+{
+  "case" : "stop-resume-stop",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Run the suite in the background",
+      "kind" : "call",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "id" : "r1",
+      "kind" : "start",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "elapsed_ms" : 5000,
+      "id" : "r1",
+      "kind" : "stop",
+      "tokens" : 100,
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "id" : "r1",
+      "kind" : "start",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "elapsed_ms" : 1200000,
+      "id" : "r1",
+      "kind" : "stop",
+      "tokens" : 200000,
+      "type" : "pstack:poteto-agent"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    "○ pstack:poteto-agent · Run the suite in the background · running",
+    "● pstack:poteto-agent · Run the suite in the background · done · 5s · 100 tokens",
+    "○ pstack:poteto-agent · Run the suite in the background · running",
+    "● pstack:poteto-agent · Run the suite in the background · done · 20m 0s · 200.0k tokens"
+  ]
+}

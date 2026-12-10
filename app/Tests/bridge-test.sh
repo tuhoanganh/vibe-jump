@@ -259,11 +259,25 @@ check_line() {
     [ "$(Q sound $T1 | awk '{print $NF}')" = "$mid" ] && P "$line sounds" || F "$line sounds"
   fi
 }
-check_line "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "⏳ Waiting for your input" 0
+# A reply already told the owner the session waits, so its idle notification adds nothing.
+IDLE_SAMPLE="$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json"
+N_IDLE="$(thread_sends $T1)"
+hook "$PANE" "$(sample_body "$IDLE_SAMPLE" "$SID" "$SCRATCH")"
+sleep 1
+ck "an idle notification after a reply posts nothing" [ "$(thread_sends $T1)" = "$N_IDLE" ]
 check_line "$ROOT/app/Tests/hook-samples/doc-s21-001-PreCompact.json" "🗜 Compacting the conversation" 1
 check_line "$ROOT/app/Tests/hook-samples/doc-s21-002-PostCompact.json" "✅ Compaction finished" 1
 check_line "$ROOT/app/Tests/hook-samples/doc-s21-003-StopFailure.json" "⚠️ Error: rate_limit" 0
 ck "no reply or prompt text reaches the bridge log" [ -z "$(grep -F PONG-B "$D/bridge.log" 2>/dev/null)" ]
+
+# A new turn that ends without a reply, such as an interrupt, gets the waiting line once.
+hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"prompt\":\"an interrupted turn\"}"
+ck "the interrupt turn posts its echo" wait_thread $T1 $((N_IDLE + 4))
+check_line "$IDLE_SAMPLE" "⏳ Waiting for your input" 0
+N_ONCE="$(thread_sends $T1)"
+hook "$PANE" "$(sample_body "$IDLE_SAMPLE" "$SID" "$SCRATCH")"
+sleep 1
+ck "the idle line posts at most once per turn" [ "$(thread_sends $T1)" = "$N_ONCE" ]
 
 # One silent list per turn, edited in place as each subagent stops.
 SL_FIXTURE="$ROOT/app/Tests/fixtures/agent-aefa466a22bcab1ca.jsonl"

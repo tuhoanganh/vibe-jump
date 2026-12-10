@@ -30,6 +30,14 @@ class Row:
     stats: Stats | None = None
 
 
+@dataclass(frozen=True)
+class Meta:
+    """What Claude Code writes beside a subagent transcript. A null means the file was unreadable."""
+    type: str | None = None
+    description: str | None = None
+    parent_agent_id: str | None = None
+
+
 def clean(text: str) -> str:
     """Collapse whitespace and cap, exactly as SessionWork.capped does in Swift."""
     flat = " ".join(text.split())
@@ -40,10 +48,13 @@ class AgentList:
     def __init__(self) -> None:
         self.rows: list[Row] = []
         self._calls: list[tuple[str, str | None]] = []
+        # Ids a start proved are not the main thread's, so their stop is dropped too.
+        self._ignored: set[str] = set()
 
     def start_turn(self) -> None:
         self.rows = []
         self._calls = []
+        self._ignored = set()
 
     def call(self, type: str, description: str | None) -> None:
         cleaned = clean(type)
@@ -52,19 +63,46 @@ class AgentList:
         if len(self._calls) > MAX_ROWS:
             self._calls.pop(0)
 
-    def start(self, agent_id: str, type: str) -> None:
-        if any(row.agent_id == agent_id for row in self.rows):
-            return
+    def start(self, agent_id: str, type: str, meta: Meta | None = None) -> None:
+        """A SubagentStart. A repeat for a known agent flips it back to running, which a subagent
+        that resumes after background work does. A new id is listed only when it is the main
+        thread's: a meta file naming a parent, or a start with no readable meta and no pending
+        main-thread call, is a nested agent and stays out."""
         cleaned = clean(type)
-        self._append(Row(agent_id, cleaned, self._take_call(cleaned)))
-
-    def stop(self, agent_id: str, type: str, stats: Stats | None) -> None:
         for index, row in enumerate(self.rows):
             if row.agent_id == agent_id:
-                self.rows[index] = Row(row.agent_id, row.type, row.description, True, stats)
+                self.rows[index] = Row(row.agent_id, row.type or self._meta_type(meta),
+                                       row.description or self._meta_description(meta), False, None)
                 return
+        if self._nested(meta):
+            self._ignored.add(agent_id)
+            return
+        resolved = cleaned or self._meta_type(meta)
+        if not resolved:
+            return
+        if meta is None and not self._has_call(cleaned):
+            self._ignored.add(agent_id)
+            return
+        description = self._take_call(cleaned) or self._meta_description(meta)
+        self._append(Row(agent_id, resolved, description))
+
+    def stop(self, agent_id: str, type: str, stats: Stats | None, meta: Meta | None = None) -> None:
+        """A SubagentStop. It edits the row keyed by agent_id and never makes a new row without a
+        type: an event with nothing to show is dropped, and a nested agent's stop stays out."""
         cleaned = clean(type)
-        self._append(Row(agent_id, cleaned, self._take_call(cleaned), True, stats))
+        for index, row in enumerate(self.rows):
+            if row.agent_id == agent_id:
+                self.rows[index] = Row(row.agent_id, row.type or self._meta_type(meta),
+                                       row.description or self._meta_description(meta), True, stats)
+                return
+        if agent_id in self._ignored or self._nested(meta):
+            self._ignored.add(agent_id)
+            return
+        resolved = cleaned or self._meta_type(meta)
+        if not resolved:
+            return
+        description = self._meta_description(meta) or self._take_call(cleaned)
+        self._append(Row(agent_id, resolved, description, True, stats))
 
     def text(self) -> str | None:
         if not self.rows:
@@ -76,12 +114,29 @@ class AgentList:
         if len(self.rows) > MAX_ROWS:
             self.rows.pop(0)
 
+    def _has_call(self, cleaned: str) -> bool:
+        return any(type == cleaned for type, _ in self._calls)
+
     def _take_call(self, cleaned: str) -> str | None:
         for index, (type, description) in enumerate(self._calls):
             if type == cleaned:
                 del self._calls[index]
                 return description
         return None
+
+    @staticmethod
+    def _nested(meta: Meta | None) -> bool:
+        return meta is not None and bool(meta.parent_agent_id)
+
+    @staticmethod
+    def _meta_type(meta: Meta | None) -> str:
+        return clean(meta.type) if meta is not None and meta.type else ""
+
+    @staticmethod
+    def _meta_description(meta: Meta | None) -> str | None:
+        if meta is None or not meta.description:
+            return None
+        return clean(meta.description) or None
 
 
 def format_row(row: Row) -> str:
@@ -142,6 +197,40 @@ def transcript_path(session_id: str, session_transcript: str | None, agent_id: s
     if not directory:
         return None
     return os.path.join(directory, session_id, "subagents", f"agent-{agent_id}.jsonl")
+
+
+def meta_path(session_id: str, session_transcript: str | None, agent_id: str,
+              explicit: str | None) -> str | None:
+    """The meta file Claude Code writes beside the subagent transcript."""
+    path = transcript_path(session_id, session_transcript, agent_id, explicit)
+    if not path:
+        return None
+    if path.endswith(".jsonl"):
+        return path[:-len(".jsonl")] + ".meta.json"
+    return path + ".meta.json"
+
+
+def meta(path: str | None) -> Meta | None:
+    """The agent's type, description, and parent. None when the file is missing or unreadable."""
+    if not path:
+        return None
+    try:
+        handle = open(path, "rb")
+    except OSError:
+        return None
+    with handle:
+        try:
+            obj = json.load(handle)
+        except ValueError:
+            return None
+    if not isinstance(obj, dict):
+        return None
+    return Meta(_text(obj.get("agentType")), _text(obj.get("description")),
+                _text(obj.get("parentAgentId")))
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 def stats(path: str | None) -> Stats:

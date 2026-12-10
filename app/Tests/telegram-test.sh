@@ -598,29 +598,40 @@ ECHO_POS="$(Q pos $CONV_THREAD $CONV_ECHO)"
 REPLY_POS="$(Q pos $CONV_THREAD $CONV_REPLY)"
 (( ECHO_POS >= 0 && ECHO_POS < REPLY_POS )) && pass "the echo is sent before the reply" || fail "the echo is sent before the reply"
 
+# A reply already told the owner the session waits, so its idle notification adds nothing.
 post_as "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "$SID" "$START"
-wait_sends $CONV_THREAD 5 && pass "an idle notification posts one line" || fail "an idle notification posts one line"
-CONV_IDLE="$(Q sends $CONV_THREAD | awk '{print $5}')"
-same "the idle line says it waits for the owner" "$(Q len $CONV_IDLE)" "$IDLE_LEN"
-same "the idle line sounds" "$(Q sound $CONV_THREAD | awk '{print $2}')" "$CONV_IDLE"
+sleep 1
+same "an idle notification after a reply posts nothing" "$(Q sends $CONV_THREAD | wc -w | tr -d ' ')" "4"
 
 post_as "$ROOT/app/Tests/hook-samples/doc-s21-001-PreCompact.json" "$SID" "$START"
-wait_sends $CONV_THREAD 6 && pass "compaction start posts one line" || fail "compaction start posts one line"
-CONV_CSTART="$(Q sends $CONV_THREAD | awk '{print $6}')"
+wait_sends $CONV_THREAD 5 && pass "compaction start posts one line" || fail "compaction start posts one line"
+CONV_CSTART="$(Q sends $CONV_THREAD | awk '{print $5}')"
 same "the compaction start line is the expected copy" "$(Q len $CONV_CSTART)" "$CSTART_LEN"
 same "the compaction start line is silent" "$(Q silent $CONV_THREAD | awk '{print $4}')" "$CONV_CSTART"
 
 post_as "$ROOT/app/Tests/hook-samples/doc-s21-002-PostCompact.json" "$SID" "$START"
-wait_sends $CONV_THREAD 7 && pass "compaction end posts one line" || fail "compaction end posts one line"
-CONV_CEND="$(Q sends $CONV_THREAD | awk '{print $7}')"
+wait_sends $CONV_THREAD 6 && pass "compaction end posts one line" || fail "compaction end posts one line"
+CONV_CEND="$(Q sends $CONV_THREAD | awk '{print $6}')"
 same "the compaction end line is the expected copy" "$(Q len $CONV_CEND)" "$CEND_LEN"
 same "the compaction end line is silent" "$(Q silent $CONV_THREAD | awk '{print $5}')" "$CONV_CEND"
 
 post_as "$ROOT/app/Tests/hook-samples/doc-s21-003-StopFailure.json" "$SID" "$START"
-wait_sends $CONV_THREAD 8 && pass "a StopFailure posts one line" || fail "a StopFailure posts one line"
-CONV_FAIL="$(Q sends $CONV_THREAD | awk '{print $8}')"
+wait_sends $CONV_THREAD 7 && pass "a StopFailure posts one line" || fail "a StopFailure posts one line"
+CONV_FAIL="$(Q sends $CONV_THREAD | awk '{print $7}')"
 same "the failure line names the error kind" "$(Q len $CONV_FAIL)" "$FAIL_LEN"
-same "the failure line sounds" "$(Q sound $CONV_THREAD | awk '{print $3}')" "$CONV_FAIL"
+same "the failure line sounds" "$(Q sound $CONV_THREAD | awk '{print $2}')" "$CONV_FAIL"
+
+# A new turn that ends without a reply, such as an interrupt, gets the waiting line once.
+post_as "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json" "$SID" "$START"
+wait_sends $CONV_THREAD 8 && pass "a new turn posts its echo" || fail "a new turn posts its echo"
+post_as "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "$SID" "$START"
+wait_sends $CONV_THREAD 9 && pass "an idle notification in a turn with no reply posts one line" || fail "an idle notification in a turn with no reply posts one line"
+CONV_IDLE="$(Q sends $CONV_THREAD | awk '{print $9}')"
+same "the idle line says it waits for the owner" "$(Q len $CONV_IDLE)" "$IDLE_LEN"
+same "the idle line sounds" "$(Q sound $CONV_THREAD | awk '{print $3}')" "$CONV_IDLE"
+post_as "$ROOT/app/Tests/hook-samples/local-run2-005-Notification.json" "$SID" "$START"
+sleep 1
+same "the idle line posts at most once per turn" "$(Q sends $CONV_THREAD | wc -w | tr -d ' ')" "9"
 
 # `claude -p` ends right after its reply: Stop and SessionEnd arrive within a second of the first hook.
 # The topic still gets its opening, status, echo, and reply, and only then the close.

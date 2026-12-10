@@ -289,22 +289,35 @@ extension SelfTest {
         check("messages: the queue sends the echo, then the reply, then the status",
               order == [queueEcho.key, queueReply.key, queueStatus.key], "\(order)")
 
-        // One-liners.
+        // One-liners. A reply already said the session waits, so the idle line is only for a turn
+        // that ended without one, and only once per turn.
+        bridge.handle(.telegram(.notification(key, type: "idle_prompt")))
+        check("messages: an idle notification after a reply posts nothing", recorder.take().isEmpty,
+              "\(recorder.take())")
+        bridge.handle(.telegram(.notification(key, type: "idle_prompt")))
+        check("messages: a second idle notification in the same turn posts nothing", recorder.take().isEmpty,
+              "\(recorder.take())")
+
+        bridge.handle(.telegram(.prompt(key, text: "interrupted", raw: "interrupted")))
+        if let echo = recorder.take().first { bridge.finish(echo, .ok(TelegramReply())) }
         bridge.handle(.telegram(.notification(key, type: "idle_prompt")))
         let idle = recorder.take().first
-        check("messages: an idle notification is one sounding line",
+        check("messages: an idle notification in a turn with no reply is one sounding line",
               idle == .postMessage(key, threadId: 55,
                                    post: MessagePost(parts: ["⏳ Waiting for your input"], silent: false, html: false,
-                                                     priority: .notice, sequence: 4)),
+                                                     priority: .notice, sequence: 5)),
               "\(String(describing: idle))")
         if let idle { bridge.finish(idle, .ok(TelegramReply())) }
+        bridge.handle(.telegram(.notification(key, type: "idle_prompt")))
+        check("messages: the idle line posts at most once per turn", recorder.take().isEmpty,
+              "\(recorder.take())")
 
         bridge.handle(.telegram(.failure(key, kind: "rate_limit")))
         let failure = recorder.take().first
         check("messages: a failure is one sounding line with the kind only",
               failure == .postMessage(key, threadId: 55,
                                       post: MessagePost(parts: ["⚠️ Error: rate_limit"], silent: false, html: false,
-                                                        priority: .notice, sequence: 5)),
+                                                        priority: .notice, sequence: 6)),
               "\(String(describing: failure))")
         if let failure { bridge.finish(failure, .ok(TelegramReply())) }
 
@@ -313,7 +326,7 @@ extension SelfTest {
         check("messages: compaction start is silent",
               started == .postMessage(key, threadId: 55,
                                       post: MessagePost(parts: ["🗜 Compacting the conversation"], silent: true,
-                                                        html: false, priority: .notice, sequence: 6)),
+                                                        html: false, priority: .notice, sequence: 7)),
               "\(String(describing: started))")
         if let started { bridge.finish(started, .ok(TelegramReply())) }
 
@@ -322,7 +335,7 @@ extension SelfTest {
         check("messages: compaction end is silent",
               ended == .postMessage(key, threadId: 55,
                                     post: MessagePost(parts: ["✅ Compaction finished"], silent: true,
-                                                      html: false, priority: .notice, sequence: 7)),
+                                                      html: false, priority: .notice, sequence: 8)),
               "\(String(describing: ended))")
         if let ended { bridge.finish(ended, .ok(TelegramReply())) }
 
@@ -567,7 +580,8 @@ extension SelfTest {
                                            description: "Telegram S2.3 VM replies")))
         check("subagents: an Agent call alone posts nothing", recorder.take().isEmpty)
 
-        bridge.handle(.telegram(.agentStart(key, agentId: "a1", type: "pstack:poteto-agent")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "a1", type: "pstack:poteto-agent",
+                                            sessionTranscript: "/tmp/s.jsonl")))
         let posted = recorder.take()
         check("subagents: the first start posts one silent HTML list",
               posted == [.postList(key, threadId: 55, listId: 1,
@@ -593,12 +607,44 @@ extension SelfTest {
         check("subagents: the edit is logged without its text",
               log.all.contains("tg list edit eef2544e rows=1") && !log.all.contains("Telegram S2.3"), "\(log.all)")
 
+        // A subagent that stopped with live background work is resumed: the repeat start flips its
+        // row back to running with no numbers, and the second stop replaces them without a new row.
+        bridge.handle(.telegram(.agentStart(key, agentId: "a1", type: "pstack:poteto-agent",
+                                            sessionTranscript: "/tmp/s.jsonl")))
+        let resumed = recorder.take().last
+        check("subagents: a repeat start flips the row back to running with no numbers",
+              resumed == .editList(key, threadId: 55, messageId: 300, listId: 1,
+                                   text: "○ pstack:poteto-agent · Telegram S2.3 VM replies · running"),
+              "\(String(describing: resumed))")
+        if let resumed { bridge.finish(resumed, .ok(TelegramReply())) }
+        bridge.handle(.telegram(.agentStop(key, agentId: "a1", type: "pstack:poteto-agent",
+                                           transcript: fixture, sessionTranscript: "/tmp/s.jsonl")))
+        let rested = recorder.take().last
+        check("subagents: the resumed run's stop marks the same row done again",
+              rested == .editList(key, threadId: 55, messageId: 300, listId: 1,
+                                  text: "● pstack:poteto-agent · Telegram S2.3 VM replies · done · 22m 27s · 180.7k tokens"),
+              "\(String(describing: rested))")
+        if let rested { bridge.finish(rested, .ok(TelegramReply())) }
+
+        // An event that names no row and carries no type adds nothing, and a nested agent's start
+        // with no pending main-thread call stays out too.
+        bridge.handle(.telegram(.agentStop(key, agentId: "ghost", type: "",
+                                           transcript: "/tmp/absent.jsonl", sessionTranscript: "/tmp/s.jsonl")))
+        check("subagents: a stop that matches no row and has no type adds nothing", recorder.take().isEmpty,
+              "\(recorder.take())")
+        bridge.handle(.telegram(.agentStart(key, agentId: "nested", type: "Explore",
+                                            sessionTranscript: "/tmp/s.jsonl")))
+        check("subagents: a start with no main-thread call and no meta stays out", recorder.take().isEmpty,
+              "\(recorder.take())")
+
         // Two runs finish out of order: each stop edits only its own row.
         bridge.handle(.telegram(.agentCall(key, type: "general-purpose", description: "Sweep the logs")))
         bridge.handle(.telegram(.agentCall(key, type: "general-purpose", description: "Write the notes")))
-        bridge.handle(.telegram(.agentStart(key, agentId: "b1", type: "general-purpose")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "b1", type: "general-purpose",
+                                            sessionTranscript: "/tmp/s.jsonl")))
         if let first = recorder.take().last { bridge.finish(first, .ok(TelegramReply())) }
-        bridge.handle(.telegram(.agentStart(key, agentId: "b2", type: "general-purpose")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "b2", type: "general-purpose",
+                                            sessionTranscript: "/tmp/s.jsonl")))
         let both = recorder.take().last
         check("subagents: a second start edits the same message with both rows",
               both == .editList(key, threadId: 55, messageId: 300, listId: 1, text:
@@ -659,6 +705,34 @@ extension SelfTest {
               list.rows.count == 2 && list.rows[1].done && list.rows[1].type == "general-purpose")
         list.startTurn()
         check("subagents: a new turn clears the rows", list.isEmpty && list.text == nil)
+
+        var resumed = SubagentList()
+        resumed.call(type: "Explore", description: "find it")
+        resumed.start(id: "x", type: "Explore")
+        resumed.stop(id: "x", type: "Explore", stats: AgentRunStats(tokens: 10, elapsedMS: 1000))
+        resumed.start(id: "x", type: "Explore")
+        check("subagents: a repeat start clears the stop's numbers and keeps its description",
+              resumed.rows.first?.done == false && resumed.rows.first?.stats == nil
+                && resumed.rows.first?.description == "find it", "\(resumed.rows)")
+
+        var fromMeta = SubagentList()
+        fromMeta.start(id: "m", type: "", meta: AgentMeta(type: "Explore", description: "From meta"))
+        check("subagents: a blank start takes its type and description from the meta file",
+              fromMeta.rows.first?.type == "Explore" && fromMeta.rows.first?.description == "From meta",
+              "\(fromMeta.rows)")
+        fromMeta.stop(id: "ghost", type: "", stats: nil)
+        check("subagents: an unmatched stop with no type adds no row", fromMeta.rows.count == 1,
+              "\(fromMeta.rows)")
+
+        var nested = SubagentList()
+        nested.call(type: "general-purpose", description: "parent")
+        nested.start(id: "p", type: "general-purpose")
+        nested.start(id: "c", type: "Explore",
+                     meta: AgentMeta(type: "Explore", description: "child", parentAgentId: "p"))
+        nested.stop(id: "c", type: "Explore", stats: nil,
+                    meta: AgentMeta(type: "Explore", description: "child", parentAgentId: "p"))
+        check("subagents: a nested agent stays out of the main thread's list", nested.rows.count == 1,
+              "\(nested.rows)")
     }
 
     private static func checkTelegramAvatar() {

@@ -1,0 +1,29 @@
+{
+  "case" : "meta-fallback",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "id" : "m1",
+      "kind" : "start",
+      "meta" : {
+        "description" : "Found in the meta file",
+        "type" : "Explore"
+      },
+      "type" : ""
+    },
+    {
+      "elapsed_ms" : 9000,
+      "id" : "m1",
+      "kind" : "stop",
+      "tokens" : 1234,
+      "type" : ""
+    }
+  ],
+  "texts" : [
+    null,
+    "○ Explore · Found in the meta file · running",
+    "● Explore · Found in the meta file · done · 9s · 1.2k tokens"
+  ]
+}

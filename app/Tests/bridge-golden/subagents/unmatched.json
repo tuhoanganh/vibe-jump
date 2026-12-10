@@ -1,0 +1,41 @@
+{
+  "case" : "unmatched",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Sweep the logs",
+      "kind" : "call",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "u1",
+      "kind" : "start",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "ghost",
+      "kind" : "stop",
+      "type" : ""
+    },
+    {
+      "elapsed_ms" : 3000,
+      "id" : "ghost2",
+      "kind" : "stop",
+      "meta" : {
+        "description" : "Named only by its meta file",
+        "type" : "Explore"
+      },
+      "tokens" : 700,
+      "type" : ""
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    "○ general-purpose · Sweep the logs · running",
+    "○ general-purpose · Sweep the logs · running",
+    "○ general-purpose · Sweep the logs · running\n● Explore · Named only by its meta file · done · 3s · 700 tokens"
+  ]
+}

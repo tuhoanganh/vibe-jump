@@ -1,0 +1,47 @@
+{
+  "case" : "nested",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Delegate the search",
+      "kind" : "call",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "n1",
+      "kind" : "start",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "n2",
+      "kind" : "start",
+      "meta" : {
+        "description" : "Child of n1",
+        "parent" : "n1",
+        "type" : "Explore"
+      },
+      "type" : "Explore"
+    },
+    {
+      "elapsed_ms" : 1000,
+      "id" : "n2",
+      "kind" : "stop",
+      "meta" : {
+        "description" : "Child of n1",
+        "parent" : "n1",
+        "type" : "Explore"
+      },
+      "tokens" : 10,
+      "type" : "Explore"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    "○ general-purpose · Delegate the search · running",
+    "○ general-purpose · Delegate the search · running",
+    "○ general-purpose · Delegate the search · running"
+  ]
+}

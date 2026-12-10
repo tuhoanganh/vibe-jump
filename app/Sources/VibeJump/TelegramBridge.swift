@@ -538,7 +538,15 @@ final class TelegramBridge {
     /// what Telegram last confirmed, so a stop adds one edit and nothing repeats.
     private var lists: [SessionKey: ListState] = [:]
     private var listSequence = 0
+    /// One turn's one-liner bookkeeping. A reply already says the session waits, so an idle
+    /// notification adds its line only in a turn that ended without one, and only once.
+    private var turnNotices: [SessionKey: TurnNotice] = [:]
     private var echoes = PromptEchoes()
+
+    private struct TurnNotice {
+        var replied = false
+        var idlePosted = false
+    }
 
     private struct ListState {
         var model = SubagentList()
@@ -718,6 +726,7 @@ final class TelegramBridge {
         switch hook {
         case .finished(_, let text):
             let parts = TelegramHTML.parts(text)
+            turnNotices[key, default: TurnNotice()].replied = true
             for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
                 let chunk = Array(parts[start..<min(start + Self.partsPerOp, parts.count)])
                 posts.append(MessagePost(parts: chunk, silent: false, html: true,
@@ -725,6 +734,7 @@ final class TelegramBridge {
             }
         case .prompt(_, let text, let raw):
             resetList(key)
+            turnNotices[key] = TurnNotice()
             guard !echoes.matches(raw, for: key, at: clock()) else {
                 log("tg echo skipped \(sid8(key))")
                 return
@@ -739,7 +749,14 @@ final class TelegramBridge {
         case .notification(_, let type):
             let line: String?
             switch type {
-            case "idle_prompt": line = "⏳ Waiting for your input"
+            case "idle_prompt":
+                // A reply already told the owner the session waits; the line is for a turn that
+                // ended without one, such as an interrupt, and never posts twice.
+                var notice = turnNotices[key] ?? TurnNotice()
+                guard !notice.replied, !notice.idlePosted else { return }
+                notice.idlePosted = true
+                turnNotices[key] = notice
+                line = "⏳ Waiting for your input"
             case "permission_prompt": line = "🔐 Waiting for permission"
             default: line = nil
             }
@@ -758,16 +775,22 @@ final class TelegramBridge {
             var state = listState(key)
             state.model.call(type: type, description: description)
             lists[key] = state
-        case .agentStart(let key, let id, let type):
+        case .agentStart(let key, let id, let type, let sessionTranscript):
             var state = listState(key)
-            state.model.start(id: id, type: type)
+            let path = SubagentTranscript.metaPath(agentId: id, sessionId: key.sessionId,
+                                                   sessionTranscript: sessionTranscript, explicit: nil)
+            let meta = path.flatMap { SubagentTranscript.meta(atPath: $0) }
+            state.model.start(id: id, type: type, meta: meta)
             lists[key] = state
         case .agentStop(let key, let id, let type, let transcript, let sessionTranscript):
             var state = listState(key)
             let path = SubagentTranscript.path(agentId: id, sessionId: key.sessionId,
                                                sessionTranscript: sessionTranscript, explicit: transcript)
             let stats = path.map { SubagentTranscript.stats(atPath: $0) } ?? AgentRunStats()
-            state.model.stop(id: id, type: type, stats: stats)
+            let metaPath = SubagentTranscript.metaPath(agentId: id, sessionId: key.sessionId,
+                                                       sessionTranscript: sessionTranscript, explicit: transcript)
+            let meta = metaPath.flatMap { SubagentTranscript.meta(atPath: $0) }
+            state.model.stop(id: id, type: type, stats: stats, meta: meta)
             lists[key] = state
         }
         hold(posts, for: key)

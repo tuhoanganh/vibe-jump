@@ -1282,6 +1282,28 @@ def _check_core_one_liners(tmp: Path) -> None:
         [(("✅ Compaction finished",), True)])
     _eq(feed("PostCompact", trigger="manual"), [])
 
+    # A reply already says the session waits: its idle notification adds nothing, until a new turn
+    # that ends without a reply (an interrupt) gets one line, at most once.
+    quiet = core_module.Core.start(store.Saved())
+    _open_session(quiet)
+
+    def feed_quiet(kind: str, **fields):
+        effects = quiet.handle([_batch([_hook(kind, SID, pane="%1", **fields)])], 1000.0)
+        messages = _messages(effects)
+        for message in messages:
+            quiet.handle([_accept(message)], 1000.0)
+        return messages
+
+    feed_quiet("UserPromptSubmit", prompt="start a turn")
+    replied = feed_quiet("Stop", last_assistant_message="done")
+    _eq([m.post.parts for m in replied], [("done",)])
+    _eq(feed_quiet("Notification", notification_type="idle_prompt", message="waiting"), [])
+    _eq(feed_quiet("Notification", notification_type="idle_prompt", message="waiting"), [])
+    feed_quiet("UserPromptSubmit", prompt="interrupted")
+    once = feed_quiet("Notification", notification_type="idle_prompt", message="waiting")
+    _eq([m.post.parts for m in once], [("⏳ Waiting for your input",)])
+    _eq(feed_quiet("Notification", notification_type="idle_prompt", message="waiting"), [])
+
 
 def _check_core_echo_skip(tmp: Path) -> None:
     log = _CaptureLog()
@@ -1581,6 +1603,13 @@ def _check_golden_conversation(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
+def _step_meta(step: dict) -> subagents.Meta | None:
+    fields = step.get("meta")
+    if not isinstance(fields, dict):
+        return None
+    return subagents.Meta(fields.get("type"), fields.get("description"), fields.get("parent"))
+
+
 def _check_golden_subagents(root: Path) -> tuple[int, int]:
     """The Mac writes each step's rendered list; replaying the same steps here must match line for line."""
     passed = failed = 0
@@ -1591,15 +1620,16 @@ def _check_golden_subagents(root: Path) -> tuple[int, int]:
             texts = []
             for step in document["steps"]:
                 kind = step.get("kind")
+                meta = _step_meta(step)
                 if kind == "turn":
                     agents.start_turn()
                 elif kind == "call":
                     agents.call(step["type"], step.get("description"))
                 elif kind == "start":
-                    agents.start(step["id"], step["type"])
+                    agents.start(step["id"], step["type"], meta)
                 elif kind == "stop":
                     agents.stop(step["id"], step["type"],
-                                subagents.Stats(step.get("tokens"), step.get("elapsed_ms")))
+                                subagents.Stats(step.get("tokens"), step.get("elapsed_ms")), meta)
                 texts.append(agents.text())
             _eq(texts, document["texts"])
         except Exception as err:
@@ -1633,6 +1663,8 @@ def _check_subagent_formatting() -> None:
     _eq(subagents.transcript_path("60fe", "/p/60fe.jsonl", "a1", None), "/p/60fe/subagents/agent-a1.jsonl")
     _eq(subagents.transcript_path("60fe", "/p/60fe.jsonl", "a1", "/explicit.jsonl"), "/explicit.jsonl")
     _eq(subagents.transcript_path("60fe", "", "a1", None), None)
+    _eq(subagents.meta_path("60fe", "/p/60fe.jsonl", "a1", None), "/p/60fe/subagents/agent-a1.meta.json")
+    _eq(subagents.meta("/nonexistent/agent-1.meta.json"), None)
     _eq(subagents.stats("/nonexistent/agent.jsonl"), subagents.Stats())
     agents = subagents.AgentList()
     agents.call("Explore", "find <it> & more")
@@ -1642,6 +1674,25 @@ def _check_subagent_formatting() -> None:
     _eq(agents.rows[1].done, True)
     agents.start_turn()
     _eq(agents.text(), None)
+
+    # A resumed subagent's repeat start clears the stop's numbers; a blank or nested event stays out.
+    resumed = subagents.AgentList()
+    resumed.call("Explore", "find it")
+    resumed.start("x", "Explore")
+    resumed.stop("x", "Explore", subagents.Stats(10, 1000))
+    resumed.start("x", "Explore")
+    _eq((resumed.rows[0].done, resumed.rows[0].stats, resumed.rows[0].description), (False, None, "find it"))
+    blank = subagents.AgentList()
+    blank.start("m", "", subagents.Meta("Explore", "From meta"))
+    _eq(blank.text(), "○ Explore · From meta · running")
+    blank.stop("ghost", "", None)
+    _eq(len(blank.rows), 1)
+    nested = subagents.AgentList()
+    nested.call("general-purpose", "parent")
+    nested.start("p", "general-purpose")
+    nested.start("c", "Explore", subagents.Meta("Explore", "child", "p"))
+    nested.stop("c", "Explore", None, subagents.Meta("Explore", "child", "p"))
+    _eq(len(nested.rows), 1)
 
 
 def _check_core_subagent_list(tmp: Path) -> None:
@@ -1683,6 +1734,8 @@ def _check_core_subagent_list(tmp: Path) -> None:
 
     # A stop and SessionEnd in one batch: the close waits for the list edit.
     effects = core.handle([_batch([
+        _hook("PreToolUse", tool_name="Agent",
+              tool_input={"subagent_type": "Explore", "description": "find it again"}, tool_use_id="c2"),
         _hook("SubagentStart", agent_id="a2", agent_type="Explore"),
     ])], 1004.0)
     for op in effects.ops:
@@ -1698,6 +1751,21 @@ def _check_core_subagent_list(tmp: Path) -> None:
     _eq(len(pending), 1)
     effects = core.handle([_accept(pending[0])], 1007.0)
     _eq(len([op for op in effects.ops if isinstance(op, model.CloseTopic)]), 1)
+
+    # A SubagentStart that carries no agent_type reads the meta file beside the transcript.
+    fresh = core_module.Core.start(store.Saved())
+    _open_session(fresh)
+    base = tmp / "meta" / f"{SID}.jsonl"
+    meta_file = tmp / "meta" / SID / "subagents" / "agent-m1.meta.json"
+    meta_file.parent.mkdir(parents=True)
+    meta_file.write_text(json.dumps({"agentType": "Explore", "description": "From the meta file"}),
+                         encoding="utf-8")
+    effects = fresh.handle([_batch([
+        _hook("UserPromptSubmit", prompt="one more"),
+        _hook("SubagentStart", agent_id="m1", agent_type="", transcript_path=str(base)),
+    ])], 1010.0)
+    posts = [op.text for op in effects.ops if isinstance(op, model.PostAgentList)]
+    _eq(posts, ["○ Explore · From the meta file · running"])
 
 
 class _AvatarApi:

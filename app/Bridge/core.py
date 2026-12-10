@@ -50,6 +50,14 @@ class Stats:
 
 
 @dataclass
+class TurnNotice:
+    """One turn's one-liner bookkeeping. A reply already says the session waits, so an idle
+    notification adds its line only in a turn that ended without one, and only once."""
+    replied: bool = False
+    idle_posted: bool = False
+
+
+@dataclass
 class Session:
     id: SessionId
     live: Live
@@ -121,6 +129,7 @@ class Core:
         self.next_note = saved.next_note
         self.next_message = saved.next_message
         self.echoes = conversation.Echoes()
+        self.turn_notices: dict[SessionId, TurnNotice] = {}
         self.last_stats = Stats()
         self.dropped = 0
         self.replays = 0
@@ -327,6 +336,7 @@ class Core:
             posts = conversation.posts_for(event)
             if not posts:
                 return
+            self.turn_notices[session_id] = TurnNotice()
             if self.echoes.matches(event.prompt or "", session_id, now):
                 self._log(f"tg echo skipped {_sid8(session_id)}")
                 return
@@ -341,8 +351,23 @@ class Core:
                 return
         elif kind not in (EventKind.NOTIFICATION, EventKind.STOP_FAILURE):
             return
-        for post in conversation.posts_for(event):
+        posts = conversation.posts_for(event)
+        notice = self._turn_notice(session_id)
+        if posts and kind is EventKind.STOP:
+            notice.replied = True
+        elif posts and kind is EventKind.NOTIFICATION and event.notification_type == "idle_prompt":
+            if notice.replied or notice.idle_posted:
+                return
+            notice.idle_posted = True
+        for post in posts:
             self._hold(session_id, post)
+
+    def _turn_notice(self, session_id: SessionId) -> TurnNotice:
+        notice = self.turn_notices.get(session_id)
+        if notice is None:
+            notice = TurnNotice()
+            self.turn_notices[session_id] = notice
+        return notice
 
     def _hold(self, session_id: SessionId, post: MessagePost) -> None:
         message_id = self.next_message
@@ -373,13 +398,17 @@ class Core:
                               _tool_input(event.tool.input, "description"))
             return
         if kind is EventKind.SUBAGENT_START and event.agent is not None:
-            self._agent_state(session_id).agents.start(event.agent.id, event.agent.type)
+            path = subagents.meta_path(str(session_id), event.transcript_path, event.agent.id, None)
+            self._agent_state(session_id).agents.start(
+                event.agent.id, event.agent.type, subagents.meta(path))
             return
         if kind is EventKind.SUBAGENT_STOP and event.agent is not None:
             state = self._agent_state(session_id)
             path = subagents.transcript_path(str(session_id), event.transcript_path, event.agent.id,
                                              event.agent_transcript_path)
-            state.agents.stop(event.agent.id, event.agent.type, subagents.stats(path))
+            meta = subagents.meta(subagents.meta_path(str(session_id), event.transcript_path,
+                                                      event.agent.id, event.agent_transcript_path))
+            state.agents.stop(event.agent.id, event.agent.type, subagents.stats(path), meta)
 
     def _agent_state(self, session_id: SessionId) -> AgentState:
         state = self.agent_lists.get(session_id)
