@@ -82,6 +82,38 @@ extension SelfTest {
         await checkAskConfirm()
         await checkAskStaleAndTerminal()
         await checkAskRestart()
+        await checkAskPermissionLine()
+    }
+
+    private static func permissionLines(_ ops: [TopicOp]) -> Int {
+        ops.filter { if case .postMessage(_, _, let post) = $0 { post.parts == ["🔐 Waiting for permission"] } else { false } }.count
+    }
+
+    private static func checkAskPermissionLine() async {
+        let dir = askDir("line")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = AskRig(dir: dir)
+        let notify = HookEventKind.notification(message: "Claude needs your permission", type: "permission_prompt")
+        let held = await rig.ask(askBash)
+        _ = rig.post(600)
+        rig.apply(notify)
+        check("line: a permission_prompt while the permission's own message waits posts no line",
+              permissionLines(rig.recorder.take()) == 0)
+        rig.store.answer(rig.key, .allowOnce, by: .telegram)
+        _ = await held.value
+        _ = rig.recorder.take()
+        rig.apply(notify)
+        check("line: a permission_prompt that arrives after the answer posts no line",
+              permissionLines(rig.recorder.take()) == 0)
+
+        let question = tool("AskUserQuestion", input: ask("Pick?"))
+        let asked = await rig.ask(question)
+        check("line: a held question has no ask message of its own", rig.recorder.asks().isEmpty)
+        rig.apply(notify)
+        check("line: a permission_prompt while a question is held still posts the line",
+              permissionLines(rig.recorder.take()) == 1)
+        rig.apply(.postToolUse(question, response: .object([:])))
+        _ = await asked.value
     }
 
     private static let suggestionsJSON = #"[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"python3 *"}],"behavior":"allow","destination":"localSettings"}]"#

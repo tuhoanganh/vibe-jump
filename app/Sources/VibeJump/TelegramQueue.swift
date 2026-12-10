@@ -79,8 +79,6 @@ struct TelegramOutbox {
     private var lastCall: Date?
     private var seq = 0
 
-    var hasWork: Bool { !pending.isEmpty }
-
     static func retryDelay(after attempts: Int) -> TimeInterval {
         retryDelays[min(max(attempts, 1), retryDelays.count) - 1]
     }
@@ -130,6 +128,11 @@ struct TelegramOutbox {
         return .idle
     }
 
+    /// An op of a higher tier is due, so a multi-call op in flight yields to it between two calls.
+    func outranks(_ priority: TelegramPriority, now: Date) -> Bool {
+        pending.values.contains { $0.op.priority < priority && $0.notBefore <= now }
+    }
+
     mutating func recordCall(now: Date, statusTopic: Int?) {
         sent.append(now)
         lastCall = now
@@ -168,6 +171,8 @@ actor TelegramBotQueue {
     private let log: @Sendable (String) -> Void
     private var outbox = TelegramOutbox()
     private var driver: Task<Void, Never>?
+    /// The timed wake for the op the outbox holds back. A new op cancels it and is weighed at once.
+    private var alarm: Task<Void, Never>?
 
     init(client: TelegramClient, clock: @escaping @Sendable () -> Date = { Date() },
          sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in await TelegramBotQueue.realSleep(seconds) },
@@ -184,13 +189,19 @@ actor TelegramBotQueue {
 
     func send(_ op: TelegramOp) {
         outbox.put(op, now: clock())
-        startDriver()
+        drive()
     }
 
     func stageForTest(_ op: TelegramOp) {
         outbox.put(op, now: clock())
     }
 
+    /// Returns once nothing is being sent. An armed wake may still be waiting.
+    func settleForTest() async {
+        while let driver { await driver.value }
+    }
+
+    /// One send or one wait, for a caller that drains the queue itself.
     func step() async -> Progress {
         switch outbox.next(now: clock()) {
         case .idle:
@@ -204,24 +215,45 @@ actor TelegramBotQueue {
         }
     }
 
-    private func startDriver() {
+    /// The driver never sleeps. A status floor, the budget, or a backoff arms a timed wake instead, so an
+    /// ask enqueued during that wait goes as soon as the gap and the budget allow, not when the wait ends.
+    private func drive() {
         guard driver == nil else { return }
-        driver = Task { [weak self] in
-            guard let self else { return }
-            while await self.step() == .more {}
-            await self.finishDriver()
-        }
+        alarm?.cancel()
+        alarm = nil
+        driver = Task { await self.pump() }
     }
 
-    private func finishDriver() {
-        driver = nil
-        if outbox.hasWork { startDriver() }
+    private func pump() async {
+        while true {
+            switch outbox.next(now: clock()) {
+            case .send(let entry):
+                await deliver(entry)
+            case .wait(let until):
+                let delay = max(0, until.timeIntervalSince(clock()))
+                let sleeper = self.sleeper
+                alarm = Task { [weak self] in
+                    await sleeper(delay)
+                    guard !Task.isCancelled else { return }
+                    await self?.drive()
+                }
+                driver = nil
+                return
+            case .idle:
+                driver = nil
+                return
+            }
+        }
     }
 
     private func deliver(_ entry: TelegramOutbox.Pending) async {
         let op = entry.op
         var reply: TelegramReply?
         for index in entry.from..<op.calls.count {
+            if index > entry.from, outbox.outranks(op.priority, now: clock()) {
+                outbox.requeue(entry, from: index, at: clock(), attempts: entry.attempts)
+                return
+            }
             let call = op.calls[index]
             let sent = await client.callDetailed(call.method, body: call.body, sid: op.sid8)
             switch sent.result {
