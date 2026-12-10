@@ -19,6 +19,21 @@ enum SettingsMetrics {
     static let contentInset: CGFloat = 20
     static let actionGap: CGFloat = 10
     static let rowDetailGap: CGFloat = Space.half
+    static let statusSymbol: CGFloat = 10
+    /// A grouped-form row adds this much above and below its content, in total (measured: a 16 pt line is a 36 pt row).
+    static let formRowPadding: CGFloat = 20
+    /// Row heights as the cards draw them. A view's own frame is the row minus `formRowPadding`.
+    static let addRow: CGFloat = 36
+    static let addRowSymbol: CGFloat = 13
+    static let disclosureHeader: CGFloat = 44
+    static let disclosureSymbol: CGFloat = 13
+    static let disclosureChevron: CGFloat = 8
+    static let disclosureTitle: CGFloat = 12
+    static let noticeSymbol: CGFloat = 20
+    static let noticeTitle: CGFloat = 12
+    static let noticeBorder: CGFloat = 1
+    static let noticeFill: Double = 0.10
+    static let introLead: CGFloat = 12
 
     /// Left edge to the sidebar panel's right edge. The content starts `contentInset` after it.
     static let sidebarColumn = sidebarInset + sidebarWidth
@@ -184,7 +199,7 @@ struct StatusLine: View {
     var body: some View {
         HStack(spacing: Space.one) {
             Image(systemName: status.symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: SettingsMetrics.statusSymbol, weight: .semibold))
                 .foregroundStyle(status.color)
             Text(text)
                 .font(TypeRole.secondary.font(scale: 1))
@@ -271,6 +286,150 @@ struct SettingsIconButton: View {
     }
 }
 
+/// A 36 pt row of `plus.circle` and a title in the accent color. The whole row is the button.
+struct AddRow: View {
+    private let title: String
+    private let action: () -> Void
+
+    init(title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.two) {
+                Image(systemName: "plus.circle")
+                    .font(.system(size: SettingsMetrics.addRowSymbol))
+                Text(title).font(TypeRole.body.font(scale: 1).weight(.medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Color.accentColor)
+            .frame(height: SettingsMetrics.addRow - SettingsMetrics.formRowPadding)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
+/// A status-colored card inside a section: a symbol, a title, a body, and an optional monospaced line.
+/// The kind supplies the symbol's color and the word the card is announced with.
+struct NoticeCard: View {
+    private let kind: SettingsStatus
+    private let symbol: String
+    private let title: String
+    private let message: String
+    private let mono: String?
+
+    init(kind: SettingsStatus, symbol: String, title: String, body: String, mono: String? = nil) {
+        self.kind = kind
+        self.symbol = symbol
+        self.title = title
+        self.message = body
+        self.mono = mono
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.three) {
+            Image(systemName: symbol)
+                .font(.system(size: SettingsMetrics.noticeSymbol))
+                .foregroundStyle(kind.color)
+            VStack(alignment: .leading, spacing: Space.half) {
+                Text(title)
+                    .font(.system(size: SettingsMetrics.noticeTitle, weight: .semibold))
+                    .foregroundStyle(Ink.label)
+                Text(message)
+                    .font(TypeRole.secondary.font(scale: 1))
+                    .foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let mono {
+                    Text(mono)
+                        .font(TypeRole.code.font(scale: 1))
+                        .foregroundStyle(Ink.label)
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.three)
+        .background(kind.color.opacity(SettingsMetrics.noticeFill),
+                    in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .strokeBorder(kind.color, lineWidth: SettingsMetrics.noticeBorder)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(kind.word). \(title). \(message)")
+    }
+}
+
+/// A section of its own with a 44 pt header row. It starts closed and reports `expanded` or `collapsed`.
+struct DisclosureCard<Content: View>: View {
+    private let title: String
+    private let symbol: String
+    private let content: Content
+    @State private var open = false
+
+    init(title: String, symbol: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.symbol = symbol
+        self.content = content()
+    }
+
+    var body: some View {
+        Section {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { open.toggle() }
+            } label: {
+                HStack(spacing: Space.two) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: SettingsMetrics.disclosureChevron, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: Space.three)
+                    Image(systemName: symbol)
+                        .font(.system(size: SettingsMetrics.disclosureSymbol))
+                        .foregroundStyle(Ink.secondary)
+                    Text(title).font(.system(size: SettingsMetrics.disclosureTitle, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Ink.label)
+                .frame(height: SettingsMetrics.disclosureHeader - SettingsMetrics.formRowPadding)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(open ? "expanded" : "collapsed")
+            if open { content }
+        }
+    }
+}
+
+/// A section with no header: a lead line and a secondary line under it.
+struct IntroCard: View {
+    private let lead: String
+    private let detail: String
+
+    init(lead: String, detail: String) {
+        self.lead = lead
+        self.detail = detail
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Space.one) {
+                Text(lead).font(.system(size: SettingsMetrics.introLead)).foregroundStyle(Ink.label)
+                Text(detail)
+                    .font(TypeRole.secondary.font(scale: 1))
+                    .foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 /// The components render's fixture pane. It is deliberately not a `SettingsPane`, so the pane list
 /// and its tests stay as they are. It shows each component in each state the design has.
 struct SettingsComponentsFixture: View {
@@ -301,17 +460,25 @@ struct SettingsComponentsFixture: View {
 
     private var form: some View {
         Form {
+            IntroCard(lead: "A lead line in the label color.", detail: "A second line in secondary text.")
+            Section {
+                NoticeCard(kind: .warning, symbol: "exclamationmark.triangle.fill", title: "A notice title",
+                           body: "A body in secondary text that says what happened and what to do next.",
+                           mono: "user@192.0.2.10")
+            }
             Section("Rows") {
                 SettingsRow(title: "One-line row", control: { Toggle("", isOn: .constant(true)).labelsHidden() })
                 SettingsRow(title: "Row with a detail", detail: "A second line in secondary text.",
                             control: { SettingsAction("Change") {} })
+                AddRow(title: "Add Machine…") {}
             }
-            Section("Status") {
-                ForEach(SettingsStatus.allCases, id: \.self) { status in
-                    StatusLine(status, status.word)
+            Section("Status and actions") {
+                HStack(spacing: Space.three) {
+                    ForEach(SettingsStatus.allCases, id: \.self) { status in
+                        StatusLine(status, status.word)
+                    }
+                    Spacer(minLength: 0)
                 }
-            }
-            Section("Actions") {
                 SettingsActions(leading: {
                     SettingsAction("Set up") {}
                 }, trailing: {
@@ -323,6 +490,9 @@ struct SettingsComponentsFixture: View {
                 LabeledContent("Icon button") {
                     SettingsIconButton(symbol: "plus", label: "Add a machine") {}
                 }
+            }
+            DisclosureCard(title: "A closed disclosure", symbol: "shippingbox") {
+                Text("Hidden until opened.")
             }
         }
     }

@@ -108,6 +108,8 @@ extension SelfTest {
                   status.symbol)
         }
 
+        await checkComponentsAccessibility()
+
         let defaults = SelfTestDefaults.make("settings").defaults
         check("a missing stored pane falls back to General", SettingsPane.stored(in: defaults) == .general)
         SettingsPane.usage.store(in: defaults)
@@ -154,6 +156,68 @@ extension SelfTest {
 
         await checkAllowedIdsField(settingsFile: settingsFile)
         await checkRenderSuiteCleanup()
+    }
+
+    /// One node of the hosting view's accessibility tree. SwiftUI's nodes answer the accessibility
+    /// selectors without declaring the protocol, so they are read by key.
+    private struct AXNode {
+        let role: String
+        let label: String
+        let value: String
+        let object: NSObject
+    }
+
+    /// Every node under `root`, depth first.
+    private static func accessibilityNodes(under root: NSObject) -> [AXNode] {
+        func read(_ object: NSObject, _ key: String) -> Any? {
+            object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
+        }
+        let children = (read(root, "accessibilityChildren") as? [Any])?.compactMap { $0 as? NSObject } ?? []
+        return children.flatMap { child in
+            [AXNode(role: read(child, "accessibilityRole") as? String ?? "",
+                    label: read(child, "accessibilityLabel") as? String ?? "",
+                    value: read(child, "accessibilityValue") as? String ?? "", object: child)] + accessibilityNodes(under: child)
+        }
+    }
+
+    /// An offscreen window builds no accessibility tree until an assistive client asks, so ask the way
+    /// one does: order the window in at zero alpha and turn enhanced user interface on for the walk.
+    private static func checkComponentsAccessibility() async {
+        guard let shot = await SettingsRender.shotComponents(dark: false, step: .milliseconds(60)),
+              let content = shot.window.contentView else {
+            check("the components fixture renders for the accessibility walk", false, "no window")
+            return
+        }
+        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        shot.window.alphaValue = 0
+        shot.window.ignoresMouseEvents = true
+        shot.window.orderFrontRegardless()
+        NSApp.accessibilitySetValue(true as NSNumber, forAttribute: enhanced)
+        defer {
+            NSApp.accessibilitySetValue(false as NSNumber, forAttribute: enhanced)
+            shot.window.orderOut(nil)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        let nodes = accessibilityNodes(under: content)
+        let buttons = nodes.filter { $0.role == NSAccessibility.Role.button.rawValue }
+        let named = ["Add Machine…", "A closed disclosure", "Add a machine"]
+        let found = named.map { name in buttons.filter { $0.label == name } }
+        check("the fixture's add row, disclosure header, and icon button each expose one labeled button",
+              found.allSatisfy { $0.count == 1 }, "\(found.map { $0.count }) of \(buttons.count) buttons, \(nodes.count) nodes")
+        let unnamed = buttons.filter { $0.label.isEmpty }
+        check("no button in the fixture's accessibility tree has an empty label", !buttons.isEmpty && unnamed.isEmpty,
+              "\(unnamed.count) unnamed of \(buttons.count)")
+        check("the closed disclosure header reports collapsed", found[1].first?.value == "collapsed",
+              "\(found[1].first?.value ?? "none")")
+        if let header = found[1].first, header.object.responds(to: NSSelectorFromString("accessibilityPerformPress")) {
+            _ = header.object.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try? await Task.sleep(for: .milliseconds(300))
+            let after = accessibilityNodes(under: content).first { $0.label == "A closed disclosure" }
+            check("pressing the disclosure header opens it and it reports expanded", after?.value == "expanded",
+                  "\(after?.value ?? "none")")
+        } else {
+            check("the disclosure header can be pressed", false, "no accessibilityPerformPress")
+        }
     }
 
     private static func checkRenderSuiteCleanup() async {
