@@ -582,7 +582,7 @@ extension SelfTest {
         let log = ConversationLog()
         let clock = ConversationClock(Date(timeIntervalSince1970: 1_796_860_992))
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, clock: clock.now, log: { log.append($0) })
+                                    transport: recorder, clock: { clock.now() }, log: { log.append($0) })
         bridge.start()
         let sid = "eef2544e-fb61-4cc9-811d-6f6f217ab16b"
         let key = SessionKey(host: SessionKey.local, sessionId: sid)
@@ -751,7 +751,7 @@ extension SelfTest {
         let recorder = ConversationTransport()
         let clock = ConversationClock(Date(timeIntervalSince1970: 1_796_860_992))
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, clock: clock.now, log: { _ in })
+                                    transport: recorder, clock: { clock.now() }, log: { _ in })
         bridge.start()
         let sid = "aa11bb22-cc33-4d44-8e55-ff6677889900"
         let key = SessionKey(host: SessionKey.local, sessionId: sid)

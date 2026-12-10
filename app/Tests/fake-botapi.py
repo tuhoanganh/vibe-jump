@@ -74,10 +74,23 @@ def validate_profile_photo(params):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Keep-alive, as the real Bot API, so a client that reuses its connection is visible in `conn`.
+    protocol_version = "HTTP/1.1"
     mode_file = ""
     updates_file = ""
     token = ""
     poll_sleep = 0.0
+    # Real-network shape: `latency` per request, plus `handshake` on a connection's first request
+    # (TCP and TLS to api.telegram.org cost about two round trips).
+    latency = 0.0
+    handshake = 0.0
+    long_poll = False
+    connections = itertools.count(1)
+
+    def setup(self):
+        super().setup()
+        self.conn = next(Handler.connections)
+        self.requests = 0
     # A `general` mode misroutes exactly one sendMessage before behaving normally again, so the
     # recreate that follows is not misrouted too. Reset whenever the mode leaves `general`.
     general_done = False
@@ -122,6 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        self.started = time.time()
+        self.requests += 1
+        delay = self.latency + (self.handshake if self.requests == 1 else 0)
+        if delay:
+            time.sleep(delay)
         parts = self.path.split("?")[0].strip("/").split("/")
         method = parts[-1] if parts else "?"
         token = parts[0][3:] if parts and parts[0].startswith("bot") else ""
@@ -242,13 +260,23 @@ class Handler(BaseHTTPRequestHandler):
                                            "can_pin_messages": True, "can_delete_messages": False}}
         if method == "getUpdates":
             offset = params.get("offset")
-            updates = self.updates()
-            if isinstance(offset, int) and offset > 0:
-                updates = [u for u in updates
-                           if isinstance(u, dict) and isinstance(u.get("update_id"), int)
-                           and u["update_id"] >= offset]
-            if not updates and self.poll_sleep:
+
+            def pending():
+                updates = self.updates()
+                if isinstance(offset, int) and offset > 0:
+                    updates = [u for u in updates
+                               if isinstance(u, dict) and isinstance(u.get("update_id"), int)
+                               and u["update_id"] >= offset]
+                return updates
+
+            updates = pending()
+            if not updates and not self.long_poll:
                 time.sleep(self.poll_sleep)
+            # A long poll, as the real one: it answers as soon as an update arrives, or empty at the end.
+            deadline = time.time() + self.poll_sleep
+            while self.long_poll and not updates and time.time() < deadline:
+                time.sleep(min(0.05, max(0.0, deadline - time.time())))
+                updates = pending()
             return {"ok": True, "result": updates}
         if method in ("sendMessage", "editMessageText"):
             message = {"message_id": params.get("message_id") or next(MESSAGE_IDS),
@@ -270,7 +298,8 @@ class Handler(BaseHTTPRequestHandler):
     def log(self, method, params, status, ok, result=None, general=False):
         text = params.get("text")
         entry = {"t": round(time.time(), 3), "method": method, "status": status, "ok": bool(ok),
-                 "text_len": len(text.encode()) if isinstance(text, str) else 0}
+                 "text_len": len(text.encode()) if isinstance(text, str) else 0,
+                 "t0": round(self.started, 3), "conn": self.conn, "fresh": self.requests == 1}
         if general:
             entry["general"] = True
         if method in ("sendMessage", "editMessageText") and isinstance(result, dict):
@@ -328,7 +357,13 @@ parser.add_argument("--mode-file", required=True)
 parser.add_argument("--token", default="")
 parser.add_argument("--updates-file", default="")
 parser.add_argument("--poll-sleep", type=float, default=0.0)
+parser.add_argument("--latency", type=float, default=0.0)
+parser.add_argument("--handshake", type=float, default=0.0)
+parser.add_argument("--long-poll", action="store_true")
 args = parser.parse_args()
+Handler.latency = args.latency
+Handler.handshake = args.handshake
+Handler.long_poll = args.long_poll
 Handler.mode_file = args.mode_file
 Handler.token = args.token
 Handler.updates_file = args.updates_file

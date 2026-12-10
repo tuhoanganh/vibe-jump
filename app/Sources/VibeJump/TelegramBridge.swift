@@ -490,9 +490,9 @@ protocol TopicTransport: Sendable {
 /// One task carries every op to the queue in the order `send` was called. A task per op would race on
 /// the bot lookup, and held messages released together could reach the topic out of order.
 final class QueueTopicTransport: TopicTransport {
-    private struct Job: Sendable {
-        let op: TopicOp
-        let completion: @Sendable (TelegramResult) -> Void
+    private enum Job: Sendable {
+        case send(TopicOp, completion: @Sendable (TelegramResult) -> Void)
+        case settled(CheckedContinuation<Void, Never>)
     }
 
     private let jobs: AsyncStream<Job>.Continuation
@@ -502,11 +502,16 @@ final class QueueTopicTransport: TopicTransport {
         self.jobs = jobs
         Task {
             for await job in stream {
-                guard let bot = await bot() else {
-                    job.completion(.failed(code: nil, description: "telegram disabled"))
-                    continue
+                switch job {
+                case .settled(let waiter):
+                    waiter.resume()
+                case .send(let op, let completion):
+                    guard let bot = await bot() else {
+                        completion(.failed(code: nil, description: "telegram disabled"))
+                        continue
+                    }
+                    await bot.queue.send(op.telegramOp(chatId: bot.settings.chatId, onResult: completion))
                 }
-                await bot.queue.send(job.op.telegramOp(chatId: bot.settings.chatId, onResult: job.completion))
             }
         }
     }
@@ -514,7 +519,16 @@ final class QueueTopicTransport: TopicTransport {
     deinit { jobs.finish() }
 
     func send(_ op: TopicOp, completion: @escaping @Sendable (TelegramResult) -> Void) {
-        jobs.yield(Job(op: op, completion: completion))
+        jobs.yield(.send(op, completion: completion))
+    }
+
+    /// Returns once every op sent before this call is in the bot queue. A press's callback answer
+    /// waits here, so the ask close it caused is queued first and goes first.
+    func settle() async {
+        await withCheckedContinuation { waiter in
+            if case .enqueued = jobs.yield(.settled(waiter)) { return }
+            waiter.resume()
+        }
     }
 }
 
@@ -1253,10 +1267,11 @@ final class TelegramRuntime {
 
     func start(polling: Bool = true) {
         guard bridge == nil else { return }
+        let transport = QueueTopicTransport(bot: { [weak self] in await self?.bot() })
         let bridge = TelegramBridge(
             store: store, supportDir: supportDir, threads: threads,
             isEnabled: { [weak self] in self?.readiness == .ready },
-            transport: QueueTopicTransport(bot: { [weak self] in await self?.bot() }), log: log)
+            transport: transport, log: log)
         self.bridge = bridge
         bridge.start()
         readinessChanged()
@@ -1291,7 +1306,11 @@ final class TelegramRuntime {
                 await MainActor.run { self.settings.pollConflict = true }
             },
             onPin: { [settings] pin in await MainActor.run { settings.pin(pin) } },
-            onPress: { [bridge] token, index in await MainActor.run { bridge.press(token: token, index: index) } },
+            onPress: { [bridge, transport] token, index in
+                let reply = await MainActor.run { bridge.press(token: token, index: index) }
+                await transport.settle()
+                return reply
+            },
             ownsTopic: { [threads] thread in threads.contains(thread) })
         self.poller = poller
         poller.start()

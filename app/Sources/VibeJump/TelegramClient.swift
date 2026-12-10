@@ -220,17 +220,33 @@ struct TelegramClient: Sendable {
         (((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["chat_id"] as? NSNumber)?.int64Value
     }
 
-    static func liveTransport(_ request: URLRequest) async throws -> (Int, Data) {
+    /// Calls share a keep-alive session, so only the first pays the TCP and TLS handshake to the Bot
+    /// API, about 0.4 s. getUpdates has its own, so a 50 s long poll never holds a connection a send needs.
+    private static let sendSession = session()
+    private static let pollSession = session()
+
+    private static func session() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = request.timeoutInterval
-        config.timeoutIntervalForResource = request.timeoutInterval
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
+        return URLSession(configuration: config)
+    }
+
+    static func liveTransport(_ request: URLRequest) async throws -> (Int, Data) {
+        let session = request.url?.lastPathComponent == "getUpdates" ? pollSession : sendSession
+        let (data, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+            group.addTask { try await session.data(for: request) }
+            // The request's timeout bounds the whole call, not only a stall between packets.
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(max(0, request.timeoutInterval) * 1_000_000_000))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw URLError(.unknown) }
+            return first
+        }
         guard let http = response as? HTTPURLResponse, data.count <= maxBody else { throw URLError(.badServerResponse) }
         return (http.statusCode, data)
     }
