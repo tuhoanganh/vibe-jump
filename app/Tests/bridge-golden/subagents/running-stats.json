@@ -1,0 +1,70 @@
+{
+  "case" : "running-stats",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Fix missing Telegram replies",
+      "kind" : "call",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "description" : "Find every caller",
+      "kind" : "call",
+      "type" : "Explore"
+    },
+    {
+      "id" : "s1",
+      "kind" : "start",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "id" : "s2",
+      "kind" : "start",
+      "type" : "Explore"
+    },
+    {
+      "elapsed_ms" : 192000,
+      "id" : "s1",
+      "kind" : "run",
+      "tokens" : 41200
+    },
+    {
+      "elapsed_ms" : 192000,
+      "id" : "s1",
+      "kind" : "run",
+      "tokens" : 41200
+    },
+    {
+      "elapsed_ms" : 252000,
+      "id" : "s1",
+      "kind" : "run",
+      "tokens" : 50000
+    },
+    {
+      "id" : "s2",
+      "kind" : "run",
+      "tokens" : 700
+    },
+    {
+      "elapsed_ms" : 300000,
+      "id" : "s1",
+      "kind" : "stop",
+      "tokens" : 60000,
+      "type" : "pstack:poteto-agent"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    null,
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running",
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running\n○ Explore · Find every caller · running",
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running · 3m 12s · 41.2k tokens\n○ Explore · Find every caller · running",
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running · 3m 12s · 41.2k tokens\n○ Explore · Find every caller · running",
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running · 4m 12s · 50.0k tokens\n○ Explore · Find every caller · running",
+    "○ pstack:poteto-agent · Fix missing Telegram replies · running · 4m 12s · 50.0k tokens\n○ Explore · Find every caller · running · 700 tokens",
+    "● pstack:poteto-agent · Fix missing Telegram replies · done · 5m 0s · 60.0k tokens\n○ Explore · Find every caller · running · 700 tokens"
+  ]
+}

@@ -22,7 +22,7 @@ import reducer
 import store
 import subagents
 import topics
-from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
+from model import (AgentTicks, AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
                    Drop, DropReason, EditAgentList, EditOpening, EditStatus, Ended, EventKind, Live,
                    MessagePost, MetaSeen, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult,
                    PaneId, PanesSeen, Pinned, PostAgentList, PostMessage, PostOpening, PostStatus, Press,
@@ -31,6 +31,9 @@ from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, Cre
                    Update)
 
 SPOOL_TICK_S = 0.25
+# The most subagent lists one session keeps live. Each costs at most one edit per refresh tick, so a
+# small cap keeps the refresh inside the Bot API's shared per-chat budget.
+MAX_LIVE_LISTS = 5
 
 _SID_RE = re.compile(r"[A-Za-z0-9]{1,8}")
 
@@ -91,7 +94,8 @@ class HeldMessage:
 class AgentState:
     """One turn's subagent list and the message it lives in. list_id separates a later turn's message
     from an earlier one; text is what Telegram last confirmed or what a failed attempt taught us not to
-    repeat. Never persisted: a restart starts a fresh list."""
+    repeat. A session keeps its last few lists live, so a running row from an earlier turn is still
+    edited after a newer turn posts. Never persisted: a restart starts a fresh list."""
     list_id: int
     agents: subagents.AgentList
     message_id: int | None = None
@@ -116,7 +120,7 @@ class Core:
         self.topics: dict[SessionId, TopicRecord] = {}
         self.notes: dict[int, Note] = {}
         self.messages: dict[int, HeldMessage] = {}
-        self.agent_lists: dict[SessionId, AgentState] = {}
+        self.agent_lists: dict[SessionId, list[AgentState]] = {}
         self.next_list = 1
         self.inflight: set[tuple] = set()
         self.create_refused: set[SessionId] = set()
@@ -210,6 +214,8 @@ class Core:
             elif isinstance(msg, PanesSeen):
                 if self._on_panes(msg):
                     changed = True
+            elif isinstance(msg, AgentTicks):
+                self._on_agent_ticks(msg)
         ops = list(self._pending_ops)
         for op in ops:
             self.inflight.add(topics.op_key(op))
@@ -375,47 +381,79 @@ class Core:
         self.messages[message_id] = HeldMessage(session_id, post)
 
     def _subagents(self, event) -> None:
-        """A turn's subagent list, held to the Mac's SubagentList. A user prompt starts a fresh turn;
-        an Agent call names the subagent the next start reports; a stop reads its transcript's numbers."""
+        """A turn's subagent list, held to the Mac's SubagentList. A user prompt opens a fresh list and
+        leaves older ones live while their rows run; an Agent call names the subagent the next start
+        reports; a stop reads its transcript's numbers and edits whichever list holds its row."""
         session_id = event.session_id
         kind = event.kind
         if kind is EventKind.USER_PROMPT_SUBMIT:
             if reducer.display_prompt(event.prompt or "") is None:
                 return
-            state = self.agent_lists.get(session_id)
-            if state is None:
+            if not self.agent_lists.get(session_id):
                 return
-            state.agents.start_turn()
-            state.message_id = None
-            state.text = None
-            state.list_id = self._next_list_id()
+            self._append_agent_list(session_id)
             return
         if kind is EventKind.PRE_TOOL_USE:
             if event.agent is not None or event.tool is None or event.tool.name != "Agent":
                 return
-            state = self._agent_state(session_id)
-            state.agents.call(_tool_input(event.tool.input, "subagent_type") or "agent",
-                              _tool_input(event.tool.input, "description"))
+            self._current_agent_list(session_id).agents.call(
+                _tool_input(event.tool.input, "subagent_type") or "agent",
+                _tool_input(event.tool.input, "description"))
             return
         if kind is EventKind.SUBAGENT_START and event.agent is not None:
-            path = subagents.meta_path(str(session_id), event.transcript_path, event.agent.id, None)
-            self._agent_state(session_id).agents.start(
-                event.agent.id, event.agent.type, subagents.meta(path))
+            path = subagents.transcript_path(str(session_id), event.transcript_path, event.agent.id, None)
+            meta = subagents.meta(subagents.meta_path(str(session_id), event.transcript_path,
+                                                      event.agent.id, None))
+            self._agent_list(session_id, event.agent.id).agents.start(
+                event.agent.id, event.agent.type, meta, path)
+            self._prune_agent_lists(session_id)
             return
         if kind is EventKind.SUBAGENT_STOP and event.agent is not None:
-            state = self._agent_state(session_id)
             path = subagents.transcript_path(str(session_id), event.transcript_path, event.agent.id,
                                              event.agent_transcript_path)
             meta = subagents.meta(subagents.meta_path(str(session_id), event.transcript_path,
                                                       event.agent.id, event.agent_transcript_path))
-            state.agents.stop(event.agent.id, event.agent.type, subagents.stats(path), meta)
+            self._agent_list(session_id, event.agent.id).agents.stop(
+                event.agent.id, event.agent.type, subagents.stats(path), meta, path)
+            self._prune_agent_lists(session_id)
 
-    def _agent_state(self, session_id: SessionId) -> AgentState:
-        state = self.agent_lists.get(session_id)
-        if state is None:
-            state = AgentState(self._next_list_id(), subagents.AgentList())
-            self.agent_lists[session_id] = state
-        return state
+    def _agent_list(self, session_id: SessionId, agent_id: str) -> AgentState:
+        """The list that holds an agent's row, newest first, so a late stop finds the message a busy
+        earlier turn posted. A new agent joins the newest list."""
+        for state in reversed(self.agent_lists.get(session_id, [])):
+            if any(row.agent_id == agent_id for row in state.agents.rows):
+                return state
+        return self._current_agent_list(session_id)
+
+    def _current_agent_list(self, session_id: SessionId) -> AgentState:
+        states = self.agent_lists.setdefault(session_id, [])
+        if not states:
+            states.append(AgentState(self._next_list_id(), subagents.AgentList()))
+        return states[-1]
+
+    def _agent_list_by_id(self, session_id: SessionId, list_id: int) -> AgentState | None:
+        for state in self.agent_lists.get(session_id, []):
+            if state.list_id == list_id:
+                return state
+        return None
+
+    def _append_agent_list(self, session_id: SessionId) -> None:
+        self.agent_lists.setdefault(session_id, []).append(
+            AgentState(self._next_list_id(), subagents.AgentList()))
+        self._prune_agent_lists(session_id)
+
+    def _prune_agent_lists(self, session_id: SessionId) -> None:
+        """Keeps the newest list plus any older one that still has a running row or owes an edit, then
+        caps the rest so a long session's list state cannot grow without limit."""
+        states = self.agent_lists.get(session_id)
+        if not states:
+            return
+        newest = len(states) - 1
+        kept = [state for index, state in enumerate(states)
+                if index == newest or state.agents.has_running or state.text != state.agents.text()]
+        while len(kept) > MAX_LIVE_LISTS:
+            kept.pop(0)
+        self.agent_lists[session_id] = kept
 
     def _next_list_id(self) -> int:
         value = self.next_list
@@ -533,8 +571,7 @@ class Core:
             return False
         self.topics.pop(session_id, None)
         self._drop_session_inflight(session_id)
-        state = self.agent_lists.get(session_id)
-        if state is not None:
+        for state in self.agent_lists.get(session_id, []):
             state.message_id = None
             state.text = None
         self._log("tg topic gone", sid=_sid8(session_id), thread=record.thread_id)
@@ -545,8 +582,9 @@ class Core:
         for key in self.inflight:
             if len(key) == 3 and key[0] == "topic" and key[2] == session_id:
                 drop.add(key)
-            elif len(key) == 2 and key[0] in ("status", "opening", "agentlist", "agentedit") \
-                    and key[1] == session_id:
+            elif len(key) == 3 and key[0] in ("agentlist", "agentedit") and key[1] == session_id:
+                drop.add(key)
+            elif len(key) == 2 and key[0] in ("status", "opening") and key[1] == session_id:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "note" and _note_session(self.notes.get(key[1])) == session_id:
                 drop.add(key)
@@ -654,8 +692,8 @@ class Core:
         return False
 
     def _apply_agent_post(self, op: PostAgentList, reply, refused: bool) -> bool:
-        state = self.agent_lists.get(op.session_id)
-        if state is None or state.list_id != op.list_id:
+        state = self._agent_list_by_id(op.session_id, op.list_id)
+        if state is None:
             return False
         if refused:
             state.text = op.text
@@ -669,8 +707,8 @@ class Core:
         return True
 
     def _apply_agent_edit(self, op: EditAgentList, refused: bool) -> bool:
-        state = self.agent_lists.get(op.session_id)
-        if state is None or state.list_id != op.list_id:
+        state = self._agent_list_by_id(op.session_id, op.list_id)
+        if state is None:
             return False
         state.text = op.text
         if refused:
@@ -680,11 +718,10 @@ class Core:
         return True
 
     def _reset_agent_message(self, session_id: SessionId, list_id: int) -> None:
-        state = self.agent_lists.get(session_id)
-        if state is None or state.list_id != list_id:
-            return
-        state.message_id = None
-        state.text = None
+        state = self._agent_list_by_id(session_id, list_id)
+        if state is not None:
+            state.message_id = None
+            state.text = None
 
     def _apply_create(self, op: CreateTopic, reply, refused: bool) -> bool:
         if refused:
@@ -703,6 +740,23 @@ class Core:
     def _on_meta(self, seen: MetaSeen) -> None:
         for session_id, session in self.sessions.items():
             session.meta = seen.metas.get(session_id)
+
+    def _on_agent_ticks(self, ticks: AgentTicks) -> None:
+        """A refresh tick's transcript numbers, applied to the running row that holds them. A done row
+        keeps the stop's own figures; a row whose numbers did not move leaves its list's text alone."""
+        for session_id, agent_id, tokens, elapsed in ticks.entries:
+            for state in self.agent_lists.get(session_id, []):
+                state.agents.observe(agent_id, subagents.Stats(tokens, elapsed))
+
+    def running_agents(self) -> list[tuple[SessionId, str, str]]:
+        """The shell's transcript read list: every running row that names a transcript."""
+        rows = []
+        for session_id, states in self.agent_lists.items():
+            for state in states:
+                for row in state.agents.rows:
+                    if not row.done and row.transcript_path:
+                        rows.append((session_id, row.agent_id, row.transcript_path))
+        return rows
 
     def _on_panes(self, seen: PanesSeen) -> bool:
         if not seen.ok:
@@ -788,15 +842,11 @@ class Core:
         return ops
 
     def _agent_ops(self, views: dict[SessionId, TopicView]) -> list[TopicOp]:
-        """The subagent list work this reconcile owes: one post for the turn, or one edit when its text
-        moved. It waits for the topic and its opening and pinned status, like a conversation message, and
-        its session stays owed so the close follows it."""
+        """The subagent list work this reconcile owes, per live list: one post for the turn, or one edit
+        when its text moved. It waits for the topic and its opening and pinned status, like a
+        conversation message, and its session stays owed so the close follows it."""
         ops: list[TopicOp] = []
         for session_id in sorted(self.agent_lists):
-            state = self.agent_lists[session_id]
-            text = state.agents.text()
-            if not text:
-                continue
             record = self.topics.get(session_id)
             if record is None:
                 continue
@@ -807,13 +857,18 @@ class Core:
                 view = views.get(session_id)
                 if view is not None and view.closed is None:
                     continue
-            if state.message_id is None:
-                if ("agentlist", session_id) in self.inflight or state.text == text:
+            for state in self.agent_lists[session_id]:
+                text = state.agents.text()
+                if not text:
                     continue
-                ops.append(PostAgentList(session_id, record.thread_id, state.list_id, text))
-            elif state.text != text and ("agentedit", session_id) not in self.inflight:
-                ops.append(EditAgentList(session_id, record.thread_id, state.message_id,
-                                         state.list_id, text))
+                if state.message_id is None:
+                    key = ("agentlist", session_id, state.list_id)
+                    if key in self.inflight or state.text == text:
+                        continue
+                    ops.append(PostAgentList(session_id, record.thread_id, state.list_id, text))
+                elif state.text != text and ("agentedit", session_id, state.list_id) not in self.inflight:
+                    ops.append(EditAgentList(session_id, record.thread_id, state.message_id,
+                                             state.list_id, text))
         return ops
 
     def _merge_stats(self, stats: Stats) -> None:

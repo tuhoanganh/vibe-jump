@@ -39,8 +39,9 @@ extension SelfTest {
     }
 
     /// The VM bridge renders one subagent list per turn to the same HTML the Mac posts. One case per
-    /// shape the owner named: a single subagent, three, and two that finish out of order, plus the
-    /// stop-resume-stop a background subagent produces and events that match no row.
+    /// shape the owner named: a single subagent, three, two that finish out of order, a running row
+    /// refreshed by a tick, the stop-resume-stop a background subagent produces, and events that
+    /// match no row.
     private static func writeSubagentsGolden(to outDir: URL) {
         func meta(_ type: String, _ description: String, parent: String? = nil) -> [String: Any] {
             var value: [String: Any] = ["type": type, "description": description]
@@ -93,6 +94,20 @@ extension SelfTest {
                 ["kind": "start", "id": "r1", "type": "pstack:poteto-agent"],
                 stop("r1", "pstack:poteto-agent", tokens: 200_000, elapsedMS: 1_200_000),
             ]),
+            // A refresh tick gives a running row the done row's formats; a missing timestamp or usage
+            // shows only what was readable, and a tick whose numbers do not move changes nothing.
+            ("running-stats", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "pstack:poteto-agent", "description": "Fix missing Telegram replies"],
+                ["kind": "call", "type": "Explore", "description": "Find every caller"],
+                ["kind": "start", "id": "s1", "type": "pstack:poteto-agent"],
+                ["kind": "start", "id": "s2", "type": "Explore"],
+                ["kind": "run", "id": "s1", "tokens": 41_200, "elapsed_ms": 192_000],
+                ["kind": "run", "id": "s1", "tokens": 41_200, "elapsed_ms": 192_000],
+                ["kind": "run", "id": "s1", "tokens": 50_000, "elapsed_ms": 252_000],
+                ["kind": "run", "id": "s2", "tokens": 700],
+                stop("s1", "pstack:poteto-agent", tokens: 60_000, elapsedMS: 300_000),
+            ]),
             // An event that matches no row never makes an empty row; a row it can name from the
             // meta file still shows, done.
             ("unmatched", [
@@ -140,6 +155,10 @@ extension SelfTest {
                 case "start":
                     list.start(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "",
                                meta: agentMeta(step))
+                case "run":
+                    list.observe(id: step["id"] as? String ?? "",
+                                 stats: AgentRunStats(tokens: step["tokens"] as? Int,
+                                                      elapsedMS: step["elapsed_ms"] as? Int))
                 case "stop":
                     list.stop(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "",
                               stats: AgentRunStats(tokens: step["tokens"] as? Int,
@@ -185,6 +204,20 @@ extension SelfTest {
               expected ?? "nil")
         check("a missing transcript yields no numbers",
               SubagentTranscript.stats(atPath: path + ".absent") == AgentRunStats())
+        // A running transcript has no last stamp yet, so its elapsed runs from the first stamp to now.
+        let synthetic = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-running-\(UUID().uuidString.prefix(6)).jsonl")
+        let lines = #"{"type":"user","timestamp":"2026-12-10T00:00:00.000Z"}"# + "\n"
+            + #"{"type":"assistant","timestamp":"2026-12-10T00:00:30.000Z","message":{"usage":{"input_tokens":41000,"output_tokens":200}}}"# + "\n"
+        try? Data(lines.utf8).write(to: synthetic)
+        defer { try? FileManager.default.removeItem(at: synthetic) }
+        let at = Date(timeIntervalSince1970: 1_796_860_992) // 2026-12-10T00:03:12Z
+        check("a running transcript measures elapsed from its first stamp to the clock",
+              SubagentTranscript.runningStats(atPath: synthetic.path, now: at)
+                == AgentRunStats(tokens: 41_200, elapsedMS: 192_000),
+              "\(SubagentTranscript.runningStats(atPath: synthetic.path, now: at))")
+        check("a missing running transcript yields no numbers",
+              SubagentTranscript.runningStats(atPath: path + ".absent", now: at) == AgentRunStats())
         let meta = SubagentTranscript.meta(in: Data(#"{"agentType":"Explore","description":"From the meta file","parentAgentId":"p"}"#.utf8))
         check("a meta file gives a row its type, description, and parent",
               meta == AgentMeta(type: "Explore", description: "From the meta file", parentAgentId: "p"),

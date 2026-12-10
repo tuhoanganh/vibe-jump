@@ -175,9 +175,9 @@ def op_key(op: TopicOp) -> tuple:
     if isinstance(op, PostMessage):
         return ("message", op.message)
     if isinstance(op, PostAgentList):
-        return ("agentlist", op.session_id)
+        return ("agentlist", op.session_id, op.list_id)
     if isinstance(op, EditAgentList):
-        return ("agentedit", op.session_id)
+        return ("agentedit", op.session_id, op.list_id)
     if isinstance(op, DeleteStray):
         return ("stray", op.chat_id, op.message_id)
     if isinstance(op, AnswerPress):

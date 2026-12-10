@@ -619,6 +619,13 @@ class MetaSeen:
 
 
 @dataclass(frozen=True)
+class AgentTicks:
+    """The shell's transcript read for each running subagent: (session_id, agent_id, tokens,
+    elapsed_ms). Core applies the numbers to the rows; it never opens a transcript itself."""
+    entries: tuple = ()
+
+
+@dataclass(frozen=True)
 class PanesSeen:
     """A `tmux list-panes` scan. ok gates closing topics for absent panes."""
     ok: bool

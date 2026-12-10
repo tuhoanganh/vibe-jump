@@ -2,13 +2,14 @@
 
 One silent message per turn lists every subagent: a state symbol, the agent type, and the Agent tool
 call's short description. A SubagentStop edits its row to done and adds the transcript's elapsed time
-and token count. The subagent's prompt never appears; the transcript is read for those two numbers only.
+and token count; a refresh tick reads the same numbers for a row still running. The subagent's prompt
+never appears; the transcript is read for those two numbers only.
 """
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 MAX_ROWS = 20
@@ -28,6 +29,7 @@ class Row:
     description: str | None = None
     done: bool = False
     stats: Stats | None = None
+    transcript_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,11 @@ class AgentList:
         # Ids a start proved are not the main thread's, so their stop is dropped too.
         self._ignored: set[str] = set()
 
+    @property
+    def has_running(self) -> bool:
+        """True while any row still runs, which is when the list keeps refreshing."""
+        return any(not row.done for row in self.rows)
+
     def start_turn(self) -> None:
         self.rows = []
         self._calls = []
@@ -63,7 +70,8 @@ class AgentList:
         if len(self._calls) > MAX_ROWS:
             self._calls.pop(0)
 
-    def start(self, agent_id: str, type: str, meta: Meta | None = None) -> None:
+    def start(self, agent_id: str, type: str, meta: Meta | None = None,
+              transcript: str | None = None) -> None:
         """A SubagentStart. A repeat for a known agent flips it back to running, which a subagent
         that resumes after background work does. A new id is listed only when it is the main
         thread's: a meta file naming a parent, or a start with no readable meta and no pending
@@ -71,8 +79,10 @@ class AgentList:
         cleaned = clean(type)
         for index, row in enumerate(self.rows):
             if row.agent_id == agent_id:
-                self.rows[index] = Row(row.agent_id, row.type or self._meta_type(meta),
-                                       row.description or self._meta_description(meta), False, None)
+                self.rows[index] = replace(
+                    row, type=row.type or self._meta_type(meta),
+                    description=row.description or self._meta_description(meta), done=False, stats=None,
+                    transcript_path=transcript or row.transcript_path)
                 return
         if self._nested(meta):
             self._ignored.add(agent_id)
@@ -84,16 +94,19 @@ class AgentList:
             self._ignored.add(agent_id)
             return
         description = self._take_call(cleaned) or self._meta_description(meta)
-        self._append(Row(agent_id, resolved, description))
+        self._append(Row(agent_id, resolved, description, transcript_path=transcript))
 
-    def stop(self, agent_id: str, type: str, stats: Stats | None, meta: Meta | None = None) -> None:
+    def stop(self, agent_id: str, type: str, stats: Stats | None, meta: Meta | None = None,
+             transcript: str | None = None) -> None:
         """A SubagentStop. It edits the row keyed by agent_id and never makes a new row without a
         type: an event with nothing to show is dropped, and a nested agent's stop stays out."""
         cleaned = clean(type)
         for index, row in enumerate(self.rows):
             if row.agent_id == agent_id:
-                self.rows[index] = Row(row.agent_id, row.type or self._meta_type(meta),
-                                       row.description or self._meta_description(meta), True, stats)
+                self.rows[index] = replace(
+                    row, type=row.type or self._meta_type(meta),
+                    description=row.description or self._meta_description(meta), done=True, stats=stats,
+                    transcript_path=transcript or row.transcript_path)
                 return
         if agent_id in self._ignored or self._nested(meta):
             self._ignored.add(agent_id)
@@ -102,7 +115,14 @@ class AgentList:
         if not resolved:
             return
         description = self._meta_description(meta) or self._take_call(cleaned)
-        self._append(Row(agent_id, resolved, description, True, stats))
+        self._append(Row(agent_id, resolved, description, True, stats, transcript))
+
+    def observe(self, agent_id: str, stats: Stats) -> None:
+        """A refresh tick's numbers for one running row. A done row keeps the stop's own figures."""
+        for index, row in enumerate(self.rows):
+            if row.agent_id == agent_id and not row.done:
+                self.rows[index] = replace(row, stats=stats)
+                return
 
     def text(self) -> str | None:
         if not self.rows:
@@ -236,15 +256,33 @@ def _text(value: object) -> str | None:
 def stats(path: str | None) -> Stats:
     """Tokens are the last assistant message's usage sum; elapsed is the last timestamp minus the first.
     A missing or partial file, or one with neither, yields None for that number."""
+    tokens, first, last = _scan(path)
+    elapsed = None
+    if first is not None and last is not None and last >= first:
+        elapsed = int(round((last - first).total_seconds() * 1000))
+    return Stats(tokens, elapsed)
+
+
+def running_stats(path: str | None, now: float) -> Stats:
+    """A running agent's numbers: the same token sum, but elapsed runs from the first timestamp to now,
+    since the run has no last timestamp yet."""
+    tokens, first, _ = _scan(path)
+    elapsed = None
+    if first is not None:
+        elapsed = max(int(round((now - first.timestamp()) * 1000)), 0)
+    return Stats(tokens, elapsed)
+
+
+def _scan(path: str | None) -> tuple[int | None, datetime | None, datetime | None]:
     if not path:
-        return Stats()
+        return None, None, None
     tokens: int | None = None
     first: datetime | None = None
     last: datetime | None = None
     try:
         handle = open(path, "rb")
     except OSError:
-        return Stats()
+        return None, None, None
     with handle:
         for line in handle:
             line = line.strip()
@@ -274,10 +312,7 @@ def stats(path: str | None) -> Stats:
                 value = usage.get(key)
                 total += value if isinstance(value, int) and not isinstance(value, bool) else 0
             tokens = total
-    elapsed = None
-    if first is not None and last is not None and last >= first:
-        elapsed = int(round((last - first).total_seconds() * 1000))
-    return Stats(tokens, elapsed)
+    return tokens, first, last
 
 
 def _date(text: str) -> datetime | None:
