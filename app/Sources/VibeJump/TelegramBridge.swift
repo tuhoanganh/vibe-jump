@@ -840,7 +840,12 @@ final class TelegramBridge {
                 notice.idlePosted = true
                 turnNotices[key] = notice
                 line = "⏳ Waiting for your input"
-            case "permission_prompt": line = "🔐 Waiting for permission"
+            case "permission_prompt":
+                // A held permission already posted its own message with buttons, and this notification
+                // comes seconds later, often after the answer. Only a held question or plan, which has
+                // no Telegram message yet, still needs the line.
+                guard let held = store.held[key]?.prompt, !held.isPermission else { return }
+                line = "🔐 Waiting for permission"
             default: line = nil
             }
             if let line {

@@ -4,6 +4,7 @@ private enum TelegramFixture {
     static let token = "424242:VJ-FAKE-TG-TOKEN"
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
     static let base = URL(string: "http://127.0.0.1:8765")!
+    static let okMessage = Data(#"{"ok":true,"result":{"message_id":5}}"#.utf8)
 }
 
 private final class TelegramResults: @unchecked Sendable {
@@ -49,10 +50,95 @@ private final class TelegramWire: @unchecked Sendable {
 
     var seen: [String] { lock.withLock { methods } }
     var lastRequest: URLRequest? { lock.withLock { requests.last } }
-    var texts: [String] {
+    var texts: [String] { field("text") }
+    var bodies: [String] { field("body") }
+
+    private func field(_ name: String) -> [String] {
         lock.withLock { requests }.compactMap { request in
-            request.httpBody.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["text"] as? String
+            request.httpBody.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?[name] as? String
         }
+    }
+}
+
+/// A queue's sleeper that returns only when the test rings it or the queue cancels it, so the test decides
+/// when time passes and sees every wait the queue asked for.
+private final class TelegramAlarm: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var cancelled: Set<Int> = []
+    private var asked: [TimeInterval] = []
+
+    var waits: [TimeInterval] { lock.withLock { asked } }
+    var armed: Int { lock.withLock { waiting.count } }
+
+    func sleep(_ seconds: TimeInterval) async {
+        let id = lock.withLock { () -> Int in
+            asked.append(seconds)
+            return asked.count
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let early = lock.withLock { () -> Bool in
+                    if cancelled.contains(id) { return true }
+                    waiting[id] = continuation
+                    return false
+                }
+                if early { continuation.resume() }
+            }
+        } onCancel: {
+            let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                cancelled.insert(id)
+                return waiting.removeValue(forKey: id)
+            }
+            continuation?.resume()
+        }
+    }
+
+    func ring() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { waiting = [:] }
+            return Array(waiting.values)
+        }
+        for continuation in all { continuation.resume() }
+    }
+}
+
+/// Holds the first call to one method until the test opens it, as a slow send or a long poll would.
+private final class TelegramGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let method: String
+    private var used = false
+    private var opened = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    init(_ method: String) { self.method = method }
+
+    var holding: Bool { lock.withLock { waiter != nil } }
+
+    func pass(_ request: URLRequest) async {
+        let hold = lock.withLock { () -> Bool in
+            guard request.url?.lastPathComponent == method, !used else { return false }
+            used = true
+            return true
+        }
+        guard hold else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let go = lock.withLock { () -> Bool in
+                if opened { return true }
+                waiter = continuation
+                return false
+            }
+            if go { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            opened = true
+            defer { waiter = nil }
+            return waiter
+        }
+        continuation?.resume()
     }
 }
 
@@ -101,6 +187,9 @@ extension SelfTest {
         checkTelegramSettles()
         checkTelegramTierOrder()
         await checkTelegramDriver()
+        await checkTelegramWakes()
+        await checkTelegramYields()
+        await checkTelegramBesidePoll()
         await checkTopicTransportOrder()
         checkTelegramTopics()
         checkTelegramConversation(samplesDir: samplesDir)
@@ -771,6 +860,127 @@ extension SelfTest {
         TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
                                              transport: { request in try wire.send(request) }),
                       clock: { clock.now() }, sleep: { seconds in clock.advance(seconds) })
+    }
+
+    private static func near(_ value: TimeInterval?, _ want: TimeInterval) -> Bool {
+        value.map { abs($0 - want) < 0.001 } ?? false
+    }
+
+    /// The live driver, not `step()`: an ask enqueued while the queue waits out a status floor or the gap.
+    private static func checkTelegramWakes() async {
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { _, _ in (200, TelegramFixture.okMessage) }
+        let alarm = TelegramAlarm()
+        let queue = TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                                            transport: { request in try wire.send(request) }),
+                                     clock: { clock.now() }, sleep: { await alarm.sleep($0) })
+        let results = TelegramResults()
+        await queue.send(op("status:7", .status, ["editMessageText"], topic: 7, text: "working", results: results))
+        await queue.settleForTest()
+        clock.advance(5)
+        await queue.send(op("status:7", .status, ["editMessageText"], topic: 7, text: "waiting", results: results))
+        await queue.settleForTest()
+        check("wakes: a status edit inside its floor arms a wake for the floor's end",
+              wire.bodies == ["working"] && alarm.armed == 1 && near(alarm.waits.last, 15), "\(wire.bodies) \(alarm.waits)")
+
+        clock.advance(1)
+        await queue.send(op("ask:1", .ask, ["sendMessage"], results: results))
+        await queue.settleForTest()
+        check("wakes: an ask enqueued during that wait is sent at once, not when the floor ends",
+              wire.bodies == ["working", "ask:1"] && results.count("ask:1") == 1, "\(wire.bodies)")
+        check("wakes: the status edit still waits, behind the gap after the ask",
+              results.count("status:7") == 1 && alarm.armed == 1 && near(alarm.waits.last, 1), "\(alarm.waits)")
+
+        clock.advance(0.25)
+        await queue.send(op("ask:2", .ask, ["sendMessage"], results: results))
+        await queue.settleForTest()
+        check("wakes: a second ask still keeps the one-second gap",
+              wire.bodies.count == 2 && near(alarm.waits.last, 0.75), "\(wire.bodies) \(alarm.waits)")
+        clock.advance(0.75)
+        alarm.ring()
+        _ = await waitFor { wire.bodies.count == 3 }
+        check("wakes: the gap's wake sends the second ask", wire.bodies.last == "ask:2", "\(wire.bodies)")
+
+        _ = await waitFor { alarm.armed == 1 }
+        clock.advance(1)
+        alarm.ring()
+        _ = await waitFor { alarm.armed == 1 && alarm.waits.count == 5 }
+        check("wakes: after the gap, the status edit's wake is armed for what is left of its floor",
+              near(alarm.waits.last, 12) && wire.bodies.count == 3, "\(alarm.waits)")
+        clock.advance(12)
+        alarm.ring()
+        _ = await waitFor { wire.bodies.count == 4 }
+        check("wakes: the status edit goes when its floor ends",
+              wire.bodies.last == "waiting" && results.count("status:7") == 2, "\(wire.bodies)")
+    }
+
+    /// A reply's parts go back to back, but an ask that arrives while one part is on the wire goes next.
+    private static func checkTelegramYields() async {
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { _, _ in (200, TelegramFixture.okMessage) }
+        let gate = TelegramGate("sendMessage")
+        let alarm = TelegramAlarm()
+        let queue = TelegramBotQueue(client: TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                                            transport: { request in
+                                                                await gate.pass(request)
+                                                                return try wire.send(request)
+                                                            }),
+                                     clock: { clock.now() }, sleep: { await alarm.sleep($0) })
+        let results = TelegramResults()
+        await queue.send(op("reply-1", .reply, ["sendMessage", "sendMessage", "sendMessage"], results: results))
+        _ = await waitFor { gate.holding }
+        await queue.send(op("ask:1", .ask, ["sendMessage"], results: results))
+        gate.open()
+        await queue.settleForTest()
+        check("yields: the reply stops after the part on the wire and the ask waits only for the gap",
+              wire.bodies == ["reply-1"] && near(alarm.waits.last, 1), "\(wire.bodies) \(alarm.waits)")
+        clock.advance(1)
+        alarm.ring()
+        _ = await waitFor { wire.bodies.count == 2 }
+        _ = await waitFor { alarm.armed == 1 }
+        clock.advance(1)
+        alarm.ring()
+        _ = await waitFor { wire.bodies.count == 4 }
+        check("yields: the ask goes between the reply's parts, which keep their order",
+              wire.bodies == ["reply-1", "ask:1", "reply-1", "reply-1"], "\(wire.bodies)")
+        check("yields: the reply reports once, after its last part",
+              results.take("reply-1").count == 1 && results.take("ask:1").count == 1)
+    }
+
+    /// getUpdates holds its connection for up to 50 s. Sends never queue behind it.
+    private static func checkTelegramBesidePoll() async {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-beside-poll-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clock = TelegramClock(TelegramFixture.start)
+        let wire = TelegramWire()
+        wire.reply = { method, _ in
+            (200, method == "getUpdates" ? Data(#"{"ok":true,"result":[]}"#.utf8) : TelegramFixture.okMessage)
+        }
+        let gate = TelegramGate("getUpdates")
+        let client = TelegramClient(base: TelegramFixture.base, token: TelegramFixture.token,
+                                    transport: { request in
+                                        await gate.pass(request)
+                                        return try wire.send(request)
+                                    })
+        let alarm = TelegramAlarm()
+        let queue = TelegramBotQueue(client: client, clock: { clock.now() }, sleep: { await alarm.sleep($0) })
+        let config = TelegramPollSettings(token: TelegramFixture.token, chatId: -100,
+                                          allowlist: TelegramAllowlist(parsing: "263847120"), pins: [:],
+                                          base: TelegramFixture.base)
+        let poll = Task {
+            await TelegramPoller.pollOnce(client: client, config: config, queue: queue,
+                                          offsetURL: dir.appendingPathComponent("telegram-offset"),
+                                          botUsername: "vj_test_bot", log: { _ in }, onPin: { _ in }, drain: false)
+        }
+        _ = await waitFor { gate.holding }
+        await queue.send(op("ask:1", .ask, ["sendMessage"]))
+        await queue.settleForTest()
+        check("beside poll: an ask is sent while getUpdates is still open", wire.seen == ["sendMessage"] && gate.holding,
+              "\(wire.seen)")
+        gate.open()
+        _ = await poll.value
     }
 
     private static func checkTelegramDriver() async {

@@ -269,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log(self, method, params, status, ok, result=None, general=False):
         text = params.get("text")
-        entry = {"method": method, "status": status, "ok": bool(ok),
+        entry = {"t": round(time.time(), 3), "method": method, "status": status, "ok": bool(ok),
                  "text_len": len(text.encode()) if isinstance(text, str) else 0}
         if general:
             entry["general"] = True
@@ -290,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
         if "icon_color" in params:
             entry["icon_color"] = params["icon_color"]
         if method == "getUpdates":
+            if isinstance(result, dict):
+                entry["got"] = len(result.get("result") or [])
             entry["offset"] = params.get("offset")
         if method in ("pinChatMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage") and "message_id" in params:
             entry["message_id"] = params["message_id"]

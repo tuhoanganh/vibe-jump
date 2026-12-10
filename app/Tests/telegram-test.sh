@@ -341,6 +341,17 @@ elif op == "ask-close":
 elif op == "callback-len":
     found = [r for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok")]
     print(found[-1].get("text_len") if found else "")
+elif op == "ask-post-t":
+    found = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+             and r.get("message_id") == int(sys.argv[3]) and r.get("buttons")]
+    print(found[0].get("t") if found else "")
+elif op == "press-t":
+    found = [r for r in rows if r.get("method") == "getUpdates" and r.get("got")]
+    print(found[0].get("t") if found else "")
+elif op == "ask-close-t":
+    found = [r for r in rows if r.get("method") == "editMessageText" and r.get("ok")
+             and r.get("message_id") == int(sys.argv[3]) and "buttons" in r]
+    print(found[0].get("t") if found else "")
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -896,10 +907,11 @@ mkfifo "$CTL_ASK"
 defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
 print -r -- '[]' > "$T/ask-updates.json"
 start_stub "$T/ask-updates.json" 0.2 || { print "FAIL stub did not start"; exit 1; }
+# The real status floor stays on here: every hold and answer changes the status, and the ask's post and
+# close must not wait for that edit's floor.
 ask_serve() {
   rm -f "$SUPPORT_ASK/hook.curlrc"
   VIBE_JUMP_SUPPORT_DIR="$SUPPORT_ASK" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG_ASK" \
-    VIBE_JUMP_TG_STATUS_FLOOR=0 \
     "$BIN" --telegram-serve < "$CTL_ASK" >> "$SERVE_ASK" 2>&1 &
   SERVE_PID=$!
   exec 8> "$CTL_ASK"
@@ -923,8 +935,15 @@ ask_hook() {
 until_exit() { local i; for (( i=0; i<240; i++ )); do kill -0 $1 2>/dev/null || return 0; sleep 0.05; done; return 1 }
 until_ask() {
   local not=$1 i got
-  for (( i=0; i<240; i++ )); do got=$(Q ask 1); [[ -n $got && ${got%% *} != $not ]] && { print -r -- "$got"; return 0 }; sleep 0.05; done
+  for (( i=0; i<600; i++ )); do got=$(Q ask 1); [[ -n $got && ${got%% *} != $not ]] && { print -r -- "$got"; return 0 }; sleep 0.05; done
   return 1
+}
+zmodload zsh/datetime
+lag() { python3 -I -c 'import sys; print("%.2f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$1" "$2" 2>/dev/null || print 99; }
+quick() {
+  local label=$1 seconds=$2
+  print "  $label: ${seconds}s"
+  (( seconds < 2 )) && pass "$label under 2 s" || fail "$label under 2 s" "${seconds}s"
 }
 
 ask_serve && pass "the ask instance starts its hook server" || fail "the ask instance starts its hook server"
@@ -934,27 +953,39 @@ post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
 until_q 1 count createForumTopic ok
 ASK_THREAD=$(Q last-thread)
 until_q yes order $ASK_THREAD || fail "the ask topic settles before its first ask"
+ASK_HOOK_T=$EPOCHREALTIME
 ask_hook "$ROOT/app/Tests/hook-samples/local-003-PermissionRequest.json" "$T/ask-reply1.json" &
 ASK_CURL=$!
 ASK1=$(until_ask 0)
 ASK_MID=${ASK1%% *}
 ASK_DATA=${ASK1#* }
 same "a held permission posts its message with buttons into the session's topic" "$(Q thread-of ${ASK_MID:-0})" "$ASK_THREAD"
+quick "the ask post follows the held hook" "$(lag $ASK_HOOK_T "$(Q ask-post-t ${ASK_MID:-0})")"
 [[ $ASK_DATA =~ '^ask:[0-9a-f]{16}:1$' ]] && pass "the Allow Once button carries ask:<token>:1" || fail "the Allow Once button carries ask:<token>:1" "$ASK_DATA"
+post_as "$ROOT/app/Tests/hook-samples/local-run1-004-Notification.json" "$SID" "$START"
+# The owner takes a few seconds to read the ask. By then the queue holds only the hold's status edit,
+# inside that edit's 20 s floor.
+sleep 3
 print -r -- "[{\"update_id\":920001,\"callback_query\":{\"id\":\"cbq-ask\",\"from\":{\"id\":263847120},\"data\":\"$ASK_DATA\",\"message\":{\"message_id\":${ASK_MID:-0},\"chat\":{\"id\":-1005617049053}}}}]" > "$T/ask-updates.json"
 until_exit $ASK_CURL && pass "a Telegram press releases the held hook" || fail "a Telegram press releases the held hook"
 has "the hook prints the Allow Once decision" "$T/ask-reply1.json" '"behavior":"allow"'
 hasnt "Allow Once keeps no rule" "$T/ask-reply1.json" 'updatedPermissions'
 until_q 10 callback-len && pass "the press is answered with its label" || fail "the press is answered with its label" "$(Q callback-len)"
-for (( i=0; i<240; i++ )); do [[ -n "$(Q ask-close ${ASK_MID:-0})" ]] && break; sleep 0.05; done
+for (( i=0; i<600; i++ )); do [[ -n "$(Q ask-close ${ASK_MID:-0})" ]] && break; sleep 0.05; done
 same "the answered message loses its buttons" "$(Q ask-close ${ASK_MID:-0} | cut -d' ' -f2)" "0"
+quick "the ask close follows the press update" "$(lag "$(Q press-t)" "$(Q ask-close-t ${ASK_MID:-0})")"
+same "a permission_prompt notification adds no line beside the ask's own message" "$(Q count-len 27)" "0"
 has "the press is logged by session and answer only" "$LOG_ASK" "tg ask press ${SID:0:8} allowOnce"
 
 print -r -- '[]' > "$T/ask-updates.json"
+# The next permission comes a few seconds later, again inside a status edit's floor.
+sleep 3
+ASK_HOOK_T=$EPOCHREALTIME
 ask_hook "$ROOT/app/Tests/hook-samples/local-008-PermissionRequest.json" "$T/ask-reply2.json" &
 ASK_CURL2=$!
 ASK2=$(until_ask ${ASK_MID:-0})
 ASK_MID2=${ASK2%% *}
+quick "the next ask post follows its held hook" "$(lag $ASK_HOOK_T "$(Q ask-post-t ${ASK_MID2:-0})")"
 wait_for "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" && pass "a pending ask's message id is persisted" || fail "a pending ask's message id is persisted"
 ask_stop
 until_exit $ASK_CURL2
