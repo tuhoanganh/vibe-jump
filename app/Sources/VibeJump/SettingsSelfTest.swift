@@ -147,11 +147,13 @@ extension SelfTest {
               "\(collisions)")
 
         let darkDefaults = SelfTestDefaults.make("settings.dark").defaults
-        SettingsPane.general.store(in: darkDefaults)
-        if let shot = await SettingsRender.shot(defaults: darkDefaults, settingsFile: settingsFile, dark: true, step: .milliseconds(60)) {
-            check("the General pane renders in dark mode", distinctColors(shot.content) >= 6)
-        } else {
-            check("the General pane renders in dark mode", false, "no bitmap")
+        for pane in [SettingsPane.general, .appearance, .sessions] {
+            pane.store(in: darkDefaults)
+            if let shot = await SettingsRender.shot(defaults: darkDefaults, settingsFile: settingsFile, dark: true, step: .milliseconds(60)) {
+                check("the \(pane.title) pane renders in dark mode", distinctColors(shot.content) >= 6)
+            } else {
+                check("the \(pane.title) pane renders in dark mode", false, "no bitmap")
+            }
         }
 
         await checkAllowedIdsField(settingsFile: settingsFile)
