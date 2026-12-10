@@ -1,0 +1,6 @@
+{
+  "markdown" : "| Change |\n|---|\n| Permission messages now use buttons, and the first answer wins. |\n| Subagent rows stay visible between turns instead of going blank. |",
+  "parts" : [
+    "<b>Permission messages now use buttons, and the first answer wins.</b>\n\n<b>Subagent rows stay visible between turns instead of going blank.</b>"
+  ]
+}
