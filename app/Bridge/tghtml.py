@@ -297,12 +297,26 @@ def _block_atoms(block: tuple) -> list[tuple[str, tuple]]:
         plain = [[_plain_text(cell) for cell in row] for row in [header] + rows]
         widths = [max(len(row[column]) for row in plain) for column in range(len(header))]
 
-        def line(row: list[str]) -> str:
+        def grid_line(row: list[str]) -> str:
             return " | ".join(cell + " " * (widths[column] - len(cell)) for column, cell in enumerate(row))
 
-        lines = [line(plain[0]), " | ".join("-" * width for width in widths)] + [line(row) for row in plain[1:]]
-        return [(text if index == len(lines) - 1 else text + "\n", (PRE,))
-                for index, text in enumerate(lines)]
+        grid = [grid_line(plain[0]), " | ".join("-" * width for width in widths)] + [grid_line(row) for row in plain[1:]]
+        if not rows or max(len(text) for text in grid) <= 34:
+            return [(text if index == len(grid) - 1 else text + "\n", (PRE,))
+                    for index, text in enumerate(grid)]
+        atoms: list[tuple[str, tuple]] = []
+        for row_index, row in enumerate(rows):
+            lines: list[list[tuple[str, tuple]]] = [_inline_atoms(row[0], (B,))]
+            for column in range(1, len(header)):
+                if not plain[row_index + 1][column]:
+                    continue
+                prefix = "" if not plain[0][column] else plain[0][column] + ": "
+                lines.append([(prefix, ())] + _inline_atoms(row[column], ()))
+            for line_index, line in enumerate(lines):
+                if row_index > 0 or line_index > 0:
+                    atoms.append(("\n\n" if line_index == 0 else "\n", ()))
+                atoms += line
+        return atoms
     if kind == "quote":
         return _inline_atoms(block[1], (QUOTE,))
     return [("─" * 10, ())]

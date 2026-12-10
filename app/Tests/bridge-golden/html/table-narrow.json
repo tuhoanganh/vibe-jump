@@ -1,0 +1,6 @@
+{
+  "markdown" : "| Step | Owner |\n|---|---|\n| build | Mac |\n| test | VM |",
+  "parts" : [
+    "<pre>Step  | Owner\n----- | -----\nbuild | Mac  \ntest  | VM   </pre>"
+  ]
+}

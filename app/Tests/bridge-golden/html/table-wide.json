@@ -1,0 +1,6 @@
+{
+  "markdown" : "| Suite | Passed | Before |\n|---|---|---|\n| Swift | 2145 | 2102 (S3.1 added 41, S1.4 added 2) |\n| pyz | **116** | 113 |\n| `engine` | 96 | 95 |\n| escape | 9 | 8 < 10 & ok |\n| install | 9 |  |",
+  "parts" : [
+    "<b>Swift</b>\nPassed: 2145\nBefore: 2102 (S3.1 added 41, S1.4 added 2)\n\n<b>pyz</b>\nPassed: <b>116</b>\nBefore: 113\n\n<b><code>engine</code></b>\nPassed: 96\nBefore: 95\n\n<b>escape</b>\nPassed: 9\nBefore: 8 &lt; 10 &amp; ok\n\n<b>install</b>\nPassed: 9"
+  ]
+}

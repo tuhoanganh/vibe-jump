@@ -22,6 +22,10 @@ extension SelfTest {
             ("lists", lists),
             ("quote-heading", quoteHeading),
             ("table", table),
+            ("table-wide", tableWide),
+            ("table-narrow", tableNarrow),
+            ("table-one-column", tableOneColumn),
+            ("table-wide-split", tableWideSplit()),
             ("code-fence", codeFence),
             ("code-split", codeSplit()),
             ("hard-cut", hardCut()),
@@ -77,6 +81,35 @@ extension SelfTest {
     | tests | **412** passed | 3 min |
     | docs | skipped | |
     """
+
+    private static let tableWide = """
+    | Suite | Passed | Before |
+    |---|---|---|
+    | Swift | 2145 | 2102 (S3.1 added 41, S1.4 added 2) |
+    | pyz | **116** | 113 |
+    | `engine` | 96 | 95 |
+    | escape | 9 | 8 < 10 & ok |
+    | install | 9 |  |
+    """
+
+    private static let tableNarrow = """
+    | Step | Owner |
+    |---|---|
+    | build | Mac |
+    | test | VM |
+    """
+
+    private static let tableOneColumn = """
+    | Change |
+    |---|
+    | Permission messages now use buttons, and the first answer wins. |
+    | Subagent rows stay visible between turns instead of going blank. |
+    """
+
+    private static func tableWideSplit() -> String {
+        let rows = (1...120).map { "| row \($0) | 2145 | 2102 (S3.1 added 41, S1.4 added 2) |" }
+        return "| Suite | Passed | Before |\n|---|---|---|\n" + rows.joined(separator: "\n")
+    }
 
     private static let codeFence = """
     Run this:

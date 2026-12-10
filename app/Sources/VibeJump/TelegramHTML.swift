@@ -70,18 +70,36 @@ enum TelegramHTML {
         let widths = (0..<header.count).map { column in
             plain.map { $0[column].unicodeScalars.count }.max() ?? 0
         }
-        func line(_ row: [String]) -> String {
+        func gridLine(_ row: [String]) -> String {
             zip(row, widths).map { cell, width in
                 cell + String(repeating: " ", count: max(0, width - cell.unicodeScalars.count))
             }
             .joined(separator: " | ")
         }
-        var lines = [line(plain[0]), widths.map { String(repeating: "-", count: $0) }.joined(separator: " | ")]
-        lines += plain.dropFirst().map(line)
-        let stack = [Tag(open: "<pre>", close: "</pre>")]
-        return lines.enumerated().map { index, text in
-            Atom(text: index == lines.count - 1 ? text : text + "\n", stack: stack)
+        let grid = [gridLine(plain[0]), widths.map { String(repeating: "-", count: $0) }.joined(separator: " | ")]
+            + plain.dropFirst().map(gridLine)
+        let longest = grid.map { $0.unicodeScalars.count }.max() ?? 0
+        guard !rows.isEmpty, longest > 34 else {
+            let stack = [Tag(open: "<pre>", close: "</pre>")]
+            return grid.enumerated().map { index, text in
+                Atom(text: index == grid.count - 1 ? text : text + "\n", stack: stack)
+            }
         }
+        var atoms: [Atom] = []
+        for (rowIndex, row) in rows.enumerated() {
+            var lines: [[Atom]] = [inlineAtoms(row[0], stack: [Tag(open: "<b>", close: "</b>")])]
+            for column in 1..<header.count where !plain[rowIndex + 1][column].isEmpty {
+                let prefix = plain[0][column].isEmpty ? "" : plain[0][column] + ": "
+                lines.append([Atom(text: prefix, stack: [])] + inlineAtoms(row[column], stack: []))
+            }
+            for (lineIndex, line) in lines.enumerated() {
+                if rowIndex > 0 || lineIndex > 0 {
+                    atoms.append(Atom(text: lineIndex == 0 ? "\n\n" : "\n", stack: []))
+                }
+                atoms += line
+            }
+        }
+        return atoms
     }
 
     // MARK: Inline
