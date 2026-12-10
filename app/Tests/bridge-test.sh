@@ -265,6 +265,37 @@ check_line "$ROOT/app/Tests/hook-samples/doc-s21-002-PostCompact.json" "✅ Comp
 check_line "$ROOT/app/Tests/hook-samples/doc-s21-003-StopFailure.json" "⚠️ Error: rate_limit" 0
 ck "no reply or prompt text reaches the bridge log" [ -z "$(grep -F PONG-B "$D/bridge.log" 2>/dev/null)" ]
 
+# One silent list per turn, edited in place as each subagent stops.
+SL_FIXTURE="$ROOT/app/Tests/fixtures/agent-aefa466a22bcab1ca.jsonl"
+SL_LENS="$(python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import subagents
+a = subagents.AgentList()
+a.call("general-purpose", "probe one")
+a.start("sl-a1", "general-purpose")
+running = len(a.text().encode())
+a.stop("sl-a1", "general-purpose", subagents.stats(sys.argv[2]))
+print(running, len(a.text().encode()))' "$ROOT/app/Bridge" "$SL_FIXTURE")"
+read -r SL_RUN_LEN SL_DONE_LEN <<< "$SL_LENS"
+SL_BASE="$(thread_sends $T1)"
+hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"prompt\":\"run one agent\"}"
+ck "the subagent turn starts with the prompt echo" wait_thread $T1 $((SL_BASE + 1))
+SL_BEFORE="$(thread_sends $T1)"
+hook "$PANE" "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"tool_name\":\"Agent\",\"tool_use_id\":\"call-sl-1\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"description\":\"probe one\"}}"
+hook "$PANE" "{\"hook_event_name\":\"SubagentStart\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"agent_id\":\"sl-a1\",\"agent_type\":\"general-purpose\"}"
+ck "a subagent start posts one list message" wait_thread $T1 $((SL_BEFORE + 1))
+SL_LIST="$(last_send $T1)"
+ck "the list row shows the run running" [ "$(Q len $SL_LIST)" = "$SL_RUN_LEN" ]
+ck "the list is silent" has "$(Q silent $T1)" "$SL_LIST"
+ck "the list is HTML" has "$(Q html $T1)" "$SL_LIST"
+hook "$PANE" "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH\",\"agent_id\":\"sl-a1\",\"agent_type\":\"general-purpose\",\"agent_transcript_path\":\"$SL_FIXTURE\"}"
+ck "a subagent stop edits the list" wait_for "[ -n \"\$(Q edits $SL_LIST)\" ]"
+ck "the done row carries Claude Code's own elapsed time and tokens" \
+  [ "$(Q edits $SL_LIST | awk '{print $NF}')" = "$SL_DONE_LEN" ]
+ck "the stop posted no second list" [ "$(thread_sends $T1)" = "$((SL_BEFORE + 1))" ]
+ck "the list text stays out of the bridge log" [ -z "$(grep -F 'probe one' "$D/bridge.log" 2>/dev/null)" ]
+ck "the transcript path stays out of the bridge log" [ -z "$(grep -F 'agent-aefa' "$D/bridge.log" 2>/dev/null)" ]
+
 notify "{\"sessionId\":\"$SID\",\"rename\":\"kubespray2\"}"
 ck "a rename notify renames the topic" wait_for "[ -n \"\$(Q last-edit-name)\" ]"
 ck "the renamed topic carries the new name" has "$(Q last-edit-name)" kubespray2
@@ -278,6 +309,13 @@ OPENING_POSTS="$(Q count-len ${#FULL})"; C0="$(Q count createForumTopic)"; E1="$
 HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
 BR=$!
 ck "the bridge restarts" wait_for "[ \"\$(grep -c 'bridge up' $D/bridge.log)\" -ge 2 ]"
+AV_BYTES="$(wc -c < "$ROOT/app/Bridge/creature-B-ember.mp4" | tr -d ' ')"
+ck "the first connect sets the bot's creature avatar once" [ "$(Q count setMyProfilePhoto)" = 1 ]
+ck "the avatar is the animated MP4 multipart" [ "$(Q field setMyProfilePhoto type)" = animated ]
+ck "the avatar's static frame is the working creature" [ "$(Q field setMyProfilePhoto main_frame)" = 3.5 ]
+ck "the multipart carries the shipped MP4" [ "$(Q field setMyProfilePhoto file_bytes)" = "$AV_BYTES" ]
+ck "a reconnect with the same bot and file sets no second avatar" [ "$(Q count setMyProfilePhoto)" = 1 ]
+ck "the avatar record holds only the hash" [ "$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(len(s.get("avatar_hash","")))' "$D/state.json")" = 64 ]
 hook "$PANE" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID\",\"transcript_path\":\"$T/t1.jsonl\",\"cwd\":\"$SCRATCH/sub\",\"prompt\":\"again\"}"
 ck "a restart edits the status" wait_long "[ \"\$(Q count editMessageText)\" -gt $E1 ]"
 ck "a restart posts no second opening and creates nothing" [ "$(Q count-len ${#FULL})" = "$OPENING_POSTS" -a "$(Q count createForumTopic)" = "$C0" ]

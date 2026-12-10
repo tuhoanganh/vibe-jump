@@ -295,6 +295,9 @@ elif op == "len":
 elif op == "edit-len":
     found = edits(int(sys.argv[3]))
     print(found[0].get("text_len") if found else "")
+elif op == "last-edit-len":
+    found = edits(int(sys.argv[3]))
+    print(found[-1].get("text_len") if found else "")
 elif op == "count":
     print(sum(1 for r in rows if r.get("method") == sys.argv[3] and r.get("ok") == (sys.argv[4] == "ok")))
 elif op == "last-thread":
@@ -304,6 +307,8 @@ elif op == "sound":
     print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3])) if not rows[i].get("silent")))
 elif op == "silent":
     print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3])) if rows[i].get("silent")))
+elif op == "html":
+    print(" ".join(str(rows[i].get("message_id")) for i in sends(int(sys.argv[3])) if rows[i].get("html")))
 elif op == "thread-of":
     mid = int(sys.argv[3])
     print(next((r.get("thread") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
@@ -647,6 +652,151 @@ CTL_OPEN=0
 kill $SERVE_PID 2>/dev/null
 wait $SERVE_PID 2>/dev/null
 SERVE_PID=0
+
+SUPPORT_SL="$T/support-subagents"
+LOG_SL="$T/subagents.log"
+SERVE_SL="$T/subagents.out"
+CTL_SL="$T/ctl-subagents"
+mkdir -p "$SUPPORT_SL"
+print -r -- '[]' > "$T/sl-updates.json"
+start_stub "$T/sl-updates.json" || { print "FAIL stub did not start"; exit 1; }
+mkfifo "$CTL_SL"
+VIBE_JUMP_SUPPORT_DIR="$SUPPORT_SL" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG_SL" \
+  VIBE_JUMP_TG_STATUS_FLOOR=0 \
+  "$BIN" --telegram-serve --no-poll < "$CTL_SL" > "$SERVE_SL" 2>&1 &
+SERVE_PID=$!
+exec 8> "$CTL_SL"
+CTL_OPEN=1
+print -r -- "$TOKEN" >&8
+for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT_SL/hook.curlrc" ]] && break; sleep 0.05; done
+[[ -f "$SUPPORT_SL/hook.curlrc" ]] && pass "the subagent instance starts its hook server" || fail "the subagent instance starts its hook server"
+HOOK_DIR="$SUPPORT_SL"
+
+SL_SID="77a2544e-fb61-4cc9-811d-6f6f217ab16b"
+SL_FIXTURE="$ROOT/app/Tests/fixtures/agent-aefa466a22bcab1ca.jsonl"
+post_agent_call() {
+  python3 -I -c 'import json,sys
+print(json.dumps({"hook_event_name":"PreToolUse","session_id":sys.argv[1],"cwd":sys.argv[2],
+  "transcript_path":"/tmp/sl.jsonl","permission_mode":"default","tool_name":"Agent",
+  "tool_use_id":sys.argv[3],"tool_input":{"subagent_type":sys.argv[4],"description":sys.argv[5]}}))' \
+    "$SL_SID" "$START" "$1" "$2" "$3" | post_body
+}
+post_subagent() {
+  python3 -I -c 'import json,sys
+body={"hook_event_name":sys.argv[1],"session_id":sys.argv[2],"cwd":sys.argv[3],
+      "transcript_path":"/tmp/sl.jsonl","agent_id":sys.argv[4],"agent_type":sys.argv[5]}
+if len(sys.argv) > 6 and sys.argv[6]:
+    body["agent_transcript_path"] = sys.argv[6]
+print(json.dumps(body))' "$1" "$SL_SID" "$START" "$2" "$3" "${4:-}" | post_body
+}
+cat > "$T/lists.py" <<'LISTS_PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import subagents
+
+a = subagents.AgentList()
+a.call("general-purpose", "probe one")
+a.start("a1", "general-purpose")
+lens = [len(a.text().encode())]
+a.stop("a1", "general-purpose", subagents.Stats(180666, 1347582))
+lens.append(len(a.text().encode()))
+a.call("Explore", "find the callers")
+a.start("a2", "Explore")
+lens.append(len(a.text().encode()))
+a.stop("a2", "Explore", subagents.Stats())
+lens.append(len(a.text().encode()))
+print(*lens)
+LISTS_PY
+read -r SL1 SL2 SL3 SL4 <<< "$(python3 -I "$T/lists.py" "$ROOT/app/Bridge")"
+
+session_start startup "$SL_SID"
+wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "the subagent session gets a pinned status" || fail "the subagent session gets a pinned status"
+SL_THREAD="$(Q last-thread)"
+sl_sends() { Q sends "$1" | wc -w | tr -d ' '; }
+post_as "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json" "$SL_SID" "$START"
+wait_sends $SL_THREAD 3 && pass "the subagent turn starts with the prompt echo" || fail "the subagent turn starts with the prompt echo"
+SENDS1="$(sl_sends $SL_THREAD)"
+
+post_agent_call call-fg-1 general-purpose "probe one"
+post_subagent SubagentStart a1 general-purpose
+wait_sends $SL_THREAD $((SENDS1 + 1)) && pass "the first subagent posts one list message" || fail "the first subagent posts one list message"
+SL_LIST="$(Q sends $SL_THREAD | awk '{print $NF}')"
+same "the list shows the row running" "$(Q len $SL_LIST)" "$SL1"
+same "the list is silent" "$(Q silent $SL_THREAD | awk '{print $NF}')" "$SL_LIST"
+same "the list is HTML" "$(Q html $SL_THREAD | awk '{print $NF}')" "$SL_LIST"
+SL_EDITS="$(Q edits $SL_LIST)"
+
+post_subagent SubagentStop a1 general-purpose "$SL_FIXTURE"
+until_more $SL_EDITS edits $SL_LIST && pass "the stop edits the list" || fail "the stop edits the list"
+same "the done row carries Claude Code's own elapsed time and tokens" "$(Q last-edit-len $SL_LIST)" "$SL2"
+same "the stop posted no second list" "$(sl_sends $SL_THREAD)" "$((SENDS1 + 1))"
+
+SLE="$(Q edits $SL_LIST)"
+post_agent_call call-fg-2 Explore "find the callers"
+post_subagent SubagentStart a2 Explore
+until_more $SLE edits $SL_LIST && pass "a second start edits the list" || fail "a second start edits the list"
+same "the second row shows running" "$(Q last-edit-len $SL_LIST)" "$SL3"
+SL_EDITS="$(Q edits $SL_LIST)"
+post_subagent SubagentStop a2 Explore
+until_more $SL_EDITS edits $SL_LIST && pass "the second stop edits the list" || fail "the second stop edits the list"
+same "a missing transcript still shows the row done" "$(Q last-edit-len $SL_LIST)" "$SL4"
+same "one list message covers both stops" "$(sl_sends $SL_THREAD)" "$((SENDS1 + 1))"
+hasnt "the list text is not in the app log" "$LOG_SL" "probe one"
+hasnt "the subagent transcript path is not in the app log" "$LOG_SL" "agent-aefa"
+
+# The close still comes last, after the list's last edit.
+post_subagent SubagentStart a3 Explore
+sleep 0.2
+post_subagent SubagentStop a3 Explore
+post_as "$SAMPLE" "$SL_SID" "$START"
+wait_for "tg topic close 77a2544e thread=$SL_THREAD" "$LOG_SL" && pass "the subagent session's topic closes" || fail "the subagent session's topic closes"
+LAST_EDIT_LINE="$(grep -n "tg list edit 77a2544e" "$LOG_SL" | tail -1 | cut -d: -f1)"
+CLOSE_LINE="$(grep -n "tg topic close 77a2544e" "$LOG_SL" | head -1 | cut -d: -f1)"
+(( ${LAST_EDIT_LINE:-0} > 0 && ${LAST_EDIT_LINE:-0} < ${CLOSE_LINE:-0} )) && pass "the close follows the list's last edit" || fail "the close follows the list's last edit"
+
+exec 8>&-
+CTL_OPEN=0
+kill $SERVE_PID 2>/dev/null
+wait $SERVE_PID 2>/dev/null
+SERVE_PID=0
+
+# The Mac bot sets its animated creature avatar once per bot and file.
+SUPPORT_AV="$T/support-avatar"
+LOG_AV="$T/avatar.log"
+SERVE_AV="$T/avatar.out"
+mkdir -p "$SUPPORT_AV"
+start_stub "$T/empty.json" || { print "FAIL stub did not start"; exit 1; }
+av_poll() {
+  print -r -- "$TOKEN" | VIBE_JUMP_SUPPORT_DIR="$SUPPORT_AV" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" \
+    VIBE_JUMP_LOG="$LOG_AV" "$BIN" --telegram-poll-once >"$1" 2>&1
+}
+: > "$MODE"
+av_poll "$T/av1.out"; RCAV1=$?
+same "the first avatar connect exits 0" "$RCAV1" "0"
+same "the first connect sets the avatar once" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "1"
+has "the avatar is an animated MP4 multipart upload" "$STUBLOG" '"method":"setMyProfilePhoto"'
+grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"type":"animated"' && pass "the avatar names the animated type" || fail "the avatar names the animated type"
+grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"main_frame":"3.5"' && pass "the avatar's static frame is the working creature" || fail "the avatar's static frame is the working creature"
+grep '"method":"setMyProfilePhoto"' "$STUBLOG" | grep -q '"multipart":true' && pass "the avatar arrives as multipart" || fail "the avatar arrives as multipart"
+AV_BYTES="$(stat -f %z "$ROOT/app/Resources/creature/creature-A-indigo.mp4")"
+same "the multipart carries the bundled MP4" "$(grep '"method":"setMyProfilePhoto"' "$STUBLOG" | head -1 | sed 's/.*"file_bytes":\([0-9]*\).*/\1/')" "$AV_BYTES"
+has "the avatar record names the bot" "$SUPPORT_AV/telegram-avatar.json" '"botId":424242'
+same "the avatar record is 0600" "$(stat -f '%Lp' "$SUPPORT_AV/telegram-avatar.json")" "600"
+av_poll "$T/av2.out"; RCAV2=$?
+same "the second avatar connect exits 0" "$RCAV2" "0"
+same "a reconnect with the same bot and file sets nothing" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "1"
+hasnt "the avatar never logs the token" "$LOG_AV" "$TOKEN"
+
+print -r -- avatarfail > "$MODE"
+rm -f "$SUPPORT_AV/telegram-avatar.json"
+av_poll "$T/av3.out"
+same "a refused avatar is tried once and not recorded" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "2"
+[[ ! -e "$SUPPORT_AV/telegram-avatar.json" ]] && pass "a refused avatar writes no record" || fail "a refused avatar writes no record"
+has "the refusal is logged as metadata only" "$LOG_AV" "tg avatar failed"
+: > "$MODE"
+av_poll "$T/av4.out"
+same "the next connect retries and sets it" "$(grep -c '"method":"setMyProfilePhoto"' "$STUBLOG")" "3"
+[[ -e "$SUPPORT_AV/telegram-avatar.json" ]] && pass "the retry records the avatar" || fail "the retry records the avatar"
 
 SUPPORT3="$T/support3"
 LOG3="$T/idle.log"

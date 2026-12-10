@@ -49,7 +49,7 @@ struct TopicView: Equatable, Sendable {
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin, opening, probe, message
+    case create, close, reopen, rename, status, pin, opening, probe, message, list, listEdit
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -69,13 +69,17 @@ enum TopicOp: Equatable, Sendable {
     case pinStatus(SessionKey, messageId: Int)
     case probeTopic(SessionKey, threadId: Int, title: String)
     case postMessage(SessionKey, threadId: Int, post: MessagePost)
+    /// One turn's whole subagent list. `listId` separates a later turn's message from an earlier one.
+    case postList(SessionKey, threadId: Int, listId: Int, text: String)
+    case editList(SessionKey, threadId: Int, messageId: Int, listId: Int, text: String)
 
     var key: SessionKey {
         switch self {
         case .create(let key, _, _, _), .rename(let key, _, _, _), .close(let key, _, _), .reopen(let key, _),
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
-             .probeTopic(let key, _, _), .postMessage(let key, _, _):
+             .probeTopic(let key, _, _), .postMessage(let key, _, _),
+             .postList(let key, _, _, _), .editList(let key, _, _, _, _):
             key
         }
     }
@@ -91,6 +95,8 @@ enum TopicOp: Equatable, Sendable {
         case .pinStatus: .pin
         case .probeTopic: .probe
         case .postMessage: .message
+        case .postList: .list
+        case .editList: .listEdit
         }
     }
 
@@ -99,7 +105,8 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .rename(_, let threadId, _, _), .close(_, let threadId, _), .reopen(_, let threadId),
              .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _),
-             .probeTopic(_, let threadId, _), .postMessage(_, let threadId, _):
+             .probeTopic(_, let threadId, _), .postMessage(_, let threadId, _),
+             .postList(_, let threadId, _, _), .editList(_, let threadId, _, _, _):
             threadId
         case .create, .editOpening, .pinStatus:
             nil
@@ -122,6 +129,10 @@ enum TopicOp: Equatable, Sendable {
             "statuspin:\(messageId)"
         case .postMessage(_, _, let post):
             "message:\(key.host):\(key.sessionId):\(post.sequence)"
+        case .postList(_, _, let listId, _):
+            "list:\(key.host):\(key.sessionId):\(listId)"
+        case .editList(_, _, let messageId, let listId, _):
+            "listedit:\(key.host):\(key.sessionId):\(listId):\(messageId)"
         case .create, .rename, .close, .reopen, .postOpening, .editOpening:
             "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
         }
@@ -132,6 +143,7 @@ enum TopicOp: Equatable, Sendable {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
         case .postOpening, .editOpening: .notice
         case .postMessage(_, _, let post): post.priority
+        case .postList, .editList: .reply
         case .create, .rename, .close, .reopen: .lifecycle
         }
     }
@@ -140,7 +152,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
         case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
-             .postMessage: nil
+             .postMessage, .postList, .editList: nil
         }
     }
 
@@ -148,7 +160,8 @@ enum TopicOp: Equatable, Sendable {
     var dedupe: Bool {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: true
-        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage: false
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage, .postList,
+             .editList: false
         }
     }
 
@@ -190,6 +203,12 @@ enum TopicOp: Equatable, Sendable {
                 if post.html { fields["parse_mode"] = "HTML" }
                 return .json("sendMessage", fields)
             }
+        case .postList(_, let threadId, _, let text):
+            return [.json("sendMessage", ["chat_id": chatId, "message_thread_id": threadId, "text": text,
+                                          "disable_notification": true, "parse_mode": "HTML"])]
+        case .editList(_, _, let messageId, _, let text):
+            return [.json("editMessageText", ["chat_id": chatId, "message_id": messageId, "text": text,
+                                              "parse_mode": "HTML"])]
         }
     }
 
@@ -515,7 +534,18 @@ final class TelegramBridge {
     /// Messages handed to the queue and not yet answered, per session. The topic's close waits for them.
     private var sending: [SessionKey: Int] = [:]
     private var messageSequence = 0
+    /// One turn's subagent list per session. An edit is planned only while the list's text differs from
+    /// what Telegram last confirmed, so a stop adds one edit and nothing repeats.
+    private var lists: [SessionKey: ListState] = [:]
+    private var listSequence = 0
     private var echoes = PromptEchoes()
+
+    private struct ListState {
+        var model = SubagentList()
+        var listId: Int
+        var messageId: Int? = nil
+        var text: String? = nil
+    }
     private static let pendingCap = 8
     /// An op cannot exceed the per-window budget, so a reply longer than this many parts goes in several ops.
     private static let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
@@ -563,11 +593,16 @@ final class TelegramBridge {
     func reconcile() {
         guard running, isEnabled() else { return }
         let views = views()
-        let owed = Set(pending.keys).union(sending.keys)
+        let listWork = pendingListOps(views)
+        let owed = Set(pending.keys).union(sending.keys).union(listWork.map(\.key))
         for op in TopicPlan.diff(views: views, map: map, inflight: inflight, owed: owed, iconColor: iconColor) {
             dispatch(op)
         }
         flush(views)
+        for op in listWork where !inflight.contains(op.opKey) {
+            sending[op.key, default: 0] += 1
+            dispatch(op)
+        }
     }
 
     /// Phase 4 records the text it delivers, so the prompt echo it causes is not posted back.
@@ -577,6 +612,8 @@ final class TelegramBridge {
 
     func finish(_ op: TopicOp, _ result: TelegramResult) {
         inflight.remove(op.opKey)
+        if case .postList = op { return finishList(op, result) }
+        if case .editList = op { return finishList(op, result) }
         if case .postMessage(let key, _, _) = op {
             let left = (sending[key] ?? 1) - 1
             sending[key] = left > 0 ? left : nil
@@ -619,6 +656,60 @@ final class TelegramBridge {
         }
     }
 
+    /// The list's message id and confirmed text. A failed post or edit keeps its text so the same
+    /// attempt does not repeat on every reconcile; the next row change tries again. A gone answer
+    /// clears both, so a recreated topic gets a fresh list message.
+    private func finishList(_ op: TopicOp, _ result: TelegramResult) {
+        let key = op.key
+        let left = (sending[key] ?? 1) - 1
+        sending[key] = left > 0 ? left : nil
+        let rows = lists[key]?.model.rows.count ?? 0
+        switch op {
+        case .postList(_, _, let listId, let text):
+            switch result {
+            case .ok(let reply):
+                if var state = lists[key], state.listId == listId {
+                    state.messageId = reply.messageId
+                    state.text = text
+                    lists[key] = state
+                }
+                log("tg list post \(sid8(key)) rows=\(rows)")
+            case .threadGone:
+                clearList(key, listId)
+                log("tg list requeued \(sid8(key))")
+                // The record goes too, so the list is not posted into the same dead topic again.
+                forget(op)
+                return
+            case .failed:
+                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                log("tg list post failed \(sid8(key))")
+            default:
+                break
+            }
+        case .editList(_, _, _, let listId, let text):
+            switch result {
+            case .ok, .notModified:
+                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                log("tg list edit \(sid8(key)) rows=\(rows)")
+            case .threadGone:
+                clearList(key, listId)
+            default:
+                if var state = lists[key], state.listId == listId { state.text = text; lists[key] = state }
+                log("tg list edit failed \(sid8(key))")
+            }
+        default:
+            break
+        }
+        reconcile()
+    }
+
+    private func clearList(_ key: SessionKey, _ listId: Int) {
+        guard var state = lists[key], state.listId == listId else { return }
+        state.messageId = nil
+        state.text = nil
+        lists[key] = state
+    }
+
     /// Turns a hook event into the message to post. Text is never written to the log, only counted.
     private func receive(_ hook: TelegramHook) {
         guard isEnabled() else { return }
@@ -633,6 +724,7 @@ final class TelegramBridge {
                                          priority: .reply, sequence: nextSequence()))
             }
         case .prompt(_, let text, let raw):
+            resetList(key)
             guard !echoes.matches(raw, for: key, at: clock()) else {
                 log("tg echo skipped \(sid8(key))")
                 return
@@ -662,8 +754,35 @@ final class TelegramBridge {
             let line = started ? "🗜 Compacting the conversation" : "✅ Compaction finished"
             posts = [MessagePost(parts: [line], silent: true, html: false,
                                  priority: .notice, sequence: nextSequence())]
+        case .agentCall(let key, let type, let description):
+            var state = listState(key)
+            state.model.call(type: type, description: description)
+            lists[key] = state
+        case .agentStart(let key, let id, let type):
+            var state = listState(key)
+            state.model.start(id: id, type: type)
+            lists[key] = state
+        case .agentStop(let key, let id, let type, let transcript, let sessionTranscript):
+            var state = listState(key)
+            let path = SubagentTranscript.path(agentId: id, sessionId: key.sessionId,
+                                               sessionTranscript: sessionTranscript, explicit: transcript)
+            let stats = path.map { SubagentTranscript.stats(atPath: $0) } ?? AgentRunStats()
+            state.model.stop(id: id, type: type, stats: stats)
+            lists[key] = state
         }
         hold(posts, for: key)
+    }
+
+    private func listState(_ key: SessionKey) -> ListState {
+        if let state = lists[key] { return state }
+        listSequence += 1
+        return ListState(listId: listSequence)
+    }
+
+    private func resetList(_ key: SessionKey) {
+        guard lists[key] != nil else { return }
+        listSequence += 1
+        lists[key] = ListState(listId: listSequence)
     }
 
     /// Holds messages until their topic can take them. A message re-queued after its topic vanished
@@ -698,6 +817,29 @@ final class TelegramBridge {
                 dispatch(.postMessage(key, threadId: record.threadId, post: post))
             }
         }
+    }
+
+    /// The subagent list work this reconcile owes: one post for the turn, or one edit when its text moved.
+    /// It waits for the topic and its opening and pinned status, like a conversation message, so the list is
+    /// the topic's third message at the earliest, and its session stays owed until the op is answered.
+    private func pendingListOps(_ views: [SessionKey: TopicView]) -> [TopicOp] {
+        var ops: [TopicOp] = []
+        for key in lists.keys.sorted(by: { ($0.host, $0.sessionId) < ($1.host, $1.sessionId) }) {
+            guard let state = lists[key], let record = map[key], let text = state.model.text else { continue }
+            if record.state.isOpen {
+                guard TopicPlan.settled(record, view: views[key]) else { continue }
+            } else if views[key]?.state.isOpen == true {
+                continue
+            }
+            if let messageId = state.messageId {
+                guard state.text != text, !inflight.contains(TopicOpKey(kind: .listEdit, topic: key)) else { continue }
+                ops.append(.editList(key, threadId: record.threadId, messageId: messageId,
+                                     listId: state.listId, text: text))
+            } else if state.text != text, !inflight.contains(TopicOpKey(kind: .list, topic: key)) {
+                ops.append(.postList(key, threadId: record.threadId, listId: state.listId, text: text))
+            }
+        }
+        return ops
     }
 
     func views() -> [SessionKey: TopicView] {
@@ -867,7 +1009,7 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus, .probeTopic, .postMessage:
+        case .pinStatus, .probeTopic, .postMessage, .postList, .editList:
             return true
         }
         return true
@@ -894,6 +1036,8 @@ final class TelegramBridge {
             return nil
         case .postMessage(_, let threadId, let post):
             return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"
+        case .postList, .editList:
+            return nil
         }
     }
 
@@ -1023,7 +1167,16 @@ final class TelegramRuntime {
         if connection?.key != key {
             let client = TelegramClient(base: base, token: token, timeout: TelegramPoller.httpTimeout)
             let me = await TelegramPoller.me(client)
-            if connection?.key != key { connection = (key, client, TelegramBotQueue(client: client), me.username, me.id) }
+            if connection?.key != key {
+                connection = (key, client, TelegramBotQueue(client: client), me.username, me.id)
+                // One attempt per connection: a failure is retried on the next connect, never in a loop.
+                if let botId = me.id {
+                    let supportDir = self.supportDir
+                    let log = self.log
+                    Task { await TelegramAvatar.ensure(client: client, botId: botId,
+                                                       supportDir: supportDir, log: log) }
+                }
+            }
         }
         guard let connection else { return nil }
         return TelegramBot(client: connection.client, queue: connection.queue, username: connection.username,

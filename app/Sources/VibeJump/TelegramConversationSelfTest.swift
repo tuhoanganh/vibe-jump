@@ -20,7 +20,7 @@ private final class ConversationLog: @unchecked Sendable {
 }
 
 extension SelfTest {
-    static func checkTelegramConversation() {
+    static func checkTelegramConversation(samplesDir: URL) {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("vj-selftest-conversation-log-\(UUID().uuidString.prefix(6))")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -38,6 +38,9 @@ extension SelfTest {
         checkTelegramMessageRequeue()
         checkTelegramQuickSession()
         checkCloseWaits()
+        checkSubagentList(samplesDir: samplesDir)
+        checkSubagentFormatting()
+        checkTelegramAvatar()
 
         let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
         check("conversation: phase changes reach the app log", !appLog.isEmpty)
@@ -523,5 +526,158 @@ extension SelfTest {
               TopicPlan.diff(views: [key: ended], map: settled, inflight: [TopicOpKey(kind: .pin, topic: key)]).isEmpty)
         check("close waits: a settled topic closes without editing its status",
               TopicPlan.diff(views: [key: ended], map: settled, inflight: []) == [close])
+    }
+
+    /// One silent list message per turn, then one edit per stop. A row shows the call's description,
+    /// and a stop adds the real transcript's elapsed time and tokens.
+    private static func checkSubagentList(samplesDir: URL) {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-subagents-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "eef2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        let fixture = samplesDir.deletingLastPathComponent()
+            .appendingPathComponent("fixtures/agent-aefa466a22bcab1ca.jsonl").path
+
+        func apply(_ kind: HookEventKind) {
+            let event = HookEvent(sessionId: sid, cwd: "/tmp/subagents", transcriptPath: "/tmp/s.jsonl",
+                                  permissionMode: nil, kind: kind)
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        }
+        apply(.sessionStart(source: "startup"))
+        bridge.handle(.live)
+        guard let create = recorder.take().first else { check("subagents: the topic is created", false); return }
+        bridge.finish(create, .ok(TelegramReply(threadId: 55)))
+        guard let opening = recorder.take().first else { check("subagents: the opening is posted", false); return }
+        bridge.finish(opening, .ok(TelegramReply(messageId: 98)))
+        guard let status = recorder.take().first else { check("subagents: the status is posted", false); return }
+        bridge.finish(status, .ok(TelegramReply(messageId: 99)))
+        guard let pin = recorder.take().first else { check("subagents: the status is pinned", false); return }
+        bridge.finish(pin, .ok(TelegramReply()))
+        check("subagents: the topic rests with nothing queued", recorder.take().isEmpty)
+
+        bridge.handle(.telegram(.agentCall(key, type: "pstack:poteto-agent",
+                                           description: "Telegram S2.3 VM replies")))
+        check("subagents: an Agent call alone posts nothing", recorder.take().isEmpty)
+
+        bridge.handle(.telegram(.agentStart(key, agentId: "a1", type: "pstack:poteto-agent")))
+        let posted = recorder.take()
+        check("subagents: the first start posts one silent HTML list",
+              posted == [.postList(key, threadId: 55, listId: 1,
+                                   text: "○ pstack:poteto-agent · Telegram S2.3 VM replies · running")],
+              "\(posted)")
+        let fields = posted.first?.calls(chatId: -100).first
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] } ?? [:]
+        check("subagents: the list is silent, HTML, and in the topic",
+              fields["disable_notification"] as? Bool == true && fields["parse_mode"] as? String == "HTML"
+                && (fields["message_thread_id"] as? NSNumber)?.intValue == 55, "\(fields)")
+        check("subagents: the list rides the reply tier", posted.first?.queuePriority == .reply)
+        if let op = posted.first { bridge.finish(op, .ok(TelegramReply(messageId: 300))) }
+        check("subagents: a confirmed post plans no repeat", recorder.take().isEmpty)
+
+        bridge.handle(.telegram(.agentStop(key, agentId: "a1", type: "pstack:poteto-agent",
+                                           transcript: fixture, sessionTranscript: "/tmp/s.jsonl")))
+        let edited = recorder.take()
+        check("subagents: a stop edits the row to done with the real elapsed time and tokens",
+              edited == [.editList(key, threadId: 55, messageId: 300, listId: 1,
+                                   text: "● pstack:poteto-agent · Telegram S2.3 VM replies · done · 22m 27s · 180.7k tokens")],
+              "\(edited)")
+        if let op = edited.first { bridge.finish(op, .ok(TelegramReply())) }
+        check("subagents: the edit is logged without its text",
+              log.all.contains("tg list edit eef2544e rows=1") && !log.all.contains("Telegram S2.3"), "\(log.all)")
+
+        // Two runs finish out of order: each stop edits only its own row.
+        bridge.handle(.telegram(.agentCall(key, type: "general-purpose", description: "Sweep the logs")))
+        bridge.handle(.telegram(.agentCall(key, type: "general-purpose", description: "Write the notes")))
+        bridge.handle(.telegram(.agentStart(key, agentId: "b1", type: "general-purpose")))
+        if let first = recorder.take().last { bridge.finish(first, .ok(TelegramReply())) }
+        bridge.handle(.telegram(.agentStart(key, agentId: "b2", type: "general-purpose")))
+        let both = recorder.take().last
+        check("subagents: a second start edits the same message with both rows",
+              both == .editList(key, threadId: 55, messageId: 300, listId: 1, text:
+                "● pstack:poteto-agent · Telegram S2.3 VM replies · done · 22m 27s · 180.7k tokens\n"
+                + "○ general-purpose · Sweep the logs · running\n"
+                + "○ general-purpose · Write the notes · running"), "\(String(describing: both))")
+        if let both { bridge.finish(both, .ok(TelegramReply())) }
+
+        bridge.handle(.telegram(.agentStop(key, agentId: "b2", type: "general-purpose",
+                                           transcript: "/tmp/absent.jsonl", sessionTranscript: "/tmp/s.jsonl")))
+        let lateSecond = recorder.take().last
+        check("subagents: the second run finishing first marks its own row, with no numbers for a missing file",
+              lateSecond == .editList(key, threadId: 55, messageId: 300, listId: 1, text:
+                "● pstack:poteto-agent · Telegram S2.3 VM replies · done · 22m 27s · 180.7k tokens\n"
+                + "○ general-purpose · Sweep the logs · running\n"
+                + "● general-purpose · Write the notes · done"), "\(String(describing: lateSecond))")
+        if let lateSecond { bridge.finish(lateSecond, .ok(TelegramReply())) }
+
+        // The close is a session's last op, so it waits for a list edit in flight.
+        bridge.handle(.telegram(.agentStop(key, agentId: "b1", type: "general-purpose",
+                                           transcript: fixture, sessionTranscript: "/tmp/s.jsonl")))
+        guard let finishing = recorder.take().first else { check("subagents: the first run stops", false); return }
+        check("subagents: the first run's stop edits after the second's", finishing.kind == .listEdit)
+        apply(.sessionEnd(reason: "other"))
+        bridge.handle(.live)
+        check("subagents: the close waits for the list edit",
+              recorder.take().allSatisfy { $0.kind != .close })
+        bridge.finish(finishing, .ok(TelegramReply()))
+        check("subagents: the close follows the last list edit",
+              recorder.take().first?.kind == .close)
+    }
+
+    private static func checkSubagentFormatting() {
+        check("subagents: 45 s", AgentListFormat.time(45_000) == "45s", AgentListFormat.time(45_000) ?? "nil")
+        check("subagents: 22m 27s", AgentListFormat.time(1_347_582) == "22m 27s",
+              AgentListFormat.time(1_347_582) ?? "nil")
+        check("subagents: 1h 2m", AgentListFormat.time(3_720_000) == "1h 2m",
+              AgentListFormat.time(3_720_000) ?? "nil")
+        check("subagents: 950 tokens", AgentListFormat.tokens(950) == "950 tokens",
+              AgentListFormat.tokens(950) ?? "nil")
+        check("subagents: 180.7k tokens", AgentListFormat.tokens(180_666) == "180.7k tokens",
+              AgentListFormat.tokens(180_666) ?? "nil")
+        check("subagents: 1.2M tokens", AgentListFormat.tokens(1_200_000) == "1.2M tokens",
+              AgentListFormat.tokens(1_200_000) ?? "nil")
+        check("subagents: no numbers show nothing", AgentListFormat.time(nil) == nil
+                && AgentListFormat.tokens(nil) == nil)
+        let escaped = AgentListFormat.row(AgentRow(agentId: "x", type: "Explore", description: "a <b> & c"))
+        check("subagents: the type and description are escaped", escaped == "○ Explore · a &lt;b&gt; &amp; c · running",
+              escaped)
+
+        var list = SubagentList()
+        list.call(type: "Explore", description: "find it")
+        list.start(id: "x", type: "Explore")
+        check("subagents: a start takes the oldest call of its type",
+              list.rows.first?.description == "find it")
+        list.stop(id: "unknown", type: "general-purpose", stats: nil)
+        check("subagents: a stop with no start still shows a done row",
+              list.rows.count == 2 && list.rows[1].done && list.rows[1].type == "general-purpose")
+        list.startTurn()
+        check("subagents: a new turn clears the rows", list.isEmpty && list.text == nil)
+    }
+
+    private static func checkTelegramAvatar() {
+        let record = AvatarRecord(botId: 42, hash: "abc")
+        check("avatar: no record needs a set", TelegramAvatar.needsSet(nil, botId: 42, hash: "abc"))
+        check("avatar: the same bot and file needs no set",
+              !TelegramAvatar.needsSet(record, botId: 42, hash: "abc"))
+        check("avatar: a new file needs a set", TelegramAvatar.needsSet(record, botId: 42, hash: "def"))
+        check("avatar: a new bot needs a set", TelegramAvatar.needsSet(record, botId: 43, hash: "abc"))
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-avatar-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent(TelegramAvatar.fileName)
+        TelegramAvatar.save(record, to: url)
+        check("avatar: the record round-trips at 0600",
+              TelegramAvatar.load(url) == record
+                && (try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600,
+              "\(String(describing: TelegramAvatar.load(url)))")
+        let missing = dir.appendingPathComponent("absent.json")
+        check("avatar: a missing record loads as none", TelegramAvatar.load(missing) == nil)
     }
 }

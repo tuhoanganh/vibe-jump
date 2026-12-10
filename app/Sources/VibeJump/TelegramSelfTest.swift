@@ -83,7 +83,7 @@ final class EphemeralSecrets: SecretStore {
 }
 
 extension SelfTest {
-    static func checkTelegram() async {
+    static func checkTelegram(samplesDir: URL) async {
         checkTelegramParsing()
         checkTelegramBaseURL()
         checkTelegramInbound()
@@ -103,7 +103,7 @@ extension SelfTest {
         await checkTelegramDriver()
         await checkTopicTransportOrder()
         checkTelegramTopics()
-        checkTelegramConversation()
+        checkTelegramConversation(samplesDir: samplesDir)
         await checkBridgeNotify()
         await checkRuntimeReadiness()
         await checkTopicListedNames()

@@ -16,10 +16,10 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 import reducer
-from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditOpening, EditStatus, Live,
-                   OpeningAwaitingFill, OpeningOwed, OpeningView, PostMessage, PostOpening, PostStatus, Priority,
-                   ProbeTopic, RenameTopic, ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts,
-                   TopicOp, TopicRecord, TopicView)
+from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditAgentList,
+                   EditOpening, EditStatus, Live, OpeningAwaitingFill, OpeningOwed, OpeningView,
+                   PostAgentList, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic, RenameTopic,
+                   ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts, TopicOp, TopicRecord, TopicView)
 
 TITLE_MAX_CODEPOINTS = 128
 SEPARATOR = " · "
@@ -174,6 +174,10 @@ def op_key(op: TopicOp) -> tuple:
         return ("note", op.note)
     if isinstance(op, PostMessage):
         return ("message", op.message)
+    if isinstance(op, PostAgentList):
+        return ("agentlist", op.session_id)
+    if isinstance(op, EditAgentList):
+        return ("agentedit", op.session_id)
     if isinstance(op, DeleteStray):
         return ("stray", op.chat_id, op.message_id)
     if isinstance(op, AnswerPress):
@@ -192,6 +196,8 @@ def priority(op: TopicOp) -> Priority:
         return op.priority
     if isinstance(op, PostMessage):
         return op.post.priority
+    if isinstance(op, (PostAgentList, EditAgentList)):
+        return Priority.REPLY
     if isinstance(op, (PostOpening, EditOpening)):
         return Priority.NOTICE
     if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):

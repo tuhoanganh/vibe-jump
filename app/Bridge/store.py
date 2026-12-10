@@ -178,6 +178,9 @@ class Saved:
     next_note: int = 1
     next_message: int = 1
     pins: dict[str, int] = field(default_factory=dict)
+    # The MP4 hash this bot last set as its avatar. Cleared when the bot id changes, so a new token
+    # sets the avatar again.
+    avatar_hash: str = ""
 
 
 def _stored_int(value: object) -> int:
@@ -220,6 +223,12 @@ def _stored_pins(value: object) -> dict[str, int]:
     return value
 
 
+def _stored_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise StateError("corrupt")
+    return value
+
+
 def _stored_notes(value: object) -> list[list]:
     if not isinstance(value, list) or any(not isinstance(item, list) for item in value):
         raise StateError("corrupt")
@@ -257,6 +266,7 @@ def load_state(path: Path) -> Saved:
         next_note=_stored_int(parsed.get("next_note", 1)),
         next_message=_stored_int(parsed.get("next_message", 1)),
         pins=_stored_pins(parsed.get("pins", {})),
+        avatar_hash=_stored_text(parsed.get("avatar_hash", "")),
     )
 
 
@@ -277,6 +287,7 @@ def bind_bot(saved: Saved, bot_id: int, log=None) -> bool:
         log.event("state bot changed")
     saved.last_update_id = 0
     saved.bot_id = bot_id
+    saved.avatar_hash = ""
     return discarded
 
 
@@ -347,6 +358,7 @@ def save_state(path: Path, saved: Saved) -> None:
         "next_note": saved.next_note,
         "next_message": saved.next_message,
         "pins": _ordered(saved.pins),
+        "avatar_hash": saved.avatar_hash,
     }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
 

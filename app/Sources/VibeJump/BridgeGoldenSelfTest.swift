@@ -34,6 +34,104 @@ extension SelfTest {
         check("bridge golden writes one file per case", written == cases.count, "wrote \(written) of \(cases.count)")
         writeTopicsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/topics"))
         writeConversationGolden(to: samplesDir)
+        writeSubagentsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/subagents"))
+        checkSubagentTranscript(samplesDir: samplesDir)
+    }
+
+    /// The VM bridge renders one subagent list per turn to the same HTML the Mac posts. One case per
+    /// shape the owner named: a single subagent, three, and two that finish out of order.
+    private static func writeSubagentsGolden(to outDir: URL) {
+        func stop(_ id: String, _ type: String, tokens: Int?, elapsedMS: Int?) -> [String: Any] {
+            var step: [String: Any] = ["kind": "stop", "id": id, "type": type]
+            if let tokens { step["tokens"] = tokens }
+            if let elapsedMS { step["elapsed_ms"] = elapsedMS }
+            return step
+        }
+        let cases: [(name: String, steps: [[String: Any]])] = [
+            ("one", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "pstack:poteto-agent", "description": "Telegram S2.3 VM replies"],
+                ["kind": "start", "id": "a1", "type": "pstack:poteto-agent"],
+                stop("a1", "pstack:poteto-agent", tokens: 180666, elapsedMS: 1347582),
+            ]),
+            ("three", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "pstack:poteto-agent", "description": "Build <b> & the \"docs\""],
+                ["kind": "call", "type": "Explore", "description": "Find every caller"],
+                ["kind": "call", "type": "general-purpose", "description": "Run the suite"],
+                ["kind": "start", "id": "a1", "type": "pstack:poteto-agent"],
+                ["kind": "start", "id": "a2", "type": "Explore"],
+                ["kind": "start", "id": "a3", "type": "general-purpose"],
+                stop("a1", "pstack:poteto-agent", tokens: 950, elapsedMS: 45000),
+                stop("a2", "Explore", tokens: 1_200_000, elapsedMS: 3_720_000),
+                stop("a3", "general-purpose", tokens: nil, elapsedMS: nil),
+            ]),
+            ("out-of-order", [
+                ["kind": "turn"],
+                ["kind": "call", "type": "general-purpose", "description": "Sweep the logs"],
+                ["kind": "call", "type": "general-purpose", "description": "Write the notes"],
+                ["kind": "start", "id": "b1", "type": "general-purpose"],
+                ["kind": "start", "id": "b2", "type": "general-purpose"],
+                stop("b2", "general-purpose", tokens: 12_345, elapsedMS: 61000),
+                stop("b1", "general-purpose", tokens: 180_666, elapsedMS: 1_347_582),
+            ]),
+        ]
+        var written = 0
+        for goldenCase in cases {
+            var list = SubagentList()
+            var texts: [Any] = []
+            for step in goldenCase.steps {
+                switch step["kind"] as? String {
+                case "turn":
+                    list.startTurn()
+                case "call":
+                    list.call(type: step["type"] as? String ?? "", description: step["description"] as? String)
+                case "start":
+                    list.start(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "")
+                case "stop":
+                    list.stop(id: step["id"] as? String ?? "", type: step["type"] as? String ?? "",
+                              stats: AgentRunStats(tokens: step["tokens"] as? Int,
+                                                   elapsedMS: step["elapsed_ms"] as? Int))
+                default:
+                    break
+                }
+                texts.append(list.text ?? NSNull())
+            }
+            let document: [String: Any] = ["case": goldenCase.name, "steps": goldenCase.steps, "texts": texts]
+            guard let data = try? JSONSerialization.data(withJSONObject: document,
+                                                         options: [.prettyPrinted, .sortedKeys,
+                                                                   .withoutEscapingSlashes]) else { continue }
+            do {
+                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+                try (data + Data("\n".utf8)).write(to: outDir.appendingPathComponent("\(goldenCase.name).json"),
+                                                   options: .atomic)
+                written += 1
+                check("bridge subagents golden \(goldenCase.name) (\(goldenCase.steps.count) steps)", true)
+            } catch {
+                check("bridge subagents golden \(goldenCase.name)", false, "\(error)")
+            }
+        }
+        check("bridge subagents golden writes one file per case", written == cases.count,
+              "wrote \(written) of \(cases.count)")
+    }
+
+    /// The stripped real transcript must give Claude Code's own figures: 180666 tokens and 1347582 ms.
+    private static func checkSubagentTranscript(samplesDir: URL) {
+        let path = samplesDir.deletingLastPathComponent()
+            .appendingPathComponent("fixtures/agent-aefa466a22bcab1ca.jsonl").path
+        let stats = SubagentTranscript.stats(atPath: path)
+        check("the real subagent transcript sums 180666 tokens", stats.tokens == 180666, "\(stats.tokens ?? -1)")
+        check("the real subagent transcript spans 1347582 ms", stats.elapsedMS == 1347582,
+              "\(stats.elapsedMS ?? -1)")
+        let expected = SubagentTranscript.path(
+            agentId: "aefa466a22bcab1ca", sessionId: "60fe5f43-e3b2-49c2-a809-71a1fe59e70a",
+            sessionTranscript: "/Users/x/.claude/projects/-p/60fe5f43-e3b2-49c2-a809-71a1fe59e70a.jsonl",
+            explicit: nil)
+        check("a SubagentStop without a transcript path derives one beside the session transcript",
+              expected == "/Users/x/.claude/projects/-p/60fe5f43-e3b2-49c2-a809-71a1fe59e70a/subagents/agent-aefa466a22bcab1ca.jsonl",
+              expected ?? "nil")
+        check("a missing transcript yields no numbers",
+              SubagentTranscript.stats(atPath: path + ".absent") == AgentRunStats())
     }
 
     /// The VM bridge turns the same hook samples into the same reply, echo, and one-liner posts.

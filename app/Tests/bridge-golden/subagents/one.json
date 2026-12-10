@@ -1,0 +1,31 @@
+{
+  "case" : "one",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Telegram S2.3 VM replies",
+      "kind" : "call",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "id" : "a1",
+      "kind" : "start",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "elapsed_ms" : 1347582,
+      "id" : "a1",
+      "kind" : "stop",
+      "tokens" : 180666,
+      "type" : "pstack:poteto-agent"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    "○ pstack:poteto-agent · Telegram S2.3 VM replies · running",
+    "● pstack:poteto-agent · Telegram S2.3 VM replies · done · 22m 27s · 180.7k tokens"
+  ]
+}

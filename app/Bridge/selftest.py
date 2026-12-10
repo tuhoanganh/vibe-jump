@@ -8,6 +8,9 @@ Python side never writes them.
       {"case": "...", "steps": [{"sample": "local-012-UserPromptSubmit.json",
         "body": {...}, "expect": {"phase": "...", "status": "...", "finishes": false,
         "running": 0, "tasks": null}}]}
+
+    bridge-golden/subagents/<case>.json
+      {"case": "...", "steps": [{"kind": "call|start|stop|turn", ...}], "texts": [null, "..."]}
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import queue
 import tempfile
 from pathlib import Path
 
+import avatar
 import conversation
 import core as core_module
 import model
@@ -24,6 +28,7 @@ import reducer
 import service
 import spool
 import store
+import subagents
 import telegram
 import tghtml
 import topics
@@ -1575,6 +1580,177 @@ def _check_golden_conversation(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
+def _check_golden_subagents(root: Path) -> tuple[int, int]:
+    """The Mac writes each step's rendered list; replaying the same steps here must match line for line."""
+    passed = failed = 0
+    for path in sorted((root / "subagents").glob("*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            agents = subagents.AgentList()
+            texts = []
+            for step in document["steps"]:
+                kind = step.get("kind")
+                if kind == "turn":
+                    agents.start_turn()
+                elif kind == "call":
+                    agents.call(step["type"], step.get("description"))
+                elif kind == "start":
+                    agents.start(step["id"], step["type"])
+                elif kind == "stop":
+                    agents.stop(step["id"], step["type"],
+                                subagents.Stats(step.get("tokens"), step.get("elapsed_ms")))
+                texts.append(agents.text())
+            _eq(texts, document["texts"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden subagents {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden subagents {path.stem} ({len(document['steps'])} steps)")
+    try:
+        stats = subagents.stats(str(root.parent / "fixtures" / "agent-aefa466a22bcab1ca.jsonl"))
+        _eq(stats.tokens, 180666)
+        _eq(stats.elapsed_ms, 1347582)
+    except Exception as err:
+        failed += 1
+        print(f"FAIL golden subagents real transcript ({err})")
+    else:
+        passed += 1
+        print("PASS golden subagents real transcript (180666 tokens, 1347582 ms)")
+    return passed, failed
+
+
+def _check_subagent_formatting() -> None:
+    _eq(subagents.time_text(45_000), "45s")
+    _eq(subagents.time_text(1_347_582), "22m 27s")
+    _eq(subagents.time_text(3_720_000), "1h 2m")
+    _eq(subagents.time_text(None), None)
+    _eq(subagents.tokens_text(950), "950 tokens")
+    _eq(subagents.tokens_text(180_666), "180.7k tokens")
+    _eq(subagents.tokens_text(1_200_000), "1.2M tokens")
+    _eq(subagents.tokens_text(None), None)
+    _eq(subagents.transcript_path("60fe", "/p/60fe.jsonl", "a1", None), "/p/60fe/subagents/agent-a1.jsonl")
+    _eq(subagents.transcript_path("60fe", "/p/60fe.jsonl", "a1", "/explicit.jsonl"), "/explicit.jsonl")
+    _eq(subagents.transcript_path("60fe", "", "a1", None), None)
+    _eq(subagents.stats("/nonexistent/agent.jsonl"), subagents.Stats())
+    agents = subagents.AgentList()
+    agents.call("Explore", "find <it> & more")
+    agents.start("x", "Explore")
+    _eq(agents.text(), "○ Explore · find &lt;it&gt; &amp; more · running")
+    agents.stop("y", "general-purpose", None)
+    _eq(agents.rows[1].done, True)
+    agents.start_turn()
+    _eq(agents.text(), None)
+
+
+def _check_core_subagent_list(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    transcript = tmp / "agent-a1.jsonl"
+    transcript.write_text(
+        '{"type":"user","timestamp":"2026-12-10T00:00:00.000Z"}\n'
+        '{"type":"assistant","timestamp":"2026-12-10T00:00:45.000Z","message":{"usage":'
+        '{"input_tokens":100,"cache_creation_input_tokens":200,"cache_read_input_tokens":300,'
+        '"output_tokens":350}}}\n',
+        encoding="utf-8")
+
+    effects = core.handle([_batch([
+        _hook("UserPromptSubmit", prompt="run one agent"),
+        _hook("PreToolUse", tool_name="Agent",
+              tool_input={"subagent_type": "Explore", "description": "find it"}, tool_use_id="c1"),
+        _hook("SubagentStart", agent_id="a1", agent_type="Explore"),
+    ])], 1001.0)
+    posts = [op for op in effects.ops if isinstance(op, model.PostAgentList)]
+    _eq(len(posts), 1)
+    _eq(posts[0].text, "○ Explore · find it · running")
+    _eq(topics.priority(posts[0]), model.Priority.REPLY)
+    _eq(telegram.calls_for(posts[0], -100)[0][1]["disable_notification"], True)
+    _eq(telegram.calls_for(posts[0], -100)[0][1]["parse_mode"], "HTML")
+    for op in effects.ops:
+        if not isinstance(op, model.PostAgentList):
+            core.handle([_accept(op, message_id=601)], 1001.5)
+    effects = core.handle([_accept(posts[0], message_id=600)], 1002.0)
+    _eq([op for op in effects.ops if isinstance(op, model.PostAgentList)], [])
+
+    effects = core.handle([_batch([_hook("SubagentStop", agent_id="a1", agent_type="Explore",
+                                         agent_transcript_path=str(transcript))])], 1003.0)
+    edits = [op for op in effects.ops if isinstance(op, model.EditAgentList)]
+    _eq(len(edits), 1)
+    _eq(edits[0].text, "● Explore · find it · done · 45s · 950 tokens")
+    _eq(edits[0].message_id, 600)
+    core.handle([_accept(edits[0])], 1003.5)
+
+    # A stop and SessionEnd in one batch: the close waits for the list edit.
+    effects = core.handle([_batch([
+        _hook("SubagentStart", agent_id="a2", agent_type="Explore"),
+    ])], 1004.0)
+    for op in effects.ops:
+        if isinstance(op, model.EditAgentList):
+            core.handle([_accept(op)], 1005.0)
+    effects = core.handle([_batch([
+        _hook("SubagentStop", agent_id="a2", agent_type="Explore",
+              agent_transcript_path=str(transcript)),
+        _hook("SessionEnd", reason="other"),
+    ])], 1006.0)
+    _eq([op for op in effects.ops if isinstance(op, model.CloseTopic)], [])
+    pending = [op for op in effects.ops if isinstance(op, model.EditAgentList)]
+    _eq(len(pending), 1)
+    effects = core.handle([_accept(pending[0])], 1007.0)
+    _eq(len([op for op in effects.ops if isinstance(op, model.CloseTopic)]), 1)
+
+
+class _AvatarApi:
+    def __init__(self, result=None):
+        self.calls = []
+        self.result = result if result is not None else model.Ok()
+
+    def call_multipart(self, method, fields, files, timeout):
+        self.calls.append((method, dict(fields), {k: (v[0], v[1], len(v[2])) for k, v in files.items()}))
+        return self.result
+
+
+class _AvatarLog:
+    def __init__(self):
+        self.lines = []
+
+    def event(self, name, **fields):
+        self.lines.append((name, fields))
+
+
+def _check_avatar(tmp: Path) -> None:
+    saved = store.Saved(bot_id=7)
+    api = _AvatarApi()
+    log = _AvatarLog()
+    _eq(avatar.ensure(api, saved, log), True)
+    _eq(len(api.calls), 1)
+    method, fields, files = api.calls[0]
+    _eq(method, "setMyProfilePhoto")
+    _eq(fields, {"type": "animated", "animation": "attach://anim", "main_frame_timestamp": "3.5"})
+    _eq(list(files), ["anim"])
+    _eq(files["anim"][1], "video/mp4")
+    _eq(files["anim"][2] > 0, True)
+    _eq(saved.avatar_hash, avatar.digest(avatar.load()))
+    _eq(log.lines[-1][0], "avatar set")
+
+    _eq(avatar.ensure(api, saved, log), False)
+    _eq(len(api.calls), 1)
+
+    store.bind_bot(saved, 8)
+    _eq(saved.avatar_hash, "")
+    _eq(avatar.ensure(api, saved, log), True)
+    _eq(len(api.calls), 2)
+
+    refused = store.Saved(bot_id=7)
+    failing = _AvatarApi(model.Refused("PHOTO_INVALID"))
+    _eq(avatar.ensure(failing, refused, log), False)
+    _eq(refused.avatar_hash, "")
+    _eq(log.lines[-1][0], "avatar failed")
+
+    state_path = tmp / "avatar-state.json"
+    store.save_state(state_path, saved)
+    _eq(store.load_state(state_path).avatar_hash, saved.avatar_hash)
+
+
 def _check_state_topics(tmp: Path) -> None:
     core = core_module.Core.start(store.Saved())
     _open_session(core)
@@ -1946,6 +2122,9 @@ def main(argv: list[str]) -> int:
             ("a 429 pauses and retries only the unaccepted call", _check_outbox_rate_limit),
             ("an unreachable call retries with backoff", _check_outbox_backoff),
             ("notModified settles the op as success", _check_outbox_not_modified),
+            ("a subagent row formats time and tokens like the Mac", _check_subagent_formatting),
+            ("one subagent list is posted per turn and edited per stop", lambda: _check_core_subagent_list(tmp)),
+            ("the avatar is set once per bot and file", lambda: _check_avatar(tmp)),
         ]
         for name, check in checks:
             try:
@@ -1958,7 +2137,7 @@ def main(argv: list[str]) -> int:
                 print(f"PASS {name}")
     if golden_root is not None:
         for check in (_check_golden, _check_golden_topics, _check_golden_html, _check_golden_echo,
-                      _check_golden_conversation):
+                      _check_golden_conversation, _check_golden_subagents):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed
             failed += golden_failed

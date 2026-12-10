@@ -48,6 +48,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 install -m 755 ../vibe-jump "$APP/Contents/Resources/vibe-jump"
+# The Mac bot's Telegram avatar, committed from `Tests/creature-build.sh`.
+install -m 644 Resources/creature/creature-A-indigo.mp4 "$APP/Contents/Resources/creature-A-indigo.mp4"
 # First valid "Apple Development" identity in a `security find-identity -v -p
 # codesigning` listing on stdin, as "HASH NAME"; prints nothing if there is none.
 apple_development_identity() {

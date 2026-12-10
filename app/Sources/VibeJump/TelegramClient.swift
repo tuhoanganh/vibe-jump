@@ -90,9 +90,40 @@ struct TelegramClient: Sendable {
         }
     }
 
+    /// A multipart upload, for setMyProfilePhoto. Fields are form values; one file part carries the MP4.
+    /// The token stays in the request URL, as on every call, and never in the body or a log line.
+    func callMultipart(_ method: String, fields: [String: String], fileField: String,
+                       fileName: String, fileData: Data, contentType: String,
+                       timeout: TimeInterval? = nil) async -> TelegramResult {
+        let boundary = "vj-" + UUID().uuidString
+        var body = Data()
+        func put(_ text: String) { body.append(Data(text.utf8)) }
+        for name in fields.keys.sorted() {
+            put("--\(boundary)\r\n")
+            put("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+            put("\(fields[name] ?? "")\r\n")
+        }
+        put("--\(boundary)\r\n")
+        put("Content-Disposition: form-data; name=\"\(fileField)\"; filename=\"\(fileName)\"\r\n")
+        put("Content-Type: \(contentType)\r\n\r\n")
+        body.append(fileData)
+        put("\r\n--\(boundary)--\r\n")
+        var request = URLRequest(url: base.appendingPathComponent("bot\(token)").appendingPathComponent(method),
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: timeout ?? self.timeout)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (status, data) = try await transport(request)
+            return Self.guardEcho(Self.parse(status: status, body: data), token: token)
+        } catch {
+            return .unreachable
+        }
+    }
+
     func raw(_ method: String, body: Data = Data("{}".utf8),
-             timeout: TimeInterval? = nil) async -> (status: Int, data: Data)? {
-        let request = Self.request(base: base, token: token, method: method, body: body,
+             timeout: TimeInterval? = nil) async -> (status: Int, data: Data)? {        let request = Self.request(base: base, token: token, method: method, body: body,
                                    timeout: timeout ?? self.timeout)
         do {
             return try await transport(request)

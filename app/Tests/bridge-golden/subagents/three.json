@@ -1,0 +1,69 @@
+{
+  "case" : "three",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Build <b> & the \"docs\"",
+      "kind" : "call",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "description" : "Find every caller",
+      "kind" : "call",
+      "type" : "Explore"
+    },
+    {
+      "description" : "Run the suite",
+      "kind" : "call",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "a1",
+      "kind" : "start",
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "id" : "a2",
+      "kind" : "start",
+      "type" : "Explore"
+    },
+    {
+      "id" : "a3",
+      "kind" : "start",
+      "type" : "general-purpose"
+    },
+    {
+      "elapsed_ms" : 45000,
+      "id" : "a1",
+      "kind" : "stop",
+      "tokens" : 950,
+      "type" : "pstack:poteto-agent"
+    },
+    {
+      "elapsed_ms" : 3720000,
+      "id" : "a2",
+      "kind" : "stop",
+      "tokens" : 1200000,
+      "type" : "Explore"
+    },
+    {
+      "id" : "a3",
+      "kind" : "stop",
+      "type" : "general-purpose"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    null,
+    null,
+    "○ pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · running",
+    "○ pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · running\n○ Explore · Find every caller · running",
+    "○ pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · running\n○ Explore · Find every caller · running\n○ general-purpose · Run the suite · running",
+    "● pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · done · 45s · 950 tokens\n○ Explore · Find every caller · running\n○ general-purpose · Run the suite · running",
+    "● pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · done · 45s · 950 tokens\n● Explore · Find every caller · done · 1h 2m · 1.2M tokens\n○ general-purpose · Run the suite · running",
+    "● pstack:poteto-agent · Build &lt;b&gt; &amp; the \"docs\" · done · 45s · 950 tokens\n● Explore · Find every caller · done · 1h 2m · 1.2M tokens\n● general-purpose · Run the suite · done"
+  ]
+}

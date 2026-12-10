@@ -130,7 +130,7 @@ enum SelfTest {
         await checkEditMenu()
         await checkNaming(engine)
         await checkHotkeys(engine)
-        await checkTelegram()
+        await checkTelegram(samplesDir: samplesDir)
 
         await SelfTestDefaults.cleanup()
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
