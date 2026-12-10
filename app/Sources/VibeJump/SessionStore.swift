@@ -51,11 +51,18 @@ enum TelegramHook: Equatable, Sendable {
     /// The error kind only, never the hook's error text.
     case failure(SessionKey, kind: String)
     case compacting(SessionKey, started: Bool)
+    /// A main-thread Agent call, which names the subagent the next SubagentStart will report.
+    case agentCall(SessionKey, type: String, description: String?)
+    case agentStart(SessionKey, agentId: String, type: String)
+    /// The finished subagent's transcript, when the payload names it, and the session transcript its
+    /// fallback path derives from.
+    case agentStop(SessionKey, agentId: String, type: String, transcript: String?, sessionTranscript: String)
 
     var key: SessionKey {
         switch self {
         case .finished(let key, _), .prompt(let key, _, _), .notification(let key, _),
-             .failure(let key, _), .compacting(let key, _):
+             .failure(let key, _), .compacting(let key, _),
+             .agentCall(let key, _, _), .agentStart(let key, _, _), .agentStop(let key, _, _, _, _):
             key
         }
     }
@@ -211,7 +218,23 @@ final class SessionStore: ObservableObject {
 
     /// Only this Mac's sessions reach the Mac bot. A VM session is the VM bridge's to post.
     private func telegramHook(_ key: SessionKey, _ request: HookRequest, _ change: PhaseChange?) -> TelegramHook? {
-        guard key.host == SessionKey.local, request.event.agent == nil else { return nil }
+        guard key.host == SessionKey.local else { return nil }
+        // The subagent list is the one place an agent-scoped event reaches Telegram, and only its two
+        // lifecycle events; a tool call inside the subagent stays out.
+        switch request.event.kind {
+        case .subagentStart(let agent):
+            return .agentStart(key, agentId: agent.id, type: agent.type)
+        case .subagentStop(let agent):
+            return .agentStop(key, agentId: agent.id, type: agent.type,
+                              transcript: request.event.agentTranscript,
+                              sessionTranscript: request.event.transcriptPath)
+        case .preToolUse(let call) where request.event.agent == nil && call.name == "Agent":
+            return .agentCall(key, type: Self.agentField(call, "subagent_type") ?? "agent",
+                              description: Self.agentField(call, "description"))
+        default:
+            break
+        }
+        guard request.event.agent == nil else { return nil }
         switch request.event.kind {
         case .stop(let message):
             guard change?.finishes == true, let message,
@@ -231,6 +254,12 @@ final class SessionStore: ObservableObject {
         default:
             return nil
         }
+    }
+
+    private static func agentField(_ call: ToolCall, _ name: String) -> String? {
+        guard case .object(let input) = call.input, case .string(let text)? = input[name], !text.isEmpty
+        else { return nil }
+        return text
     }
 
     func applyStatusline(_ post: StatuslinePost) {

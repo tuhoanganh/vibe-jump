@@ -20,6 +20,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import avatar
 import core as core_module
 import service
 import store
@@ -150,6 +151,10 @@ def run() -> int:
     else:
         log.event("usernames off reason=state-unreadable")
         saved.pins = {}
+    # One avatar attempt per connect. Its record lives in state.json, so a reconnect with the same bot
+    # and file makes no call, and a refusal is retried only on the next connect.
+    if avatar.ensure(api, saved, log):
+        _save_or_exit(state_path, saved, log)
     reader = SpoolReader(bridge, log)
     if not saved.spool_inode:
         start = reader.initial()

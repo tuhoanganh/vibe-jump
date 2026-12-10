@@ -20,13 +20,15 @@ from typing import Sequence
 import conversation
 import reducer
 import store
+import subagents
 import topics
 from model import (AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
-                   Drop, DropReason, EditOpening, EditStatus, Ended, EventKind, Live, MessagePost, MetaSeen,
-                   NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneId, PanesSeen, Pinned,
-                   PostMessage, PostOpening, PostStatus, Press, Priority, ProbeTopic, RecordKind, Refused,
-                   ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone,
-                   TitleFacts, TopicOp, TopicRecord, TopicView, Update)
+                   Drop, DropReason, EditAgentList, EditOpening, EditStatus, Ended, EventKind, Live,
+                   MessagePost, MetaSeen, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult,
+                   PaneId, PanesSeen, Pinned, PostAgentList, PostMessage, PostOpening, PostStatus, Press,
+                   Priority, ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId,
+                   SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp, TopicRecord, TopicView,
+                   Update)
 
 SPOOL_TICK_S = 0.25
 
@@ -77,6 +79,17 @@ class HeldMessage:
     post: MessagePost
 
 
+@dataclass
+class AgentState:
+    """One turn's subagent list and the message it lives in. list_id separates a later turn's message
+    from an earlier one; text is what Telegram last confirmed or what a failed attempt taught us not to
+    repeat. Never persisted: a restart starts a fresh list."""
+    list_id: int
+    agents: subagents.AgentList
+    message_id: int | None = None
+    text: str | None = None
+
+
 @dataclass(frozen=True)
 class Effects:
     """What one handle() asks the shell to do, in this order. The order is the commit point."""
@@ -95,12 +108,15 @@ class Core:
         self.topics: dict[SessionId, TopicRecord] = {}
         self.notes: dict[int, Note] = {}
         self.messages: dict[int, HeldMessage] = {}
+        self.agent_lists: dict[SessionId, AgentState] = {}
+        self.next_list = 1
         self.inflight: set[tuple] = set()
         self.create_refused: set[SessionId] = set()
         self.drops = {reason: 0 for reason in DropReason}
         self.cursor = Cursor(saved.spool_inode, saved.spool_offset)
         self.last_update_id = saved.last_update_id
         self.bot_id = saved.bot_id
+        self.avatar_hash = saved.avatar_hash
         self.pins = dict(saved.pins)
         self.next_note = saved.next_note
         self.next_message = saved.next_message
@@ -233,6 +249,7 @@ class Core:
             next_note=self.next_note,
             next_message=self.next_message,
             pins=dict(self.pins),
+            avatar_hash=self.avatar_hash,
         )
 
     def take_drops(self) -> dict:
@@ -296,6 +313,7 @@ class Core:
             self.create_refused.discard(session_id)
         elif event.kind in (EventKind.USER_PROMPT_SUBMIT, EventKind.PERMISSION_REQUEST):
             session.archived = False
+        self._subagents(event)
         self._conversation(event, change, session_id, now)
         phase = reducer.phase_kind(change.new) if change is not None else None
         return "hook", phase, session_id
@@ -330,6 +348,50 @@ class Core:
         message_id = self.next_message
         self.next_message += 1
         self.messages[message_id] = HeldMessage(session_id, post)
+
+    def _subagents(self, event) -> None:
+        """A turn's subagent list, held to the Mac's SubagentList. A user prompt starts a fresh turn;
+        an Agent call names the subagent the next start reports; a stop reads its transcript's numbers."""
+        session_id = event.session_id
+        kind = event.kind
+        if kind is EventKind.USER_PROMPT_SUBMIT:
+            if reducer.display_prompt(event.prompt or "") is None:
+                return
+            state = self.agent_lists.get(session_id)
+            if state is None:
+                return
+            state.agents.start_turn()
+            state.message_id = None
+            state.text = None
+            state.list_id = self._next_list_id()
+            return
+        if kind is EventKind.PRE_TOOL_USE:
+            if event.agent is not None or event.tool is None or event.tool.name != "Agent":
+                return
+            state = self._agent_state(session_id)
+            state.agents.call(_tool_input(event.tool.input, "subagent_type") or "agent",
+                              _tool_input(event.tool.input, "description"))
+            return
+        if kind is EventKind.SUBAGENT_START and event.agent is not None:
+            self._agent_state(session_id).agents.start(event.agent.id, event.agent.type)
+            return
+        if kind is EventKind.SUBAGENT_STOP and event.agent is not None:
+            state = self._agent_state(session_id)
+            path = subagents.transcript_path(str(session_id), event.transcript_path, event.agent.id,
+                                             event.agent_transcript_path)
+            state.agents.stop(event.agent.id, event.agent.type, subagents.stats(path))
+
+    def _agent_state(self, session_id: SessionId) -> AgentState:
+        state = self.agent_lists.get(session_id)
+        if state is None:
+            state = AgentState(self._next_list_id(), subagents.AgentList())
+            self.agent_lists[session_id] = state
+        return state
+
+    def _next_list_id(self) -> int:
+        value = self.next_list
+        self.next_list += 1
+        return value
 
     def remember_prompt(self, text: str, session_id: SessionId, now: float) -> None:
         """The prompt path records the text it pasted, so the echo it causes is not posted back."""
@@ -420,6 +482,9 @@ class Core:
                 self._log("tg topic probe", sid=_sid8(op.session_id), thread=op.thread, state="gone")
             if isinstance(op, PostMessage):
                 self._log(f"tg message requeued {_sid8(op.session_id)}")
+            if isinstance(op, (PostAgentList, EditAgentList)):
+                self._reset_agent_message(op.session_id, op.list_id)
+                self._log(f"tg list requeued {_sid8(op.session_id)}")
             return self._forget(op)
         if isinstance(result.result, (Ok, NotModified)):
             return self._apply(op, result.reply, refused=False)
@@ -439,6 +504,10 @@ class Core:
             return False
         self.topics.pop(session_id, None)
         self._drop_session_inflight(session_id)
+        state = self.agent_lists.get(session_id)
+        if state is not None:
+            state.message_id = None
+            state.text = None
         self._log("tg topic gone", sid=_sid8(session_id), thread=record.thread_id)
         return True
 
@@ -447,7 +516,8 @@ class Core:
         for key in self.inflight:
             if len(key) == 3 and key[0] == "topic" and key[2] == session_id:
                 drop.add(key)
-            elif len(key) == 2 and key[0] in ("status", "opening") and key[1] == session_id:
+            elif len(key) == 2 and key[0] in ("status", "opening", "agentlist", "agentedit") \
+                    and key[1] == session_id:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "note" and _note_session(self.notes.get(key[1])) == session_id:
                 drop.add(key)
@@ -458,6 +528,10 @@ class Core:
         self.inflight -= drop
 
     def _apply(self, op: TopicOp, reply, refused: bool) -> bool:
+        if isinstance(op, PostAgentList):
+            return self._apply_agent_post(op, reply, refused)
+        if isinstance(op, EditAgentList):
+            return self._apply_agent_edit(op, refused)
         if refused and not isinstance(op, PostMessage):
             self._log("tg op failed", kind=_kind_word(op))
         if isinstance(op, CreateTopic):
@@ -550,6 +624,39 @@ class Core:
             return self.messages.pop(op.message, None) is not None
         return False
 
+    def _apply_agent_post(self, op: PostAgentList, reply, refused: bool) -> bool:
+        state = self.agent_lists.get(op.session_id)
+        if state is None or state.list_id != op.list_id:
+            return False
+        if refused:
+            state.text = op.text
+            self._log("tg list post failed", sid=_sid8(op.session_id))
+            return True
+        message_id = reply.message_id if reply is not None and reply.message_id is not None else 0
+        state.message_id = message_id
+        state.text = op.text
+        self._log("tg list post", sid=_sid8(op.session_id), thread=op.thread,
+                  rows=len(state.agents.rows))
+        return True
+
+    def _apply_agent_edit(self, op: EditAgentList, refused: bool) -> bool:
+        state = self.agent_lists.get(op.session_id)
+        if state is None or state.list_id != op.list_id:
+            return False
+        state.text = op.text
+        if refused:
+            self._log("tg list edit failed", sid=_sid8(op.session_id))
+        else:
+            self._log("tg list edit", sid=_sid8(op.session_id), rows=len(state.agents.rows))
+        return True
+
+    def _reset_agent_message(self, session_id: SessionId, list_id: int) -> None:
+        state = self.agent_lists.get(session_id)
+        if state is None or state.list_id != list_id:
+            return
+        state.message_id = None
+        state.text = None
+
     def _apply_create(self, op: CreateTopic, reply, refused: bool) -> bool:
         if refused:
             self.create_refused.add(op.session_id)
@@ -612,6 +719,8 @@ class Core:
         for session_id in self.create_refused:
             views.pop(session_id, None)
         owed = frozenset(held.session_id for held in self.messages.values())
+        agent_ops = self._agent_ops(views)
+        owed = owed | frozenset(op.session_id for op in agent_ops)
         ops = list(topics.diff(views, self.topics, frozenset(self.inflight), owed))
         for note_id in sorted(self.notes):
             if ("note", note_id) in self.inflight:
@@ -644,8 +753,38 @@ class Core:
             self._log(f"tg message post {_sid8(held.session_id)} thread={record.thread_id} "
                       f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else ""))
             ops.append(PostMessage(held.session_id, record.thread_id, message_id, held.post))
+        ops.extend(agent_ops)
         for op in ops:
             self.inflight.add(topics.op_key(op))
+        return ops
+
+    def _agent_ops(self, views: dict[SessionId, TopicView]) -> list[TopicOp]:
+        """The subagent list work this reconcile owes: one post for the turn, or one edit when its text
+        moved. It waits for the topic and its opening and pinned status, like a conversation message, and
+        its session stays owed so the close follows it."""
+        ops: list[TopicOp] = []
+        for session_id in sorted(self.agent_lists):
+            state = self.agent_lists[session_id]
+            text = state.agents.text()
+            if not text:
+                continue
+            record = self.topics.get(session_id)
+            if record is None:
+                continue
+            if record.closed is None:
+                if not topics.settled(record):
+                    continue
+            else:
+                view = views.get(session_id)
+                if view is not None and view.closed is None:
+                    continue
+            if state.message_id is None:
+                if ("agentlist", session_id) in self.inflight or state.text == text:
+                    continue
+                ops.append(PostAgentList(session_id, record.thread_id, state.list_id, text))
+            elif state.text != text and ("agentedit", session_id) not in self.inflight:
+                ops.append(EditAgentList(session_id, record.thread_id, state.message_id,
+                                         state.list_id, text))
         return ops
 
     def _merge_stats(self, stats: Stats) -> None:
@@ -669,7 +808,7 @@ def _effective_ask(session: Session) -> bool:
 
 def _op_session(op: TopicOp) -> SessionId | None:
     if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
-                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage)):
+                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage, PostAgentList, EditAgentList)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)
@@ -680,6 +819,14 @@ def _note_session(note: Note | None) -> SessionId | None:
     if note is None or note.session_id is None:
         return None
     return SessionId(note.session_id)
+
+
+def _tool_input(value: object, key: str) -> str | None:
+    if isinstance(value, dict):
+        raw = value.get(key)
+        if isinstance(raw, str) and raw:
+            return raw
+    return None
 
 
 def _kind_word(op: TopicOp) -> str:
@@ -701,6 +848,10 @@ def _kind_word(op: TopicOp) -> str:
         return "note"
     if isinstance(op, PostMessage):
         return "message"
+    if isinstance(op, PostAgentList):
+        return "list"
+    if isinstance(op, EditAgentList):
+        return "list-edit"
     return "press"
 
 

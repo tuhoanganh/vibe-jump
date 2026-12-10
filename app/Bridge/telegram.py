@@ -4,6 +4,7 @@ exception into a parsed result, so no traceback can print the URL.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import time
@@ -26,6 +27,7 @@ from model import (
     DeleteStray,
     Drop,
     DropReason,
+    EditAgentList,
     EditOpening,
     EditStatus,
     NetworkDown,
@@ -34,6 +36,7 @@ from model import (
     OpResult,
     Pin,
     Pinned,
+    PostAgentList,
     PostMessage,
     PostOpening,
     PostStatus,
@@ -106,6 +109,48 @@ class BotApi:
             if "message is not modified" in lowered or "topic_not_modified" in lowered:
                 return NotModified()
         return Refused(self._redact(description))
+
+    def call_multipart(self, method: str, fields: dict, files: dict, timeout: float) -> object:
+        """A multipart upload, for setMyProfilePhoto. `files` maps a form field to
+        (filename, content type, bytes). The token stays in the URL, never in the body."""
+        url = f"{self._cfg.api_base}/bot{self._token}/{method}"
+        boundary = "vj-" + os.urandom(16).hex()
+        body = bytearray()
+        for name in sorted(fields):
+            body += f"--{boundary}\r\n".encode()
+            body += f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
+            body += f"{fields[name]}\r\n".encode()
+        for name, (filename, content_type, blob) in files.items():
+            body += f"--{boundary}\r\n".encode()
+            body += f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode()
+            body += f"Content-Type: {content_type}\r\n\r\n".encode()
+            body += blob
+            body += b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
+        request = urllib.request.Request(
+            url, data=bytes(body), method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as err:
+            return self._http_error(err)
+        except Exception:
+            return NetworkDown()
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return NetworkDown()
+        if not isinstance(parsed, dict):
+            return NetworkDown()
+        if parsed.get("ok") is not True:
+            description = parsed.get("description")
+            return Refused(self._redact(description if isinstance(description, str) else "refused"))
+        result = parsed.get("result")
+        thread = result.get("message_thread_id") if isinstance(result, dict) else None
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        return Ok(thread, message_id)
 
     def call(self, method: str, params: dict, timeout: float) -> tuple[object, object]:
         url = f"{self._cfg.api_base}/bot{self._token}/{method}"
@@ -469,6 +514,12 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
                 params["parse_mode"] = "HTML"
             calls.append(("sendMessage", params))
         return tuple(calls)
+    if isinstance(op, PostAgentList):
+        return (("sendMessage", {"chat_id": chat_id, "message_thread_id": op.thread, "text": op.text,
+                                 "disable_notification": True, "parse_mode": "HTML"}),)
+    if isinstance(op, EditAgentList):
+        return (("editMessageText", {"chat_id": chat_id, "message_id": op.message_id, "text": op.text,
+                                     "parse_mode": "HTML"}),)
     if isinstance(op, DeleteStray):
         return (("deleteMessage", {"chat_id": op.chat_id, "message_id": op.message_id}),)
     if isinstance(op, AnswerPress):

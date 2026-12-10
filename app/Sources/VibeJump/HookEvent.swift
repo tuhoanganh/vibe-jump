@@ -137,6 +137,9 @@ struct HookEvent: Equatable, Sendable {
     let permissionMode: String?
     var effort: String? = nil
     var agent: AgentOrigin? = nil
+    /// The finished subagent's own transcript, which SubagentStop carries. Older payloads omit it, so the
+    /// bridge falls back to the file Claude Code keeps beside the session transcript.
+    var agentTranscript: String? = nil
     /// Background work a Stop still lists as running. nil when the payload omits `background_tasks`, as older Claude Code does.
     var backgroundTasks: BackgroundTasks? = nil
     let kind: HookEventKind
@@ -252,8 +255,10 @@ extension HookEvent {
         // An agent-scoped event reports the subagent's own effort, not the session's, so only the main thread sets the badge.
         let effort = agent == nil ? body.fields.nestedString("effort", "level").flatMap(SessionEffort.normalized) : nil
         let background = (name == "Stop" || name == "StopFailure") ? body.runningBackgroundTasks() : nil
+        let agentTranscript = name == "SubagentStop" ? body.optString("agent_transcript_path") : nil
         return HookEvent(sessionId: common.0, cwd: common.1, transcriptPath: common.2,
                          permissionMode: body.optString("permission_mode"),
-                         effort: effort, agent: agent, backgroundTasks: background, kind: kind)
+                         effort: effort, agent: agent, agentTranscript: agentTranscript,
+                         backgroundTasks: background, kind: kind)
     }
 }

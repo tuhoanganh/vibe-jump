@@ -460,6 +460,10 @@ enum TelegramPollOnceCommand {
         let config = TelegramPollSettings(token: token, chatId: chatId, allowlist: settings.allowlist,
                                           pins: settings.pins, usernames: !settings.usernamesOff, base: base)
         let me = await TelegramPoller.me(client)
+        if let botId = me.id {
+            await TelegramAvatar.ensure(client: client, botId: botId, supportDir: AppDelegate.supportDir,
+                                        log: { AppLog.write($0) })
+        }
         let outcome = await TelegramPoller.pollOnce(
             client: client, config: config, queue: queue,
             offsetURL: AppDelegate.supportDir.appendingPathComponent("telegram-offset"),

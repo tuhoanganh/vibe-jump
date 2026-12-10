@@ -261,7 +261,11 @@ vj_bridge_assignments() {
   pyz="$tmpd/vj-bridge.pyz"
   if [[ ! -s "$pyz" ]]; then
     if mkdir "$tmpd/bridge-build.lock" 2>/dev/null; then
-      ( cd "$src" && zip -q -X "$pyz" *.py ) || log "bridge: zip failed"
+      ( cd "$src" && if [[ -f creature-B-ember.mp4 ]]; then
+          zip -q -X "$pyz" *.py creature-B-ember.mp4
+        else
+          zip -q -X "$pyz" *.py
+        fi ) || log "bridge: zip failed"
       rmdir "$tmpd/bridge-build.lock" 2>/dev/null
     else
       local i

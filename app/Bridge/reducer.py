@@ -155,6 +155,7 @@ def _decode(body: object) -> HookEvent:
                 if task.get("status") == "running" and isinstance(task.get("id"), str):
                     (agents if task.get("type") == "subagent" else jobs).add(task["id"])
             background = BackgroundTasks(frozenset(agents), frozenset(jobs))
+    agent_transcript = _opt_string(body, "agent_transcript_path") if kind is EventKind.SUBAGENT_STOP else None
     return HookEvent(
         kind=kind,
         session_id=SessionId(session),
@@ -172,6 +173,7 @@ def _decode(body: object) -> HookEvent:
         error=error,
         source=source,
         task_id=task_id,
+        agent_transcript_path=agent_transcript,
     )
 
 

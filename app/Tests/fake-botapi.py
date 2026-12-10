@@ -7,9 +7,43 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
          "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
-         "answerCallbackQuery", "deleteMessage"}
+         "answerCallbackQuery", "deleteMessage", "setMyProfilePhoto"}
 MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
+
+
+def parse_multipart(raw, content_type):
+    """Enough of multipart/form-data to name the fields, count the file parts, and size them."""
+    boundary = ""
+    for part in content_type.split(";")[1:]:
+        key, _, value = part.strip().partition("=")
+        if key == "boundary":
+            boundary = value.strip('"')
+    fields = {}
+    if not boundary:
+        return fields
+    files = 0
+    for section in raw.split(b"--" + boundary.encode()):
+        section = section.strip(b"\r\n")
+        if not section or section == b"--":
+            continue
+        head, _, content = section.partition(b"\r\n\r\n")
+        text = head.decode("latin-1")
+        name = ""
+        for line in text.split("\r\n"):
+            if line.lower().startswith("content-disposition:"):
+                for piece in line.split(";"):
+                    key, _, value = piece.strip().partition("=")
+                    if key.strip().lower() == "name":
+                        name = value.strip('"')
+        if "filename=" in text:
+            files += 1
+            fields["file_bytes"] = len(content.rstrip(b"\r\n"))
+            fields["file_field"] = name
+        elif name:
+            fields[name] = content.rstrip(b"\r\n").decode("utf-8", "replace")
+    fields["files"] = files
+    return fields
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -65,12 +99,17 @@ class Handler(BaseHTTPRequestHandler):
         method = parts[-1] if parts else "?"
         token = parts[0][3:] if parts and parts[0].startswith("bot") else ""
         length = int(self.headers.get("Content-Length") or 0)
-        try:
-            params = json.loads(self.rfile.read(length) if length else b"{}")
-        except ValueError:
-            params = {}
-        if not isinstance(params, dict):
-            params = {}
+        raw = self.rfile.read(length) if length else b""
+        content_type = self.headers.get("Content-Type") or ""
+        if content_type.startswith("multipart/form-data"):
+            params = parse_multipart(raw, content_type)
+        else:
+            try:
+                params = json.loads(raw or b"{}")
+            except ValueError:
+                params = {}
+            if not isinstance(params, dict):
+                params = {}
         if self.token and token != self.token:
             self.log(method, params, 401, False)
             return self.send(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
@@ -118,6 +157,10 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.in_general.add(message["message_id"])
                 self.log(method, params, 200, True, body, general=True)
                 return self.send(200, body)
+        if mode == "avatarfail" and method == "setMyProfilePhoto":
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description":
+                                   "Bad Request: PHOTO_INVALID"})
         if mode == "notmodified":
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description":
@@ -220,6 +263,11 @@ class Handler(BaseHTTPRequestHandler):
             entry["message_id"] = params["message_id"]
         if method == "createForumTopic" and isinstance(result, dict):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")
+        if method == "setMyProfilePhoto":
+            entry["multipart"] = bool(params.get("files"))
+            entry["type"] = params.get("type")
+            entry["main_frame"] = params.get("main_frame_timestamp")
+            entry["file_bytes"] = params.get("file_bytes")
         print(json.dumps(entry, separators=(",", ":"), ensure_ascii=False), flush=True)
 
     def log_message(self, *args):

@@ -241,6 +241,7 @@ class HookEvent:
     error: str | None = None               # StopFailure kind, never its text in logs
     source: str | None = None              # SessionStart
     task_id: str | None = None
+    agent_transcript_path: str | None = None   # SubagentStop only; older payloads omit it
 
 
 class TurnOrigin(enum.Enum):
@@ -555,6 +556,25 @@ class PostMessage:
 
 
 @dataclass(frozen=True)
+class PostAgentList:
+    """One turn's whole subagent list, posted once and edited in place. list_id separates a later
+    turn's message from an earlier one; it is not persisted, because the list is not."""
+    session_id: SessionId
+    thread: int
+    list_id: int
+    text: str
+
+
+@dataclass(frozen=True)
+class EditAgentList:
+    session_id: SessionId
+    thread: int
+    message_id: int
+    list_id: int
+    text: str
+
+
+@dataclass(frozen=True)
 class DeleteStray:
     """A message Telegram accepted into General for a deleted topic. The Sender queues it at once;
     it never reaches core and is not persisted."""
@@ -570,7 +590,8 @@ class AnswerPress:
 
 
 TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
-                CloseTopic, ReopenTopic, SendNote, PostMessage, DeleteStray, AnswerPress]
+                CloseTopic, ReopenTopic, SendNote, PostMessage, PostAgentList, EditAgentList, DeleteStray,
+                AnswerPress]
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,51 @@
+{
+  "case" : "out-of-order",
+  "steps" : [
+    {
+      "kind" : "turn"
+    },
+    {
+      "description" : "Sweep the logs",
+      "kind" : "call",
+      "type" : "general-purpose"
+    },
+    {
+      "description" : "Write the notes",
+      "kind" : "call",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "b1",
+      "kind" : "start",
+      "type" : "general-purpose"
+    },
+    {
+      "id" : "b2",
+      "kind" : "start",
+      "type" : "general-purpose"
+    },
+    {
+      "elapsed_ms" : 61000,
+      "id" : "b2",
+      "kind" : "stop",
+      "tokens" : 12345,
+      "type" : "general-purpose"
+    },
+    {
+      "elapsed_ms" : 1347582,
+      "id" : "b1",
+      "kind" : "stop",
+      "tokens" : 180666,
+      "type" : "general-purpose"
+    }
+  ],
+  "texts" : [
+    null,
+    null,
+    null,
+    "○ general-purpose · Sweep the logs · running",
+    "○ general-purpose · Sweep the logs · running\n○ general-purpose · Write the notes · running",
+    "○ general-purpose · Sweep the logs · running\n● general-purpose · Write the notes · done · 1m 1s · 12.3k tokens",
+    "● general-purpose · Sweep the logs · done · 22m 27s · 180.7k tokens\n● general-purpose · Write the notes · done · 1m 1s · 12.3k tokens"
+  ]
+}
