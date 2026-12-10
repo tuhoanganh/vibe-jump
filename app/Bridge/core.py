@@ -71,7 +71,8 @@ class Note:
 
 @dataclass(frozen=True)
 class HeldMessage:
-    """One unsent conversation message, persisted until Telegram confirms it or the topic closes."""
+    """One unsent conversation message, persisted until Telegram confirms or refuses it. Its
+    topic's close waits for it."""
     session_id: SessionId
     post: MessagePost
 
@@ -108,7 +109,6 @@ class Core:
         self.dropped = 0
         self.replays = 0
         self._pending_ops: list[TopicOp] = []
-        self._dirty = False
         self._restore(saved)
         if metas:
             for session_id, meta in metas.items():
@@ -167,7 +167,6 @@ class Core:
         saw_update = False
         self.last_stats = Stats()
         self._pending_ops = []
-        self._dirty = False
         for msg in msgs:
             if isinstance(msg, SpoolBatch):
                 before = self.cursor
@@ -191,7 +190,7 @@ class Core:
             self.inflight.add(topics.op_key(op))
         ops.extend(self._reconcile(now))
         acked = self.last_update_id if saw_update else None
-        return Effects(commit=changed or self._dirty, acked=acked, ops=tuple(ops))
+        return Effects(commit=changed, acked=acked, ops=tuple(ops))
 
     def snapshot(self) -> store.Saved:
         sessions = {str(sid): reducer.to_state(reducer.redact(session.live))
@@ -612,7 +611,8 @@ class Core:
         views = self._views(now)
         for session_id in self.create_refused:
             views.pop(session_id, None)
-        ops = list(topics.diff(views, self.topics, frozenset(self.inflight)))
+        owed = frozenset(held.session_id for held in self.messages.values())
+        ops = list(topics.diff(views, self.topics, frozenset(self.inflight), owed))
         for note_id in sorted(self.notes):
             if ("note", note_id) in self.inflight:
                 continue
@@ -633,12 +633,13 @@ class Core:
             if record is None:
                 continue
             if record.closed is not None:
-                del self.messages[message_id]
-                self._dirty = True
-                self._log(f"tg message skipped {_sid8(held.session_id)} closed")
-                continue
-            # The topic's first two messages stay the opening and the pinned status.
-            if isinstance(record.opening, OpeningOwed) or record.status_message_id is None:
+                # A message held while the topic was closed follows the reopen it is waiting for,
+                # or, when the topic stays closed, is posted into it: a bot admin can post there.
+                view = views.get(held.session_id)
+                if view is not None and view.closed is None:
+                    continue
+            elif not topics.settled(record):
+                # The topic's first two messages stay the opening and the pinned status.
                 continue
             self._log(f"tg message post {_sid8(held.session_id)} thread={record.thread_id} "
                       f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else ""))

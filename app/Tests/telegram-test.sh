@@ -321,6 +321,11 @@ elif op == "general-left":
 elif op == "last-general":
     landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
     print(landed[-1] if landed else "")
+elif op == "timeline":
+    tid = int(sys.argv[3])
+    print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
+                   for r in rows if r.get("ok") and r.get("thread") == tid
+                   and r.get("method") in ("sendMessage", "closeForumTopic")))
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -611,6 +616,24 @@ wait_sends $CONV_THREAD 8 && pass "a StopFailure posts one line" || fail "a Stop
 CONV_FAIL="$(Q sends $CONV_THREAD | awk '{print $8}')"
 same "the failure line names the error kind" "$(Q len $CONV_FAIL)" "$FAIL_LEN"
 same "the failure line sounds" "$(Q sound $CONV_THREAD | awk '{print $3}')" "$CONV_FAIL"
+
+# `claude -p` ends right after its reply: Stop and SessionEnd arrive within a second of the first hook.
+# The topic still gets its opening, status, echo, and reply, and only then the close.
+QUICK_SID="66f2544e-fb61-4cc9-811d-6f6f217ab16b"
+QUICK_CREATES="$(Q count createForumTopic ok)"
+session_start startup "$QUICK_SID"
+post_as "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json" "$QUICK_SID" "$START"
+post_as "$ROOT/app/Tests/hook-samples/local-005-Stop.json" "$QUICK_SID" "$START"
+post_as "$SAMPLE" "$QUICK_SID" "$START"
+until_more $QUICK_CREATES count createForumTopic ok && pass "a session that ends right after its reply still creates its topic" || fail "a session that ends right after its reply still creates its topic"
+QUICK_THREAD="$(Q last-thread)"
+wait_for "tg topic close 66f2544e thread=$QUICK_THREAD" "$LOG_CONV" && pass "the quick session's topic closes" || fail "the quick session's topic closes"
+sleep 1
+same "the quick topic gets the opening, status, echo, reply, end notice, then the close" \
+  "$(Q timeline $QUICK_THREAD | awk '{$1 = "opening"; $2 = "status"; print}')" "opening status send:$ECHO_LEN send:6 send:13 close"
+same "the quick topic's opening comes first, then its pinned status" "$(Q order $QUICK_THREAD)" "yes"
+hasnt "no held message is skipped" "$LOG_CONV" "tg message skipped"
+same "General stays empty after the quick session" "$(Q general-left)" "0"
 
 hasnt "the reply text is absent from the app log" "$LOG_CONV" "PONG-A"
 hasnt "the prompt text is absent from the app log" "$LOG_CONV" "Run the command pwd"

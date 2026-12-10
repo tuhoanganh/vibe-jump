@@ -30,7 +30,6 @@ has() { local o="$1"; shift; local n; for n in "$@"; do [[ "$o" == *"$n"* ]] || 
 wait_until() { local i n="${2:-200}"; for (( i = 0; i < n; i++ )); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 wait_for() { wait_until "$1" 200; }    # 20 s
 wait_long() { wait_until "$1" 300; }   # 30 s, past the 20 s status floor
-wait_dead() { wait_until "$1" 80; }    # 8 s, the 1 s pane tick
 
 mkdir -p "$H/.config/vibe-jump" "$D"
 chmod 700 "$H/.config/vibe-jump" "$D"
@@ -180,6 +179,11 @@ elif op == "general-left":
 elif op == "last-general":
     landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
     print(landed[-1] if landed else "")
+elif op == "timeline":
+    tid = int(sys.argv[3])
+    print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
+                   for r in rows if r.get("ok") and r.get("thread") == tid
+                   and r.get("method") in ("sendMessage", "closeForumTopic")))
 Q_PY
 Q() { python3 -I "$T/q.py" "$T/calls.log" "$@"; }
 hook() { printf '%s\n' "$2" | TMUX_PANE="$1" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
@@ -291,7 +295,9 @@ ck "a second session creates its own topic" wait_for "[ \"\$(Q count createForum
 T2="$(Q created | awk '{print $2}')"
 ck "the second topic is named for its host, start path, and sid8" [ "$(Q last-create-name)" = "vj-test · ~/vjprobe-dead · 51503308" ]
 tmux kill-session -t '=vjprobe-dead'
-ck "a dead pane closes its topic on the next tick" wait_dead "[ \"\$(Q thread-op closeForumTopic $T2)\" = yes ]"
+ck "a dead pane closes its topic after its opening and status" wait_for "[ \"\$(Q thread-op closeForumTopic $T2)\" = yes ]"
+ck "the dead pane's topic holds the opening, the status, the end notice, then the close" \
+  [ "$(Q timeline $T2 | awk '{$1 = "opening"; $2 = "status"; print}')" = "opening status send:13 close" ]
 
 # After the owner deletes a topic, a send can answer 200 and land in General. The stray must be
 # deleted and the message re-sent into the recreated topic after its opening and status.
@@ -330,6 +336,31 @@ ck "the next reply follows the re-sent echo" wait_thread $T4 4
 ck "the reply comes after the re-sent echo" [ "$(Q pos $T4 $(Q sends $T4 | awk '{print $4}'))" = 3 ]
 ck "General stays empty after the reply" [ "$(Q general-left)" = 0 ]
 printf 'ok\n' > "$T/mode"
+
+# `claude -p` ends right after its reply: Stop and SessionEnd land within a second of the first hook.
+# The topic still gets its opening, status, echo, and reply, and only then the close.
+SID5=71503308-0000-4000-8000-000000000005
+SCRATCH5="$H/vjprobe-quick"; mkdir -p "$SCRATCH5"
+tmux new-session -d -s vjprobe-quick -c "$SCRATCH5" "$ROOT/app/Tests/stub-claude.sh"
+wait_for "tmux has-session -t =vjprobe-quick"
+PANE5="$(pane_of vjprobe-quick)"
+Q_CREATES="$(Q count createForumTopic)"
+hook "$PANE5" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID5\",\"transcript_path\":\"$T/t5.jsonl\",\"cwd\":\"$SCRATCH5\",\"source\":\"startup\"}"
+hook "$PANE5" "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$SID5\",\"transcript_path\":\"$T/t5.jsonl\",\"cwd\":\"$SCRATCH5\",\"prompt\":\"QUICK_PROMPT_5R\"}"
+hook "$PANE5" "{\"hook_event_name\":\"Stop\",\"session_id\":\"$SID5\",\"transcript_path\":\"$T/t5.jsonl\",\"cwd\":\"$SCRATCH5\",\"last_assistant_message\":\"PONG-Q\"}"
+hook "$PANE5" "{\"hook_event_name\":\"SessionEnd\",\"session_id\":\"$SID5\",\"transcript_path\":\"$T/t5.jsonl\",\"cwd\":\"$SCRATCH5\",\"reason\":\"other\"}"
+ck "a session that ends right after its reply still creates its topic" wait_for "[ \"\$(Q count createForumTopic)\" -gt $Q_CREATES ]"
+T5="$(Q created | awk '{print $NF}')"
+ck "the quick session's topic closes" wait_for "[ \"\$(Q thread-op closeForumTopic $T5)\" = yes ]"
+sleep 2
+QUICK_BARE="Claude Code
+~/vjprobe-quick"
+QUICK_WANT="send:${#QUICK_BARE} status send:$(make_echo_len QUICK_PROMPT_5R) send:6 send:13 close"
+ck "the quick topic gets the opening, status, echo, reply, end notice, then the close" \
+  [ "$(Q timeline $T5 | awk '{$2 = "status"; print}')" = "$QUICK_WANT" ]
+ck "the quick session's status is pinned" [ -n "$(grep '"method":"pinChatMessage"' "$T/calls.log" | grep "\"message_id\":$(Q sends $T5 | awk '{print $2}')")" ]
+ck "no held message is skipped" [ -z "$(grep -F 'tg message skipped' "$D/bridge.log")" ]
+ck "General stays empty after the quick session" [ "$(Q general-left)" = 0 ]
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1

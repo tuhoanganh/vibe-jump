@@ -324,8 +324,18 @@ struct TopicOpening: Equatable, Sendable {
 }
 
 enum TopicPlan {
+    /// The opening and the pinned status are posted, failed, or not owed, so messages may follow them.
+    static func settled(_ record: TopicRecord, view: TopicView?) -> Bool {
+        let openingOwed = record.opening == .owed && view?.opening != nil
+        let statusOwed = record.statusMessageId == nil && record.statusText == nil && view?.statusText != nil
+        return !openingOwed && !statusOwed
+    }
+
+    /// `owed` holds the sessions with conversation messages not yet answered. A close is a session's last
+    /// op: it waits for the opening, the pinned status and its pin, and every owed message. A closing
+    /// topic still posts its opening and status but edits neither.
     static func diff(views: [SessionKey: TopicView], map: TopicMap, inflight: Set<TopicOpKey>,
-                     iconColor: Int = TelegramTopicStyle.macIconColor) -> [TopicOp] {
+                     owed: Set<SessionKey> = [], iconColor: Int = TelegramTopicStyle.macIconColor) -> [TopicOp] {
         var ops: [TopicOp] = []
         let ordered = views.sorted { ($0.key.host, $0.key.sessionId) < ($1.key.host, $1.key.sessionId) }
         for (key, view) in ordered {
@@ -335,8 +345,11 @@ enum TopicPlan {
                 }
                 continue
             }
-            if record.state.isOpen && !view.state.isOpen {
-                if !inflight.contains(TopicOpKey(kind: .close, topic: key)) {
+            let closing = record.state.isOpen && !view.state.isOpen
+            if closing {
+                if !owed.contains(key), settled(record, view: view),
+                   !inflight.contains(TopicOpKey(kind: .pin, topic: key)),
+                   !inflight.contains(TopicOpKey(kind: .close, topic: key)) {
                     ops.append(.close(key, threadId: record.threadId, state: view.state))
                 }
             } else if !record.state.isOpen && view.state.isOpen {
@@ -347,12 +360,12 @@ enum TopicPlan {
             if record.title != view.title, !inflight.contains(TopicOpKey(kind: .rename, topic: key)) {
                 ops.append(.rename(key, threadId: record.threadId, title: view.title, facts: view.facts))
             }
-            guard record.state.isOpen, view.state.isOpen else { continue }
+            guard record.state.isOpen else { continue }
             if let opening = view.opening, !inflight.contains(TopicOpKey(kind: .opening, topic: key)) {
                 switch record.opening {
                 case .owed?:
                     ops.append(.postOpening(key, threadId: record.threadId, text: opening.text, complete: opening.complete))
-                case .awaitingFill(let messageId)? where opening.complete:
+                case .awaitingFill(let messageId)? where opening.complete && !closing:
                     ops.append(.editOpening(key, messageId: messageId, text: opening.text))
                 default:
                     break
@@ -361,7 +374,9 @@ enum TopicPlan {
             if record.opening != .owed, let statusText = view.statusText,
                record.statusText != statusText, !inflight.contains(TopicOpKey(kind: .status, topic: key)) {
                 if let messageId = record.statusMessageId {
-                    ops.append(.editStatus(key, threadId: record.threadId, messageId: messageId, text: statusText))
+                    if !closing {
+                        ops.append(.editStatus(key, threadId: record.threadId, messageId: messageId, text: statusText))
+                    }
                 } else {
                     ops.append(.postStatus(key, threadId: record.threadId, text: statusText))
                 }
@@ -497,6 +512,8 @@ final class TelegramBridge {
     private var running = false
     /// Conversation messages that arrived before their topic could take them.
     private var pending: [SessionKey: [MessagePost]] = [:]
+    /// Messages handed to the queue and not yet answered, per session. The topic's close waits for them.
+    private var sending: [SessionKey: Int] = [:]
     private var messageSequence = 0
     private var echoes = PromptEchoes()
     private static let pendingCap = 8
@@ -545,10 +562,12 @@ final class TelegramBridge {
 
     func reconcile() {
         guard running, isEnabled() else { return }
-        for op in TopicPlan.diff(views: views(), map: map, inflight: inflight, iconColor: iconColor) {
+        let views = views()
+        let owed = Set(pending.keys).union(sending.keys)
+        for op in TopicPlan.diff(views: views, map: map, inflight: inflight, owed: owed, iconColor: iconColor) {
             dispatch(op)
         }
-        flush()
+        flush(views)
     }
 
     /// Phase 4 records the text it delivers, so the prompt echo it causes is not posted back.
@@ -558,16 +577,22 @@ final class TelegramBridge {
 
     func finish(_ op: TopicOp, _ result: TelegramResult) {
         inflight.remove(op.opKey)
+        if case .postMessage(let key, _, _) = op {
+            let left = (sending[key] ?? 1) - 1
+            sending[key] = left > 0 ? left : nil
+        }
         if case .probeTopic = op {
             probeFinished(op, result)
             return
         }
         if case .pinStatus = op {
             switch result {
-            case .threadGone: forget(op)
+            case .threadGone: return forget(op)
             case .failed: log("tg status pin failed \(sid8(op.key))")
             default: break
             }
+            // A close waits for the pin.
+            reconcile()
             return
         }
         switch result {
@@ -587,8 +612,10 @@ final class TelegramBridge {
             openingFailed(op)
         case .failed where op.kind == .message:
             log("tg message failed \(sid8(op.key))")
+            reconcile()
         default:
-            break
+            // A close waits for every message to be answered, whatever the answer.
+            if op.kind == .message { reconcile() }
         }
     }
 
@@ -653,18 +680,20 @@ final class TelegramBridge {
         return messageSequence
     }
 
-    /// Sends queued conversation messages once their topic can take them: created, opened, and past the
-    /// opening and pinned status, so the topic's first two messages stay the opening and the status.
-    private func flush() {
+    /// Sends queued conversation messages once their topic can take them: created, and past the opening
+    /// and pinned status, so the topic's first two messages stay the opening and the status. A message
+    /// held while the topic is closed follows the reopen it waits for, or, when the topic stays closed, is
+    /// posted there, since a bot admin can post into a closed topic.
+    private func flush(_ views: [SessionKey: TopicView]) {
         for key in pending.keys.sorted(by: { ($0.host, $0.sessionId) < ($1.host, $1.sessionId) }) {
             guard let record = map[key] else { continue }
-            guard record.state.isOpen else {
-                pending.removeValue(forKey: key)
-                log("tg message skipped \(sid8(key)) closed")
+            if record.state.isOpen {
+                guard TopicPlan.settled(record, view: views[key]) else { continue }
+            } else if views[key]?.state.isOpen == true {
                 continue
             }
-            guard record.opening != .owed, record.statusMessageId != nil else { continue }
             let posts = pending.removeValue(forKey: key) ?? []
+            sending[key, default: 0] += posts.count
             for post in posts {
                 dispatch(.postMessage(key, threadId: record.threadId, post: post))
             }
@@ -681,11 +710,9 @@ final class TelegramBridge {
             let name = TopicNaming.name(sessionId: key.sessionId, custom: custom, sessionName: facts.sessionName)
             let shown = facts.path.map { TopicNaming.abbreviate($0, home: home) } ?? ""
             var view = TopicView(title: TopicNaming.title(host: TopicNaming.localHost, path: shown, name: name), state: state, facts: facts)
-            if state.isOpen {
-                view.statusText = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
-                                                   readOnly: TopicStatus.readOnly(live), now: clock())
-                view.opening = TopicOpening(version: live.version, model: live.model, effort: live.effort, path: shown)
-            }
+            view.statusText = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
+                                               readOnly: TopicStatus.readOnly(live), now: clock())
+            view.opening = TopicOpening(version: live.version, model: live.model, effort: live.effort, path: shown)
             views[key] = view
         }
         for key in ended where views[key] == nil {

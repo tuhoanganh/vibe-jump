@@ -36,6 +36,8 @@ extension SelfTest {
         checkTelegramHookPlumbing()
         checkTelegramBridgeMessages()
         checkTelegramMessageRequeue()
+        checkTelegramQuickSession()
+        checkCloseWaits()
 
         let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
         check("conversation: phase changes reach the app log", !appLog.isEmpty)
@@ -441,5 +443,85 @@ extension SelfTest {
             return nil
         }
         check("requeue: the gone message goes out before the one that arrived after it", ordered == [3, 4], "\(ordered)")
+    }
+
+    /// `claude -p` ends right after its reply: the echo, the reply, and SessionEnd all arrive before the topic
+    /// exists. The ops are answered in TelegramOutbox order, leading priority first, so a close planned at
+    /// its lifecycle priority would overtake the status and the messages.
+    private static func checkTelegramQuickSession() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-quick-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "ccf2544e-fb61-4cc9-811d-6f6f217ab16b"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        func apply(_ kind: HookEventKind) {
+            let event = HookEvent(sessionId: sid, cwd: "/tmp/quick", transcriptPath: "/tmp/q.jsonl",
+                                  permissionMode: nil, kind: kind)
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        }
+        apply(.sessionStart(source: "startup"))
+        bridge.handle(.live)
+        bridge.handle(.telegram(.prompt(key, text: "Reply PONG", raw: "Reply PONG")))
+        bridge.handle(.telegram(.finished(key, text: "PONG")))
+        apply(.sessionEnd(reason: "other"))
+        bridge.handle(.live)
+
+        var queue = recorder.take()
+        var sent: [String] = []
+        while sent.count < 20, let next = queue.enumerated().min(by: {
+            ($0.element.queuePriority, $0.offset) < ($1.element.queuePriority, $1.offset)
+        }) {
+            queue.remove(at: next.offset)
+            let op = next.element
+            switch op {
+            case .create: bridge.finish(op, .ok(TelegramReply(threadId: 88)))
+            case .postOpening: bridge.finish(op, .ok(TelegramReply(messageId: 400)))
+            case .postStatus: bridge.finish(op, .ok(TelegramReply(messageId: 401)))
+            default: bridge.finish(op, .ok(TelegramReply()))
+            }
+            if case .postMessage(_, _, let post) = op {
+                sent.append(post.silent ? "echo" : "reply")
+            } else {
+                sent.append(op.kind.rawValue)
+            }
+            queue += recorder.take()
+        }
+        check("quick session: the topic gets the opening, status, echo, reply, and pin before the close",
+              sent == ["create", "opening", "status", "echo", "reply", "pin", "close"], "\(sent)")
+        check("quick session: the topic ends closed", bridge.map[key]?.state == .ended,
+              "\(String(describing: bridge.map[key]))")
+        check("quick session: no held message is skipped", !log.all.contains { $0.contains("skipped") }, "\(log.all)")
+    }
+
+    private static func checkCloseWaits() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "ddf2544e-fb61-4cc9-811d-6f6f217ab16b")
+        let opening = TopicOpening(version: nil, model: nil, effort: nil, path: "/tmp")
+        let ended = TopicView(title: "t", state: .ended, statusText: "ended", opening: opening)
+        func record(opening: OpeningWork?, status: Int?) -> TopicMap {
+            TopicMap(records: [key: TopicRecord(threadId: 9, title: "t", state: .open, updatedAt: Date(),
+                                                statusMessageId: status, statusText: status.map { _ in "done" },
+                                                opening: opening)])
+        }
+        let close = TopicOp.close(key, threadId: 9, state: .ended)
+        let owedOpening = TopicPlan.diff(views: [key: ended], map: record(opening: .owed, status: nil), inflight: [])
+        check("close waits: an owed opening is posted, not the close",
+              owedOpening == [.postOpening(key, threadId: 9, text: opening.text, complete: false)], "\(owedOpening)")
+        let owedStatus = TopicPlan.diff(views: [key: ended], map: record(opening: nil, status: nil), inflight: [])
+        check("close waits: a missing status is posted, not the close",
+              owedStatus == [.postStatus(key, threadId: 9, text: "ended")], "\(owedStatus)")
+        let settled = record(opening: .awaitingFill(messageId: 3), status: 4)
+        check("close waits: an owed message holds the close",
+              TopicPlan.diff(views: [key: ended], map: settled, inflight: [], owed: [key]).isEmpty)
+        check("close waits: a pin in flight holds the close",
+              TopicPlan.diff(views: [key: ended], map: settled, inflight: [TopicOpKey(kind: .pin, topic: key)]).isEmpty)
+        check("close waits: a settled topic closes without editing its status",
+              TopicPlan.diff(views: [key: ended], map: settled, inflight: []) == [close])
     }
 }

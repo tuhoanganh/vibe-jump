@@ -1321,16 +1321,81 @@ def _check_core_messages_wait(tmp: Path) -> None:
     _eq([(m.thread, m.post.parts) for m in messages], [(42, tuple(conversation.echo_parts("early")))])
 
 
+def _sent_in_outbox_order(core, effects, hooks_before_create: list, hooks_after_create: list) -> list[str]:
+    """Plays Telegram the way the Sender does: the queued op with the leading (priority, seq) is
+    sent and confirmed next, so a close queued at its lifecycle tier would overtake a status."""
+    queue = list(effects.ops)
+    for hook in hooks_before_create:
+        queue.extend(core.handle([_batch([hook])], 1000.0).ops)
+    sent: list[str] = []
+    pending_hooks = list(hooks_after_create)
+    while queue:
+        op = min(queue, key=lambda queued: (topics.priority(queued), queue.index(queued)))
+        queue.remove(op)
+        if isinstance(op, model.CreateTopic):
+            result = _accept(op, thread=42)
+        elif isinstance(op, model.PostOpening):
+            result = _accept(op, message_id=499)
+        elif isinstance(op, model.PostStatus):
+            result = _accept(op, message_id=500)
+        else:
+            result = _accept(op)
+        sent.append(type(op).__name__ if not isinstance(op, model.PostMessage) else
+                    ("echo" if op.post.silent else "reply"))
+        queue.extend(core.handle([result], 1000.0).ops)
+        for hook in pending_hooks:
+            queue.extend(core.handle([_batch([hook])], 1000.0).ops)
+        pending_hooks = []
+    return sent
+
+
+def _check_core_end_after_reply(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    turn = [_hook("UserPromptSubmit", SID, pane="%1", prompt="Reply PONG"),
+            _hook("Stop", SID, pane="%1", last_assistant_message="PONG"),
+            _hook("SessionEnd", SID, pane="%1", reason="exit")]
+    want = ["CreateTopic", "PostOpening", "PostStatus", "echo", "reply", "CloseTopic"]
+    for before, after in ((turn, []), ([], turn), (turn[:1], turn[1:])):
+        log = _CaptureLog()
+        core = core_module.Core.start(store.Saved(), log=log)
+        start = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+        _eq(_sent_in_outbox_order(core, start, before, after), want)
+        _eq(core.messages, {})
+        _eq(core.topics[sid].closed, model.CloseReason.ENDED)
+        _eq([name for name in _names(log) if "skipped" in name], [])
+
+
+def _check_close_waits_diff() -> None:
+    sid = model.SessionId(SID)
+    ended = model.TopicView(sid, "t", model.CloseReason.ENDED, "ended", opening=topics.opening(None, None, None, ""))
+    close = model.CloseTopic(sid, 42, model.CloseReason.ENDED)
+    owed_opening = model.TopicRecord(42, "t", opening=model.OpeningOwed())
+    _eq(topics.diff({sid: ended}, {sid: owed_opening}, frozenset()), [model.PostOpening(sid, 42, "Claude Code", False)])
+    no_status = model.TopicRecord(42, "t")
+    _eq(topics.diff({sid: ended}, {sid: no_status}, frozenset()), [model.PostStatus(sid, 42, "ended")])
+    settled = model.TopicRecord(42, "t", 5, "done", opening=model.OpeningAwaitingFill(4))
+    _eq(topics.diff({sid: ended}, {sid: settled}, frozenset(), frozenset({sid})), [])
+    _eq(topics.diff({sid: ended}, {sid: settled}, frozenset()), [close])
+    _eq(topics.diff({sid: ended}, {}, frozenset(), frozenset({sid})), [model.CreateTopic(sid, "t")])
+    _eq(topics.diff({sid: ended}, {}, frozenset()), [])
+
+
 def _check_core_message_closed(tmp: Path) -> None:
     log = _CaptureLog()
     core = core_module.Core.start(store.Saved(), log=log)
     _open_session(core)
-    effects = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    effects = core.handle([_batch([_notify(SID, archive=True)])], 1000.0)
     _accept_all(core, effects, 1000.0)
-    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="late")])], 1000.0)
-    _eq(_messages(effects), [])
-    _eq("tg message skipped 41503308 closed" in _names(log), True)
-    _eq(core.messages, {})
+    effects = core.handle([_batch([_hook("Notification", SID, pane="%1", notification_type="idle_prompt",
+                                         message="waiting")])], 1000.0)
+    _eq([(m.thread, m.post.parts) for m in _messages(effects)], [(42, ("⏳ Waiting for your input",))])
+
+    effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="back")])], 1000.0)
+    reopen = next(op for op in effects.ops if isinstance(op, model.ReopenTopic))
+    _eq(len([m for m in _messages(effects) if m.post.silent]), 0)
+    effects = core.handle([_accept(reopen)], 1000.0)
+    _eq([m.post.parts for m in _messages(effects) if m.post.silent], [tuple(conversation.echo_parts("back"))])
+    _eq([name for name in _names(log) if "skipped" in name], [])
 
 
 def _check_core_message_requeue(tmp: Path) -> None:
@@ -1863,7 +1928,10 @@ def main(argv: list[str]) -> int:
             ("a delivered prompt is not echoed, with a 120 s expiry", lambda: _check_core_echo_skip(tmp)),
             ("the echo is a header and a quoted, escaped prompt", _check_echo_parts),
             ("a message waits for the opening and the pinned status", lambda: _check_core_messages_wait(tmp)),
-            ("a message for a closed topic is skipped", lambda: _check_core_message_closed(tmp)),
+            ("a message for a closed topic posts there, or after its reopen", lambda: _check_core_message_closed(tmp)),
+            ("a session ending right after its reply closes last, after every message",
+             lambda: _check_core_end_after_reply(tmp)),
+            ("a close waits for the opening, the status, and held messages", _check_close_waits_diff),
             ("a gone message is requeued and resent in order", lambda: _check_core_message_requeue(tmp)),
             ("a stale status edit does not probe the replacement topic", lambda: _check_core_stale_status(tmp)),
             ("the Sender deletes a stray General message and logs it", lambda: _check_sender_stray(tmp)),

@@ -218,41 +218,50 @@ def cost(op: TopicOp) -> int:
     return 1
 
 
+def settled(record: TopicRecord) -> bool:
+    """The topic's opening and pinned status are posted or refused, so later messages may follow."""
+    return not isinstance(record.opening, OpeningOwed) and record.status_message_id is not None
+
+
 def diff(views: Mapping[SessionId, TopicView], records: Mapping[SessionId, TopicRecord],
-         inflight: frozenset) -> Sequence[TopicOp]:
+         inflight: frozenset, owed: frozenset = frozenset()) -> Sequence[TopicOp]:
     """Ops that move Telegram from `records` toward `views`. Pure and deterministic.
 
-    Never emits an op whose key is in `inflight`. A view with no record creates one and emits
-    nothing else for that session. A status post or edit is emitted only for an open view, and
-    an edit only when the rendered text changed.
+    Never emits an op whose key is in `inflight`. `owed` holds the sessions with held messages.
+    A view with no record creates one, even a closed view that still owes messages, and emits
+    nothing else for that session. A close is a session's last op: it waits until the opening and
+    the pinned status are settled and nothing is owed. A closing view still posts its opening and
+    status but edits neither; an open view edits the status only when the rendered text changed.
     """
     ops: list[TopicOp] = []
     for session_id in sorted(views):
         view = views[session_id]
         record = records.get(session_id)
         if record is None:
-            if view.closed is None:
+            if view.closed is None or session_id in owed:
                 _append(ops, CreateTopic(session_id, view.title, view.facts), inflight)
             continue
-        if record.closed is None and view.closed is not None:
-            _append(ops, CloseTopic(session_id, record.thread_id, view.closed), inflight)
+        closing = record.closed is None and view.closed is not None
+        if closing:
+            if settled(record) and session_id not in owed:
+                _append(ops, CloseTopic(session_id, record.thread_id, view.closed), inflight)
         elif record.closed is not None and view.closed is None:
             _append(ops, ReopenTopic(session_id, record.thread_id), inflight)
         if record.title != view.title:
             _append(ops, RenameTopic(session_id, record.thread_id, view.title, view.facts), inflight)
-        if view.closed is not None:
+        if view.closed is not None and not closing:
             continue
         if record.closed is None and view.opening is not None:
             if isinstance(record.opening, OpeningOwed):
                 _append(ops, PostOpening(session_id, record.thread_id, view.opening.text,
                                          view.opening.complete), inflight)
-            elif isinstance(record.opening, OpeningAwaitingFill) and view.opening.complete:
+            elif isinstance(record.opening, OpeningAwaitingFill) and view.opening.complete and not closing:
                 _append(ops, EditOpening(session_id, record.thread_id, record.opening.message_id,
                                          view.opening.text), inflight)
         if not isinstance(record.opening, OpeningOwed):
             if record.status_message_id is None:
                 _append(ops, PostStatus(session_id, record.thread_id, view.status_text), inflight)
-            elif record.status_text != view.status_text:
+            elif record.status_text != view.status_text and not closing:
                 _append(ops, EditStatus(session_id, record.thread_id, record.status_message_id,
                                         view.status_text), inflight)
     return ops
