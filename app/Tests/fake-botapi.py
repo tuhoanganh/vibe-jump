@@ -291,8 +291,11 @@ class Handler(BaseHTTPRequestHandler):
             entry["icon_color"] = params["icon_color"]
         if method == "getUpdates":
             entry["offset"] = params.get("offset")
-        if method in ("pinChatMessage", "editMessageText", "deleteMessage") and "message_id" in params:
+        if method in ("pinChatMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage") and "message_id" in params:
             entry["message_id"] = params["message_id"]
+        markup = params.get("reply_markup")
+        if isinstance(markup, dict):
+            entry["buttons"] = [b.get("callback_data") for row in markup.get("inline_keyboard") or [] for b in row]
         if method == "createForumTopic" and isinstance(result, dict):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")
         if method == "setMyProfilePhoto":

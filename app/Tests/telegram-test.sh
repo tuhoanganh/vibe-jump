@@ -331,6 +331,16 @@ elif op == "timeline":
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
                    for r in rows if r.get("ok") and r.get("thread") == tid
                    and r.get("method") in ("sendMessage", "closeForumTopic")))
+elif op == "ask":
+    posts = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok") and r.get("buttons")]
+    print("%s %s" % (posts[-1].get("message_id"), posts[-1]["buttons"][int(sys.argv[3])]) if posts else "")
+elif op == "ask-close":
+    found = [r for r in rows if r.get("method") == "editMessageText" and r.get("ok")
+             and r.get("message_id") == int(sys.argv[3]) and "buttons" in r]
+    print("%s %s" % (found[-1].get("text_len"), len(found[-1]["buttons"])) if found else "")
+elif op == "callback-len":
+    found = [r for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok")]
+    print(found[-1].get("text_len") if found else "")
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -877,6 +887,86 @@ kill $SERVE_PID 2>/dev/null
 wait $SERVE_PID 2>/dev/null
 SERVE_PID=0
 
+SUPPORT_ASK="$T/support-ask"
+LOG_ASK="$T/ask.log"
+SERVE_ASK="$T/ask.out"
+CTL_ASK="$T/ctl-ask"
+mkdir -p "$SUPPORT_ASK"
+mkfifo "$CTL_ASK"
+defaults write $DOMAIN telegram.allowedUserIds -string "263847120"
+print -r -- '[]' > "$T/ask-updates.json"
+start_stub "$T/ask-updates.json" 0.2 || { print "FAIL stub did not start"; exit 1; }
+ask_serve() {
+  rm -f "$SUPPORT_ASK/hook.curlrc"
+  VIBE_JUMP_SUPPORT_DIR="$SUPPORT_ASK" VIBE_JUMP_TG_API="http://127.0.0.1:$PORT" VIBE_JUMP_LOG="$LOG_ASK" \
+    VIBE_JUMP_TG_STATUS_FLOOR=0 \
+    "$BIN" --telegram-serve < "$CTL_ASK" >> "$SERVE_ASK" 2>&1 &
+  SERVE_PID=$!
+  exec 8> "$CTL_ASK"
+  CTL_OPEN=1
+  print -r -- "$TOKEN" >&8
+  local i
+  for (( i=0; i<240; i++ )); do [[ -f "$SUPPORT_ASK/hook.curlrc" ]] && return 0; sleep 0.05; done
+  return 1
+}
+ask_stop() {
+  exec 8>&-
+  CTL_OPEN=0
+  kill $SERVE_PID 2>/dev/null
+  wait $SERVE_PID 2>/dev/null
+  SERVE_PID=0
+}
+ask_hook() {
+  python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["body"],sys.stdout)' "$1" \
+    | curl -sS -K "$HOOK_DIR/hook.curlrc" --data-binary @- > "$2" 2>/dev/null
+}
+until_exit() { local i; for (( i=0; i<240; i++ )); do kill -0 $1 2>/dev/null || return 0; sleep 0.05; done; return 1 }
+until_ask() {
+  local not=$1 i got
+  for (( i=0; i<240; i++ )); do got=$(Q ask 1); [[ -n $got && ${got%% *} != $not ]] && { print -r -- "$got"; return 0 }; sleep 0.05; done
+  return 1
+}
+
+ask_serve && pass "the ask instance starts its hook server" || fail "the ask instance starts its hook server"
+HOOK_DIR="$SUPPORT_ASK"
+session_start startup
+post_sample "$ROOT/app/Tests/hook-samples/local-001-UserPromptSubmit.json"
+until_q 1 count createForumTopic ok
+ASK_THREAD=$(Q last-thread)
+until_q yes order $ASK_THREAD || fail "the ask topic settles before its first ask"
+ask_hook "$ROOT/app/Tests/hook-samples/local-003-PermissionRequest.json" "$T/ask-reply1.json" &
+ASK_CURL=$!
+ASK1=$(until_ask 0)
+ASK_MID=${ASK1%% *}
+ASK_DATA=${ASK1#* }
+same "a held permission posts its message with buttons into the session's topic" "$(Q thread-of ${ASK_MID:-0})" "$ASK_THREAD"
+[[ $ASK_DATA =~ '^ask:[0-9a-f]{16}:1$' ]] && pass "the Allow Once button carries ask:<token>:1" || fail "the Allow Once button carries ask:<token>:1" "$ASK_DATA"
+print -r -- "[{\"update_id\":920001,\"callback_query\":{\"id\":\"cbq-ask\",\"from\":{\"id\":263847120},\"data\":\"$ASK_DATA\",\"message\":{\"message_id\":${ASK_MID:-0},\"chat\":{\"id\":-1005617049053}}}}]" > "$T/ask-updates.json"
+until_exit $ASK_CURL && pass "a Telegram press releases the held hook" || fail "a Telegram press releases the held hook"
+has "the hook prints the Allow Once decision" "$T/ask-reply1.json" '"behavior":"allow"'
+hasnt "Allow Once keeps no rule" "$T/ask-reply1.json" 'updatedPermissions'
+until_q 10 callback-len && pass "the press is answered with its label" || fail "the press is answered with its label" "$(Q callback-len)"
+for (( i=0; i<240; i++ )); do [[ -n "$(Q ask-close ${ASK_MID:-0})" ]] && break; sleep 0.05; done
+same "the answered message loses its buttons" "$(Q ask-close ${ASK_MID:-0} | cut -d' ' -f2)" "0"
+has "the press is logged by session and answer only" "$LOG_ASK" "tg ask press ${SID:0:8} allowOnce"
+
+print -r -- '[]' > "$T/ask-updates.json"
+ask_hook "$ROOT/app/Tests/hook-samples/local-008-PermissionRequest.json" "$T/ask-reply2.json" &
+ASK_CURL2=$!
+ASK2=$(until_ask ${ASK_MID:-0})
+ASK_MID2=${ASK2%% *}
+wait_for "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" && pass "a pending ask's message id is persisted" || fail "a pending ask's message id is persisted"
+ask_stop
+until_exit $ASK_CURL2
+ask_serve || fail "the ask instance restarts"
+until_q "23 0" ask-close ${ASK_MID2:-0} && pass "a restart edits the leftover ask to expired (app restarted) and removes its buttons" \
+  || fail "a restart edits the leftover ask to expired (app restarted) and removes its buttons" "$(Q ask-close ${ASK_MID2:-0})"
+wait_for "tg ask expire ${SID:0:8} message=${ASK_MID2:-0}" "$LOG_ASK" && pass "the expiry is logged by message id" || fail "the expiry is logged by message id"
+for (( i=0; i<240; i++ )); do grep -q "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" || break; sleep 0.05; done
+hasnt "the expired ref leaves the pending file" "$SUPPORT_ASK/telegram-pending.json" "\"messageId\":${ASK_MID2:-0}"
+hasnt "the ask log holds no command text" "$LOG_ASK" "rtk pwd"
+ask_stop
+
 SUPPORT_CHECK="$T/support-check"
 mkdir -p "$SUPPORT_CHECK"
 tg_check() {
@@ -901,7 +991,7 @@ same "a connected check calls getMe, getChat, getChatMember" "$(grep -o '"method
 
 if grep -rq -- "$TOKEN" "$LOG" "$SUPPORT" "$STUBLOG" "$T"/run1.out "$T"/run2.out "$T"/run3.out "$LOG2" "$SUPPORT2" "$SERVE_LOG" "$SERVE2_LOG" "$LOG3" "$SUPPORT3" "$SERVE3_LOG" \
      "$LOG_PIN" "$SUPPORT_PIN" "$T"/pin1.out "$T"/pin2.out "$LOG_BAD" "$SUPPORT_BAD" "$T"/bad1.out \
-     "$LOG_CONV" "$SUPPORT_CONV" "$SERVE_CONV" 2>/dev/null; then
+     "$LOG_CONV" "$SUPPORT_CONV" "$SERVE_CONV" "$LOG_ASK" "$SUPPORT_ASK" "$SERVE_ASK" 2>/dev/null; then
   fail "the token is absent from the logs and the support folder"
 else
   pass "the token is absent from the logs and the support folder"

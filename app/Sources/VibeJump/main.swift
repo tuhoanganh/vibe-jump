@@ -89,7 +89,7 @@ if CommandLine.arguments.contains("--telegram-serve") {
             config: config, tunnels: TunnelTokens(),
             handler: { request in
                 await MainActor.run { store.apply(request) }
-                return .empty
+                return await store.reply(to: request)
             },
             statusline: { post in
                 await MainActor.run { store.applyStatusline(post) }
