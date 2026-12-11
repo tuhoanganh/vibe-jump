@@ -96,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // A test build with its own support dir runs beside the installed app, so it must not take that app's hotkeys.
         if Self.supportDirOverride == nil { hotkey.start() }
         store.theme = PanelTheme(defaults: defaults)
+        // The list is seeded once, from Vibe Island, before anything reads it. A test instance has
+        // its own support dir and must not read the real preference.
+        RemoteHosts.importIfNeeded(store: RemoteHostStore(), source: Self.supportDirOverride == nil ? SystemVibeIslandSource() : nil)
         store.start()
         routerPoller.start()
         let migrated = AttentionPolicy.migrateLegacy(in: defaults)

@@ -127,6 +127,7 @@ enum SelfTest {
         await checkCompaction(engine)
         await checkTheme(engine)
         await checkSettings()
+        checkRemoteHosts()
         await checkEditMenu()
         await checkNaming(engine)
         await checkHotkeys(engine)
@@ -168,6 +169,123 @@ extension SelfTest {
               foreignHome(env: ["HOME": real], realHome: real) == nil && foreignHome(env: ["HOME": real + "/"], realHome: real) == nil
                 && foreignHome(env: ["HOME": link], realHome: real) == nil)
         check("a sandbox HOME is foreign, so the UI refuses to start", foreignHome(env: ["HOME": real + "/sandbox"], realHome: real) == real + "/sandbox")
+    }
+
+    static func checkRemoteHosts() {
+        let record = { (user: String, host: String, deployed: Bool) -> [String: Any] in
+            ["id": "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "host": host, "user": user,
+             "sshOptions": "-p 2222 -i ~/.ssh/id_ed25519", "deployed": deployed, "autoConnect": true,
+             "remoteForwardPort": 40000, "remoteClaudeUsageRelayEnabled": true, "lastDeployedAt": 1733700000,
+             "deployedHookVersion": "1.12.0", "deployedRemoteAgentVersion": "1.0.0", "deployedAppBuild": "42"]
+        }
+        let json = { (records: [[String: Any]]) -> String in
+            (try? JSONSerialization.data(withJSONObject: records)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        }
+        guard case .success(let expected) = RemoteHost.validated(user: "juniper", host: "192.0.2.10",
+                                                                  sshOptions: "-p 2222 -i ~/.ssh/id_ed25519", connect: true) else {
+            check("the 12-field fixture host validates", false)
+            return
+        }
+        let fixture = json([record("juniper", "192.0.2.10", true)])
+        let encoded = Data(fixture.utf8).base64EncodedString()
+        for (label, pref) in [("base64", encoded), ("raw JSON", fixture)] {
+            let result = VibeIslandImport.hosts(pref: pref, tunnelTargets: [])
+            check("the import decodes \(label) into one host with its options and connect",
+                  result.hosts == [expected] && result.skipped == 0, "\(result.hosts) skipped \(result.skipped)")
+        }
+
+        let skipped = VibeIslandImport.hosts(pref: json([record("juniper", "192.0.2.10", false),
+                                                          record("bad user", "192.0.2.10", true),
+                                                          record("juniper", "2001:db8::1", true)]), tunnelTargets: [])
+        check("the import skips a not-deployed entry, a bad user, and an IPv6 host",
+              skipped.hosts.isEmpty && skipped.skipped == 3, "\(skipped.hosts.map(\.key)) skipped \(skipped.skipped)")
+
+        let tunnel = VibeIslandImport.hosts(pref: fixture, tunnelTargets: ["juniper@192.0.2.10", "tunnel@203.0.113.5"])
+        check("the import adds a tunnel target once, with empty options and connect",
+              tunnel.hosts.map(\.key) == ["juniper@192.0.2.10", "tunnel@203.0.113.5"]
+                  && tunnel.hosts.last?.sshOptions == "" && tunnel.hosts.last?.connect == true,
+              "\(tunnel.hosts.map(\.key))")
+
+        check("the ssh option allowlist drops an injection and keeps the engine's tokens",
+              SSHOptions.sanitized("-p 2222 -o ProxyCommand=curl -i ~/.ssh/id -4 --evil -o LocalCommand=sh") == "-p 2222 -i ~/.ssh/id -4",
+              SSHOptions.sanitized("-p 2222 -o ProxyCommand=curl -i ~/.ssh/id -4 --evil -o LocalCommand=sh"))
+
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vj-selftest-remotes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RemoteHostStore(url: directory.appendingPathComponent("remotes.json"))
+        guard case .success(let second) = RemoteHost.validated(user: "tunnel", host: "203.0.113.5") else { return }
+        check("a fresh store has no file", !store.exists)
+        do {
+            try store.save([expected, second])
+            check("the store round-trips validated hosts", try store.load() == [expected, second])
+            let mode = (try? FileManager.default.attributesOfItem(atPath: store.url.path))?[.posixPermissions] as? NSNumber
+            check("remotes.json saves at 0600", mode?.intValue == 0o600, "mode \(String(mode?.intValue ?? 0, radix: 8))")
+        } catch {
+            check("the store saves and loads", false, "\(error)")
+        }
+        var refused: String?
+        do { try store.save([expected, expected]) } catch RemoteHostStoreError.duplicateKey(let key) { refused = key } catch {}
+        check("the store refuses a duplicate key", refused == expected.key)
+
+        let absent = RemoteHostStore(url: directory.appendingPathComponent("absent/remotes.json"))
+        let source = CountingVibeIslandSource(preference: encoded, tunnelTargets: ["tunnel@203.0.113.5"])
+        let log = directory.appendingPathComponent("import.log")
+        setenv("VIBE_JUMP_LOG", log.path, 1)
+        let imported = RemoteHosts.importIfNeeded(store: absent, source: source)
+        unsetenv("VIBE_JUMP_LOG")
+        let logged = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        check("the launch import runs when remotes.json is absent",
+              imported?.hosts.count == 2 && source.calls == 1 && absent.exists)
+        check("the launch logs the counts and no host name",
+              logged.contains("remotes import vibe-island hosts=2 skipped=0") && !logged.contains("192.0.2.10"), logged)
+
+        let presentSource = CountingVibeIslandSource(preference: encoded, tunnelTargets: [])
+        let again = RemoteHosts.importIfNeeded(store: absent, source: presentSource)
+        check("the launch never reads Vibe Island when remotes.json exists",
+              again == nil && presentSource.calls == 0)
+
+        let emptyURL = directory.appendingPathComponent("empty/remotes.json")
+        try? FileManager.default.createDirectory(at: emptyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: emptyURL.path, contents: Data())
+        let emptySource = CountingVibeIslandSource(preference: encoded, tunnelTargets: [])
+        let emptyResult = RemoteHosts.importIfNeeded(store: RemoteHostStore(url: emptyURL), source: emptySource)
+        check("an empty remotes.json stops the import and is left alone",
+              emptyResult == nil && emptySource.calls == 0 && (try? Data(contentsOf: emptyURL)) == Data())
+
+        let emptyStore = RemoteHostStore(url: directory.appendingPathComponent("empty-list/remotes.json"))
+        let wrote = RemoteHosts.importIfNeeded(store: emptyStore, source: CountingVibeIslandSource())
+        check("the launch writes even an empty list, so the import runs once",
+              wrote?.hosts.isEmpty == true && emptyStore.exists && (try? emptyStore.load())?.isEmpty == true)
+
+        let real = RemoteHosts.location(supportDirOverride: nil)
+        let realExists = FileManager.default.fileExists(atPath: real.path)
+        let realBefore = FileManager.default.contents(atPath: real.path)
+        _ = RemoteHosts.importIfNeeded(store: RemoteHostStore(url: directory.appendingPathComponent("untouched/remotes.json")),
+                                       source: CountingVibeIslandSource(preference: encoded))
+        check("a test instance leaves the real remotes.json untouched",
+              FileManager.default.fileExists(atPath: real.path) == realExists
+                  && FileManager.default.contents(atPath: real.path) == realBefore)
+
+        check("a test instance stores remotes.json in its support dir",
+              RemoteHosts.location(supportDirOverride: "/tmp/support").path == "/tmp/support/remotes.json")
+        check("the real instance stores remotes.json under ~/.config/vibe-jump",
+              RemoteHosts.location(supportDirOverride: nil).path == NSString(string: "~/.config/vibe-jump/remotes.json").expandingTildeInPath)
+        check("the engine child environment points VIBE_JUMP_REMOTES at the list",
+              Engine.childEnvironment()["VIBE_JUMP_REMOTES"] == RemoteHosts.location.path)
+    }
+}
+
+private final class CountingVibeIslandSource: VibeIslandSource {
+    private(set) var calls = 0
+    private let value: VibeIslandSnapshot
+
+    init(preference: String? = nil, tunnelTargets: [String] = []) {
+        value = VibeIslandSnapshot(preference: preference, tunnelTargets: tunnelTargets)
+    }
+
+    func snapshot() -> VibeIslandSnapshot {
+        calls += 1
+        return value
     }
 }
 

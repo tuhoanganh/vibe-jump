@@ -237,10 +237,11 @@ struct Engine {
         return process
     }
 
-    private static func childEnvironment() -> [String: String] {
+    static func childEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["PATH"] = env["PATH"].map { "\($0):\(extra)" } ?? extra
+        env["VIBE_JUMP_REMOTES"] = RemoteHosts.location.path
         return env
     }
 
