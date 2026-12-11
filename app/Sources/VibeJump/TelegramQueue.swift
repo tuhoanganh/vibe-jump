@@ -20,8 +20,9 @@ struct TelegramOp: Sendable {
     let sid8: String?
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
     let dedupe: Bool
-    /// A write to the chat keeps the 1 s gap. A callback answer writes nothing there, so it goes inside the gap
-    /// and the client stops the pressed button's spinner without waiting a gap behind the press's edit.
+    /// A write to the chat keeps the 1 s gap and spends the 20-per-61 s window. A callback answer writes nothing
+    /// there, so it skips the gap, the window, and a held tier: the client stops the pressed button's spinner
+    /// without waiting behind the press's edit or a full window. The VM bridge's `topics.paced` is the same rule.
     let paced: Bool
     let onResult: @Sendable (TelegramResult) -> Void
 
@@ -104,10 +105,11 @@ struct TelegramOutbox {
         // The gap holds every paced op alike, so it holds no tier.
         var heldTiers: Set<TelegramPriority> = []
         for entry in pending.values.sorted(by: { ($0.op.priority, $0.seq) < ($1.op.priority, $1.seq) }) {
-            if heldTiers.contains(entry.op.priority) { continue }
+            if entry.op.paced, heldTiers.contains(entry.op.priority) { continue }
             if entry.notBefore > now {
                 blockedUntil = earlier(blockedUntil, entry.notBefore)
-                heldTiers.insert(entry.op.priority)
+                // A callback answer orders nothing, so its backoff holds nothing.
+                if entry.op.paced { heldTiers.insert(entry.op.priority) }
                 continue
             }
             if entry.op.paced, let gapEnds, gapEnds > now {
@@ -120,7 +122,7 @@ struct TelegramOutbox {
                 continue
             }
             let cap = entry.op.priority == .ask ? Self.budget : Self.budget - Self.askReserve
-            if sent.count + entry.op.calls.count > cap {
+            if entry.op.paced, sent.count + entry.op.calls.count > cap {
                 let needed = sent.count + entry.op.calls.count - cap
                 if sent.count >= needed, needed > 0 {
                     blockedUntil = earlier(blockedUntil, sent[needed - 1].addingTimeInterval(Self.window))
@@ -141,8 +143,10 @@ struct TelegramOutbox {
     }
 
     mutating func recordCall(now: Date, statusTopic: Int?, paced: Bool) {
-        sent.append(now)
-        if paced { lastCall = now }
+        if paced {
+            sent.append(now)
+            lastCall = now
+        }
         if let statusTopic { statusSent[statusTopic] = now }
     }
 
