@@ -87,7 +87,7 @@ install_local_files() {
   mkdir -p "$HOME/.vibe-island/integrations"
   cp iterm2.json "$HOME/.vibe-island/integrations/iterm2.json"
   mkdir -p "$HOME/.config/vibe-jump" "$HOME/.local/share/vibe-jump/app"
-  # optional manual host list (hosts are normally discovered from Vibe Island itself)
+  # optional manual host list; VibeJump's Remote Machines settings own the main list
   [ -e "$HOME/.config/vibe-jump/hosts" ] || cp hosts.example "$HOME/.config/vibe-jump/hosts"
   install -m 644 remote-setup.sh "$HOME/.local/share/vibe-jump/remote-setup.sh"
   rm -rf "$HOME/.local/share/vibe-jump/app/Bridge"
@@ -97,7 +97,14 @@ install_local_files() {
   echo "installed ~/.local/share/vibe-jump/remote-setup.sh (v$(grep -m1 '^VJ_VERSION=' remote-setup.sh | cut -d= -f2))"
 }
 
-# app/Tests/install-test.sh sources this file for install_local_files.
+# A first install runs before the app has launched, so remotes.json may not exist yet. Say where
+# the hosts will come from instead of letting the sync quietly find none.
+remote_sync_note() {   # <home>
+  [ -e "$1/.config/vibe-jump/remotes.json" ] || \
+    echo "no remotes.json yet; remote hosts appear after VibeJump launches (its first launch imports them once)."
+}
+
+# app/Tests/install-test.sh sources this file for install_local_files and remote_sync_note.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 if build_native_app; then
@@ -109,6 +116,8 @@ fi
 
 install_local_files
 
+remote_sync_note "$HOME"
+
 # push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
 LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
 if [ -r "$LOG" ]; then before=$(wc -l < "$LOG"); else before=0; fi
@@ -119,5 +128,5 @@ if [ -r "$LOG" ]; then tail -n +"$((before + 1))" "$LOG" | grep -E 'sync' || ech
 else echo "  check $LOG"; fi
 
 echo
-echo "Done. Hosts are discovered from Vibe Island; no per-VM install is needed."
+echo "Done. Remote hosts come from VibeJump's Remote Machines settings; no per-VM install is needed."
 echo "Restart Vibe Island so it loads ~/.vibe-island/integrations/iterm2.json"

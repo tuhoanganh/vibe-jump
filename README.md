@@ -19,11 +19,10 @@ integration (`iterm2.json`), then runs `vibe-jump --sync --force` to set up ever
 
 In order, deduplicated by `user@host`:
 
-1. Vibe Island's deployed SSH hosts (its preferences), including their `sshOptions` (`-p`, `-i`, `-J`, `-o ...`; allowlisted only).
-2. `~/.vibe-island/ssh/tunnels/*.json` (`sshTarget`).
-3. Optional `~/.config/vibe-jump/hosts` (one `user@host` or ssh alias per line) for hosts not deployed in Vibe Island.
+1. `~/.config/vibe-jump/remotes.json`, written by VibeJump's Remote Machines settings, including each host's `sshOptions` (`-p`, `-i`, `-J`, `-o ...`; allowlisted only). A host with `connect` false is listed but not contacted.
+2. Optional `~/.config/vibe-jump/hosts` (one `user@host` or ssh alias per line) for hosts not in the list.
 
-`vibe-jump --hosts` prints the resolved list with options.
+`vibe-jump --hosts` prints the resolved list with options, and `connect=no` for a disconnected host.
 
 ## What gets changed on a VM
 

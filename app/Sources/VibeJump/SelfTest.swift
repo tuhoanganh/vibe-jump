@@ -30,6 +30,16 @@ enum SelfTest {
             check("working status decoded", snapshot.sessions.first?.status == .working)
             check("activity is a Date from seconds", abs(snapshot.sessions[0].activity.timeIntervalSinceNow) < 5)
             check("shortAge formats", shortAge(since: snapshot.sessions[1].activity) == "2h" && shortAge(since: snapshot.sessions[2].activity) == "2d")
+            check("host setupVersion and remoteSetupVersion decoded",
+                  snapshot.hosts.first?.setupVersion == 11 && snapshot.hosts[1].setupVersion == 10 && snapshot.remoteSetupVersion == 11)
+            let sparse = Data(#"{"version":1,"generatedAt":1,"hosts":[{"key":"a@b","label":"b","source":"remotes","reachable":true}],"sessions":[]}"#.utf8)
+            let old = try? JSONDecoder().decode(Snapshot.self, from: sparse)
+            check("a snapshot without the new fields defaults connect and leaves the versions nil",
+                  old?.hosts.first?.connect == true && old?.hosts.first?.setupVersion == nil && old?.remoteSetupVersion == nil)
+            let off = Data(#"{"version":1,"generatedAt":1,"hosts":[{"key":"a@b","label":"b","source":"remotes","reachable":true,"connect":false,"setupVersion":9}],"sessions":[]}"#.utf8)
+            let disconnected = try? JSONDecoder().decode(Snapshot.self, from: off)
+            check("a host decodes connect false and its setupVersion",
+                  disconnected?.hosts.first?.connect == false && disconnected?.hosts.first?.setupVersion == 9)
 
             let cards = snapshot.sessions.map { SessionCard(row: .polled($0, live: nil), hostLabels: [:]) }
             let cases: [(String, [String])] = [

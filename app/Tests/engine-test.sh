@@ -234,6 +234,55 @@ case "$1" in
 esac
 FAKE_TMUX
 chmod +x $T/bin/tmux
+
+# --hosts and --list --json read the app's list at $HOME/.config/vibe-jump/remotes.json.
+print 'VJ_VERSION=11
+[ "$1" = "--uninstall" ] && exit 0' > $T/setup11.sh
+RH=$T/remhome; mkdir -p "$RH/.config/vibe-jump" "$T/nohome"
+cat > "$RH/.config/vibe-jump/remotes.json" <<'JSON'
+{"hosts":[
+ {"user":"user","host":"192.0.2.10","sshOptions":"-p 2222 -i ~/.ssh/id_ed25519 -o ProxyCommand=evil","connect":true},
+ {"user":"off","host":"192.0.2.9","sshOptions":"","connect":false}
+]}
+JSON
+mkdir -p "$T/vm/user@192.0.2.10/.config/vibe-jump"
+print 11 > "$T/vm/user@192.0.2.10/.config/vibe-jump/version"
+hosts_out="$(HOME=$RH VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "--hosts resolves a remotes host with its ssh options" eval '[[ "$hosts_out" == *"user@192.0.2.10  opts: -p 2222 -i $RH/.ssh/id_ed25519  [remotes]"* ]]'
+check "--hosts marks a disconnected remotes host" eval '[[ "$hosts_out" == *"off@192.0.2.9  opts: (none)  [remotes]  connect=no"* ]]'
+check "--hosts drops an ssh option outside the allowlist" eval '[[ "$hosts_out" != *ProxyCommand* ]]'
+file_out="$(HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "--hosts prints [file] for a hosts-file entry" eval '[[ "$file_out" == *"user@192.0.2.10  opts: (none)  [file]"* ]]'
+check "an absent remotes.json says hosts appear after launch" grep -q "no app hosts until VibeJump launches" $T/vj.log
+: > $T/ssh.log
+list_out="$(HOME=$RH VJ_T=$T PATH="$T/bin:$PATH" VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --list --json 2>/dev/null)"
+jhost() { print -r -- "$1" | "$PYREAL" -I -c 'import json,sys
+print(next(x.get(sys.argv[2]) for x in json.load(sys.stdin)["hosts"] if x["key"] == sys.argv[1]))' "$2" "$3"; }
+jroot() { print -r -- "$1" | "$PYREAL" -I -c 'import json,sys; print(json.load(sys.stdin).get("remoteSetupVersion"))'; }
+check "the poll lists a disconnected host with connect false" [ "$(jhost "$list_out" off@192.0.2.9 connect)" = False ]
+check "the poll lists a connected host with connect true" [ "$(jhost "$list_out" user@192.0.2.10 connect)" = True ]
+check "the poll reads setupVersion from the host" [ "$(jhost "$list_out" user@192.0.2.10 setupVersion)" = 11 ]
+check "the poll carries the root remoteSetupVersion" [ "$(jroot "$list_out")" = 11 ]
+check "a disconnected host gets no ssh" [ -z "$(grep -F ' off@192.0.2.9 ' $T/ssh.log)" ]
+check "a connected host is polled" [ "$(grep -c -F ' user@192.0.2.10 ' $T/ssh.log)" -ge 1 ]
+printf '{"hosts":[{"user":"ov","host":"192.0.2.77","connect":true}]}' > $T/override.json
+ov_out="$(VIBE_JUMP_REMOTES=$T/override.json HOME=$RH VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "VIBE_JUMP_REMOTES overrides the path" eval '[[ "$ov_out" == *ov@192.0.2.77* && "$ov_out" != *user@192.0.2.10* ]]'
+island_b64="$(print -rn -- '[{"host":"192.0.2.50","user":"island","sshOptions":"","deployed":true,"autoConnect":true}]' | base64 | tr -d '\r\n')"
+printf '#!/bin/sh\necho "$*" >> "$VJ_T/defaults.log"\necho %s\n' "'$island_b64'" > $T/bin/defaults
+chmod +x $T/bin/defaults; : > $T/defaults.log
+island_out="$(HOME=$RH VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "a fake defaults that returns a Vibe Island host adds nothing" eval '[[ "$island_out" != *island@192.0.2.50* && ! -s $T/defaults.log ]]'
+printf 'not json' > $T/bad-remotes.json
+bad_out="$(VIBE_JUMP_REMOTES=$T/bad-remotes.json HOME=$T/nohome VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "a malformed remotes.json yields no hosts" [ "$bad_out" = "(no hosts)" ]
+check "a malformed remotes.json is reported" grep -q "remotes.json is malformed" $T/vj.log
+printf '{"hosts":[]}' > $T/empty-remotes.json
+empty_out="$(VIBE_JUMP_REMOTES=$T/empty-remotes.json HOME=$T/nohome VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
+check "an empty remotes.json yields no hosts" [ "$empty_out" = "(no hosts)" ]
+print '#!/bin/sh
+exit 1' > $T/bin/defaults; chmod +x $T/bin/defaults
+
 RULE=────────────────────────────────────────────────────────────
 CMD='python3 -c "print(4201)"'
 BASH_DIALOG="❯ Run this exact Bash command: $CMD

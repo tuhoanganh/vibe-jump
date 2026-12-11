@@ -483,7 +483,7 @@ final class SessionStore: ObservableObject {
 
     var groups: [HostGroup] {
         HostGroup.build(
-            hosts: snapshot?.hosts ?? [],
+            hosts: snapshot?.hosts.filter(\.connect) ?? [],
             cards: orderedCards,
             includeEmpty: ListScope.isBlank(query) && !focusActive,
             tunnels: tunnels,
@@ -596,7 +596,7 @@ final class SessionStore: ObservableObject {
         Compaction.isCompact(card, now: now, selected: selection == card.id, expanded: expanded.contains(card.id))
     }
 
-    var reachableHosts: [HostInfo] { snapshot?.hosts.filter(\.reachable) ?? [] }
+    var reachableHosts: [HostInfo] { snapshot?.hosts.filter { $0.reachable && $0.connect } ?? [] }
 
     var selectedCard: SessionCard? {
         guard let selection else { return nil }

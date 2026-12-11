@@ -48,24 +48,37 @@ wait_for() { local i; for (( i=0; i<300; i++ )); do eval "$1" && return 0; sleep
 newhome() {
   REPLY="$T/home${#homes}"; homes+=$REPLY
   mkdir -p $REPLY/.local/bin $REPLY/.local/share/vibe-jump $REPLY/.config/vibe-jump $REPLY/Library/Caches/vibe-jump \
-    $REPLY/Library/Logs $REPLY/Library/Preferences $REPLY/.ssh $REPLY/.vibe-island/integrations $REPLY/.vibe-island/ssh/tunnels
+    $REPLY/Library/Logs $REPLY/Library/Preferences $REPLY/.ssh $REPLY/.vibe-island/integrations
   cat > $REPLY/.local/bin/vibe-jump <<'STUB'
 #!/bin/sh
-# Stub engine for uninstall-test.sh: records its arguments and reports two hosts for --uninstall-remote.
+# Stub engine for uninstall-test.sh: records its arguments, then reports the hosts in remotes.json
+# for --uninstall-remote. dev@192.0.2.11 fails unreachable when $STUB_FAIL exists.
 printf '%s|%s\n' "$*" "${VIBE_JUMP_SETUP:-}" >> "$STUB_LOG"
 [ "$1" = --uninstall-remote ] || exit 0
-echo "user@192.0.2.10 ok hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed"
-if [ -e "$STUB_FAIL" ]; then
-  echo "dev@192.0.2.11 failed unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out"
-  exit 1
-fi
-echo "dev@192.0.2.11 ok hooks=unchanged statusline=unchanged rc=unchanged dir=absent"
+python3 - "$HOME/.config/vibe-jump/remotes.json" "$STUB_FAIL" <<'PY'
+import json, os, sys
+try:
+    hosts = json.load(open(sys.argv[1])).get("hosts", [])
+except Exception:
+    hosts = []
+fail = os.path.exists(sys.argv[2])
+for h in hosts:
+    key = "%s@%s" % (h.get("user"), h.get("host"))
+    if key == "dev@192.0.2.11" and fail:
+        print("dev@192.0.2.11 failed unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out")
+    elif key == "dev@192.0.2.11":
+        print("dev@192.0.2.11 ok hooks=unchanged statusline=unchanged rc=unchanged dir=absent")
+    elif key == "user@192.0.2.10":
+        print("user@192.0.2.10 ok hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed")
+sys.exit(1 if fail else 0)
+PY
 STUB
   chmod 755 $REPLY/.local/bin/vibe-jump
   cp $ROOT/remote-setup.sh $REPLY/.local/share/vibe-jump/
   cp $ROOT/hosts.example $REPLY/.config/vibe-jump/hosts
   print 'ok 8 1' > $REPLY/Library/Caches/vibe-jump/sync-user@192.0.2.10
-  print '{"sshTarget":"user@192.0.2.10"}' > $REPLY/.vibe-island/ssh/tunnels/t.json
+  print '{"hosts":[{"user":"user","host":"192.0.2.10","connect":true},{"user":"dev","host":"192.0.2.11","connect":true}]}' \
+    > $REPLY/.config/vibe-jump/remotes.json
   print '{"displayName":"Other terminal"}' > $REPLY/.vibe-island/integrations/other.json
   print 'Host example' > $REPLY/.ssh/config
 }

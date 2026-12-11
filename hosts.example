@@ -1,3 +1,3 @@
-# OPTIONAL. Hosts are normally discovered from Vibe Island's own settings (deployed SSH hosts) and
-# its tunnel files. List a target here only for a host that is NOT deployed in Vibe Island.
+# OPTIONAL. VibeJump's Remote Machines settings own the host list (~/.config/vibe-jump/remotes.json).
+# List a target here only for a host that is NOT in that list.
 # One ssh target per line (user@host or an ~/.ssh/config alias). Lines starting with # are ignored.
