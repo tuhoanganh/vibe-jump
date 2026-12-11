@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateMenuBar() } }
 
         stateObserver = store.$state.sink { [weak self] state in
-            if case .loaded(let snapshot) = state { self?.tunnelManager.setHosts(snapshot.hosts.map(\.key)) }
+            if case .loaded(let snapshot) = state { self?.tunnelManager.setHosts(snapshot.hosts.filter(\.connect).map(\.key)) }
         }
         tunnelObserver = tunnelManager.$phases.sink { [weak self] phases in
             self?.store.tunnels = phases

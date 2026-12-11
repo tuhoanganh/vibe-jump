@@ -155,7 +155,7 @@ step_quit_app() {
   else record "tunnels" "failed(still running: $(alive "${left[@]}" | tr '\n' ' '))"; fi
 }
 
-# The installed engine knows the hosts (Vibe Island's list, its tunnels, ~/.config/vibe-jump/hosts).
+# The installed engine knows the hosts (~/.config/vibe-jump/remotes.json and hosts).
 # The repo's remote-setup.sh is sent, so an older installed copy without --uninstall is never used.
 VM_FAILED=()
 step_vms() {

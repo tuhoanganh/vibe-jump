@@ -135,56 +135,52 @@ fi
 
 # ---- host resolution ----------------------------------------------------------------------
 # fills: hosts (ordered user@host keys), hopts[key] (space-joined validated ssh option tokens),
-#        hsrc[key] (prefs|tunnel|file)
+#        hsrc[key] (remotes|file), hconnect[key] (1 connect, 0 skipped by the poll)
 typeset -a hosts
-typeset -A hopts hsrc hseen
+typeset -A hopts hsrc hseen hconnect hsetup
 
-add_pref_host() {   # user host sshOptions
-  local u="$1" h="$2" o="$3" k
-  if [[ ! "$u" =~ '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' ]]; then log "skip prefs host: invalid user ${(q)u}"; return; fi
-  if [[ ! "$h" =~ '^[A-Za-z0-9][A-Za-z0-9_.:-]*$' ]]; then log "skip prefs host: invalid host ${(q)h}"; return; fi
+add_remote_host() {   # user host sshOptions connect  (the app's RemoteHosts.swift rules)
+  local u="$1" h="$2" o="$3" c="$4" k
+  if [[ ! "$u" =~ '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' ]]; then log "skip remotes host: invalid user ${(q)u}"; return; fi
+  if [[ ! "$h" =~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$' ]]; then log "skip remotes host: invalid host ${(q)h}"; return; fi
   k="$u@$h"
   [[ -n "${hseen[$k]-}" ]] && return
   vj_parse_opts "$o"
   (( ${#OPTS_DROPPED} )) && log "host $k: dropped ssh options: ${(j:; :)${(q)OPTS_DROPPED[@]}}"
-  hseen[$k]=1; hosts+=("$k"); hopts[$k]="${(j: :)reply}"; hsrc[$k]=prefs
+  hseen[$k]=1; hosts+=("$k"); hopts[$k]="${(j: :)reply}"; hsrc[$k]=remotes
+  case "$c" in false|0|no) hconnect[$k]=0 ;; *) hconnect[$k]=1 ;; esac
 }
 
-add_plain_host() {   # entry src   (tunnel sshTarget / hosts-file line: user@host or ssh alias)
+add_plain_host() {   # entry src   (hosts-file line: user@host or ssh alias)
   local h="${${1##[[:space:]]##}%%[[:space:]]##}"
   [[ -z "$h" ]] && return
   if [[ ! "$h" =~ '^[A-Za-z0-9_.@-]+$' || "$h" == -* ]]; then log "skip invalid host ${(q)h}"; return; fi
   [[ -n "${hseen[$h]-}" ]] && return
-  hseen[$h]=1; hosts+=("$h"); hopts[$h]=""; hsrc[$h]="$2"
+  hseen[$h]=1; hosts+=("$h"); hopts[$h]=""; hsrc[$h]="$2"; hconnect[$h]=1
 }
 
 resolve_hosts() {
-  hosts=(); hopts=(); hsrc=(); hseen=()
-  local raw json i u h o dep f l
-  # Vibe Island prefs: sshRemoteHosts is base64(JSON array); parse with plutil only (no python)
-  if ensure_tmpd; then
-    raw="$(defaults export app.vibeisland.macos - 2>/dev/null | plutil -extract sshRemoteHosts raw -o - - 2>/dev/null)"
-    if [[ -n "$raw" ]]; then
-      if [[ "$raw" == \[* ]]; then json="$raw"
-      else json="$(print -rn -- "$raw" | /usr/bin/base64 --decode 2>/dev/null)"; fi
-      if [[ "$json" == \[* ]]; then
-        print -r -- "$json" > "$tmpd/prefs.json"
-        for (( i = 0; ; i++ )); do
-          h="$(plutil -extract "$i.host" raw -o - "$tmpd/prefs.json" 2>/dev/null)" || break
-          u="$(plutil -extract "$i.user" raw -o - "$tmpd/prefs.json" 2>/dev/null)"
-          o="$(plutil -extract "$i.sshOptions" raw -o - "$tmpd/prefs.json" 2>/dev/null)"
-          dep="$(plutil -extract "$i.deployed" raw -o - "$tmpd/prefs.json" 2>/dev/null)"
-          [[ "$dep" == (true|1) ]] || { log "prefs host #$i not deployed, skipped"; continue; }
-          add_pref_host "$u" "$h" "$o"
-        done
-      else
-        log "prefs sshRemoteHosts: not a JSON array"
-      fi
+  hosts=(); hopts=(); hsrc=(); hseen=(); hconnect=(); hsetup=()
+  local rf i u h o c f l
+  # The app owns the list at ~/.config/vibe-jump/remotes.json; VIBE_JUMP_REMOTES overrides the path.
+  rf="${VIBE_JUMP_REMOTES:-$HOME/.config/vibe-jump/remotes.json}"
+  if [[ -r "$rf" ]]; then
+    if [[ ! -s "$rf" ]]; then
+      log "remotes.json is empty at ${(q)rf}"
+    elif ! plutil -convert xml1 -o /dev/null "$rf" >/dev/null 2>&1; then
+      log "remotes.json is malformed at ${(q)rf}"
+    else
+      for (( i = 0; ; i++ )); do
+        h="$(plutil -extract "hosts.$i.host" raw -o - "$rf" 2>/dev/null)" || break
+        u="$(plutil -extract "hosts.$i.user" raw -o - "$rf" 2>/dev/null)"
+        o="$(plutil -extract "hosts.$i.sshOptions" raw -o - "$rf" 2>/dev/null)"
+        c="$(plutil -extract "hosts.$i.connect" raw -o - "$rf" 2>/dev/null)"
+        add_remote_host "$u" "$h" "$o" "$c"
+      done
     fi
+  else
+    log "remotes.json absent at ${(q)rf}; no app hosts until VibeJump launches and imports them"
   fi
-  for f in $HOME/.vibe-island/ssh/tunnels/*.json(N); do
-    add_plain_host "$(plutil -extract sshTarget raw -o - "$f" 2>/dev/null)" tunnel
-  done
   f="$HOME/.config/vibe-jump/hosts"
   if [[ -r "$f" ]]; then
     for l in ${(f)"$(<$f)"}; do
@@ -205,7 +201,10 @@ sshopts=(-o BatchMode=yes -o ConnectTimeout=3 -o ControlMaster=auto -o "ControlP
 if [[ "${1:-}" == --hosts ]]; then
   resolve_hosts
   if (( ${#hosts} == 0 )); then print "(no hosts)"; else
-    for h in "${hosts[@]}"; do print -r -- "$h  opts: ${hopts[$h]:-(none)}  [${hsrc[$h]}]"; done
+    for h in "${hosts[@]}"; do
+      cn=""; [[ "${hconnect[$h]:-1}" == 0 ]] && cn="  connect=no"
+      print -r -- "$h  opts: ${hopts[$h]:-(none)}  [${hsrc[$h]}]$cn"
+    done
   fi
   exit 0
 fi
@@ -984,7 +983,7 @@ handle_remote() {
 
   if (( ${#hosts} == 0 )); then
     log "no hosts configured"
-    notify "No hosts found (Vibe Island prefs, tunnels, or ~/.config/vibe-jump/hosts)"
+    notify "No hosts found (add a machine in VibeJump Settings > Remote Machines, or list one in ~/.config/vibe-jump/hosts)"
     return 0
   fi
   log "hosts: ${(j:, :)hosts}"
@@ -1042,6 +1041,7 @@ handle_local_tmux() {
 typeset -a rh rs rp ra rt rf rcw rti rst UNREACH
 SORT_WORKING=0
 VJ_TITLES_MARK='@@VJ-TITLES@@'
+VJ_VERSION_MARK='@@VJ-VERSION@@'
 
 # json_str <string> -> $REPLY = quoted JSON string (escapes \ " and control chars; other UTF-8 kept)
 json_str() {
@@ -1077,8 +1077,13 @@ vj_status() {
 # <text> = list-panes rows (path is the last field, so it may contain |), then a VJ_TITLES_MARK line,
 # then "<pane_id>|<title>" rows (title is the remainder, so it may contain |).
 parse_panes() {
-  local host="$1" text="$2" line rest sn pid cmd att act pth main="$2" tl="" full title
+  local host="$1" text="$2" line rest sn pid cmd att act pth main tl="" full title ver=""
   local -A ttl
+  if [[ "$text" == *"$VJ_VERSION_MARK"* ]]; then
+    ver="${text#*"$VJ_VERSION_MARK"}"; text="${text%%"$VJ_VERSION_MARK"*}"
+  fi
+  hsetup[$host]="${ver//[^0-9]/}"
+  main="$text"
   if [[ "$text" == *"$VJ_TITLES_MARK"* ]]; then
     main="${text%%"$VJ_TITLES_MARK"*}"; tl="${text#*"$VJ_TITLES_MARK"}"
   fi
@@ -1140,13 +1145,18 @@ human_idle() {   # <activity epoch> -> $REPLY
 query_all_hosts() {
   local rcmd i n=${#hosts} deadline rc
   local -a pids done_
-  rh=(); rs=(); rp=(); ra=(); rt=(); rf=(); rcw=(); rti=(); rst=(); UNREACH=()
+  rh=(); rs=(); rp=(); ra=(); rt=(); rf=(); rcw=(); rti=(); rst=(); UNREACH=(); hsetup=()
   (( n )) || return 0
-  rcmd="tmux list-panes -a -F '#{session_name}|#{pane_id}|#{pane_current_command}|#{session_attached}|#{window_activity}|#{pane_current_path}' 2>/dev/null; echo '$VJ_TITLES_MARK'; tmux list-panes -a -F '#{pane_id}|#{pane_title}' 2>/dev/null; true"
+  rcmd="tmux list-panes -a -F '#{session_name}|#{pane_id}|#{pane_current_command}|#{session_attached}|#{window_activity}|#{pane_current_path}' 2>/dev/null; echo '$VJ_TITLES_MARK'; tmux list-panes -a -F '#{pane_id}|#{pane_title}' 2>/dev/null; echo '$VJ_VERSION_MARK'; cat ~/.config/vibe-jump/version 2>/dev/null; true"
   ensure_tmpd || return 0
   log "list cmd: ${(q)rcmd}"
   for (( i = 1; i <= n; i++ )); do
     done_[i]=0
+    if [[ "${hconnect[${hosts[i]}]:-1}" == 0 ]]; then
+      done_[i]=1
+      log "list ${hosts[i]}: disconnected (connect=false), skipped"
+      continue
+    fi
     vj_ssh_args "${hosts[i]}"
     ( ssh -n "${reply[@]}" "${hosts[i]}" "$rcmd" > "$tmpd/$i.out" 2> "$tmpd/$i.err"
       print -r -- $? > "$tmpd/$i.rc.tmp"; mv "$tmpd/$i.rc.tmp" "$tmpd/$i.rc" ) 2>/dev/null &
@@ -1205,17 +1215,20 @@ do_list() {
 
 # do_list_json: the contract consumed by the VibeJump app; one JSON object on stdout, nothing else
 do_list_json() {
-  local i k out="" first=1 reach lbl src
+  local i k out="" first=1 reach lbl src conn setup rsv
   SORT_WORKING=1
   resolve_hosts
   query_all_hosts
-  out='{"version":1,"generatedAt":'"$EPOCHSECONDS"',"hosts":['
+  rsv=null; [[ "$VJ_VERSION" == <-> ]] && rsv="$VJ_VERSION"
+  out='{"version":1,"generatedAt":'"$EPOCHSECONDS"',"remoteSetupVersion":'"$rsv"',"hosts":['
   for k in "${hosts[@]}"; do
     reach=true; (( ${UNREACH[(Ie)$k]} )) && reach=false
     json_str "$k"; lbl="$REPLY"
     json_str "${k##*@}"; src="$REPLY"
+    conn=true; [[ "${hconnect[$k]:-1}" == 0 ]] && conn=false
+    setup=null; [[ "${hsetup[$k]-}" == <-> ]] && setup="${hsetup[$k]}"
     (( first )) || out+=","; first=0
-    out+="{\"key\":$lbl,\"label\":$src,\"source\":\"${hsrc[$k]}\",\"reachable\":$reach}"
+    out+="{\"key\":$lbl,\"label\":$src,\"source\":\"${hsrc[$k]}\",\"reachable\":$reach,\"connect\":$conn,\"setupVersion\":$setup}"
   done
   out+='],"sessions":['
   first=1

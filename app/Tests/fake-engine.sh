@@ -13,11 +13,11 @@ case "$1" in
   --list)
     now=$(date +%s)
     cat <<JSON
-{"version":1,"generatedAt":$now,
+{"version":1,"generatedAt":$now,"remoteSetupVersion":11,
  "hosts":[
-  {"key":"user@192.0.2.10","label":"192.0.2.10","source":"prefs","reachable":true},
-  {"key":"dev@192.0.2.11","label":"192.0.2.11","source":"tunnels","reachable":true},
-  {"key":"old@192.0.2.12","label":"192.0.2.12","source":"hosts","reachable":false}],
+  {"key":"user@192.0.2.10","label":"192.0.2.10","source":"remotes","reachable":true,"connect":true,"setupVersion":11},
+  {"key":"dev@192.0.2.11","label":"192.0.2.11","source":"remotes","reachable":true,"connect":true,"setupVersion":10},
+  {"key":"old@192.0.2.12","label":"192.0.2.12","source":"file","reachable":false,"connect":true}],
  "sessions":[
   {"id":"user@192.0.2.10|%0","host":"user@192.0.2.10","hostLabel":"192.0.2.10","session":"claude-my-project","name":"my-project","pane":"%0","attached":false,"activity":$now,"cwd":"/home/user/my-project","title":"✳ Claude Code","status":"working"},
   {"id":"user@192.0.2.10|%3","host":"user@192.0.2.10","hostLabel":"192.0.2.10","session":"claude-infra-2","name":"infra-2","pane":"%3","attached":true,"activity":$((now - 7500)),"cwd":"/home/user/infra","title":"Claude Code","status":"idle"},

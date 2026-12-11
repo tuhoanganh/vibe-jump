@@ -47,10 +47,14 @@ struct HostInfo: Decodable, Identifiable, Hashable {
     let label: String
     let source: String
     let reachable: Bool
+    /// The list's `connect` flag. An older engine omits it, so an absent value means connected.
+    let connect: Bool
+    /// The remote setup version the host reports, or nil when it did not answer or is not set up.
+    let setupVersion: Int?
 
     var id: String { key }
 
-    private enum CodingKeys: String, CodingKey { case key, label, source, reachable }
+    private enum CodingKeys: String, CodingKey { case key, label, source, reachable, connect, setupVersion }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -58,21 +62,26 @@ struct HostInfo: Decodable, Identifiable, Hashable {
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? key
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
         reachable = try c.decodeIfPresent(Bool.self, forKey: .reachable) ?? true
+        connect = try c.decodeIfPresent(Bool.self, forKey: .connect) ?? true
+        setupVersion = try c.decodeIfPresent(Int.self, forKey: .setupVersion)
     }
 }
 
 struct Snapshot: Decodable {
     let version: Int
     let generatedAt: Date
+    /// The setup version the installed `remote-setup.sh` writes, so a host can be compared to it.
+    let remoteSetupVersion: Int?
     let hosts: [HostInfo]
     let sessions: [Session]
 
-    private enum CodingKeys: String, CodingKey { case version, generatedAt, hosts, sessions }
+    private enum CodingKeys: String, CodingKey { case version, generatedAt, remoteSetupVersion, hosts, sessions }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         generatedAt = Date(timeIntervalSince1970: try c.decodeIfPresent(Double.self, forKey: .generatedAt) ?? Date().timeIntervalSince1970)
+        remoteSetupVersion = try c.decodeIfPresent(Int.self, forKey: .remoteSetupVersion)
         hosts = try c.decodeIfPresent([HostInfo].self, forKey: .hosts) ?? []
         sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
     }
