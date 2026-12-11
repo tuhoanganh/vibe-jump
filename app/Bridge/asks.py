@@ -10,10 +10,11 @@ id, which answer.py checks before it sends the key. core applies a probe after t
 so a newer PermissionRequest, a subagent's included, has already covered the ask and nothing is recorded: a
 dialog on screen was always requested before it was drawn. Until an ask has its screen id, a press sends nothing.
 
-An ask ends one of four ways: answer.py's notice names who answered ("Answered on Mac: Allow Once"), the
+An ask ends one of four ways: answer.py's notice names who answered ("Answered in VibeJump: Allow Once"), the
 bridge's own answer.py run reports a cleared dialog ("Answered in Telegram: Deny"), the dialog leaves with no
-notice inside NOTICE_GRACE_S or two probes miss it ("Answered in the terminal"), or its session or pane ends
-("No longer pending"). Pure and in memory: core sends the ops and runs the jobs, and a restart forgets every ask.
+notice inside NOTICE_GRACE_S or two probes miss it ("Answered in Terminal (Remote Machine)"), or its session or
+pane ends ("No longer pending"). Pure and in memory: core sends the ops and runs the jobs, and a restart forgets
+every ask.
 """
 from __future__ import annotations
 
@@ -23,12 +24,12 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from model import (AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, EditAsk, Ok, PaneAnswer, PaneId,
-                   PostAsk, ProbeJob, SessionId, ToolCall)
+from model import (AnswerOutcome, AnswerRefused, AnswerSent, AnswerSource, AnswerUnknown, EditAsk, Machine, Ok,
+                   PaneAnswer, PaneId, PostAsk, ProbeJob, SessionId, ToolCall, answer_label)
 
 LIMIT = 1000
 # A notice comes from answer.py within about a second of its key; a dialog that leaves without one waits this
-# long before it reads "Answered in the terminal".
+# long before it reads "Answered in Terminal (Remote Machine)".
 NOTICE_GRACE_S = 3.0
 PROBE_S = 15.0
 PROBE_MISSES = 2
@@ -52,7 +53,9 @@ STILL_SHOWN = "The key was sent, but Claude still shows the prompt."
 NOT_SEEN = "Claude's prompt isn't on screen yet, so nothing was sent."
 UNKNOWN = "No word from the answer. Check the terminal."
 
-TERMINAL = "Answered in the terminal"
+# The bridge runs in the VM its sessions run on, so every terminal it names is the remote one.
+MACHINE = Machine.REMOTE
+TERMINAL = "Answered in " + answer_label(AnswerSource.TERMINAL, MACHINE)
 GONE = "No longer pending"
 
 
@@ -137,9 +140,8 @@ def closing(text: str, outcome: str) -> str:
     return text + "\n\n" + escape(outcome)
 
 
-def answered(by: str, answer: PaneAnswer) -> str:
-    place = "Answered on Mac" if by == "mac" else "Answered in Telegram"
-    return f"{place}: {LABELS[answer]}"
+def answered(source: AnswerSource, answer: PaneAnswer) -> str:
+    return f"Answered in {answer_label(source, MACHINE)}: {LABELS[answer]}"
 
 
 def fingerprint(request: str) -> str:
@@ -277,7 +279,7 @@ class Asks:
         ask = self.asks.get(self.newest.get(session_id, 0))
         return ask is not None and not isinstance(ask.state, Ended)
 
-    def notice(self, pane: PaneId, answer: PaneAnswer, by: str, request: str) -> Ask | None:
+    def notice(self, pane: PaneId, answer: PaneAnswer, by: AnswerSource, request: str) -> Ask | None:
         """answer.py's notice ends the newest ask on that pane whose request matches, preferring one whose
         dialog the bridge still thinks is up over one already cleared."""
         matches = [ask for ask in self.asks.values()
@@ -316,7 +318,7 @@ class Asks:
         waiting = ask is not None and isinstance(ask.state, Answering)
         if isinstance(outcome, AnswerSent) and outcome.cleared:
             if ask is not None and not isinstance(ask.state, Ended):
-                self._end(ask, answered("telegram", answer))
+                self._end(ask, answered(AnswerSource.TELEGRAM, answer))
             return LABELS[answer]
         if isinstance(outcome, AnswerUnknown) or (isinstance(outcome, AnswerRefused) and not outcome.dialog):
             if waiting:

@@ -34,16 +34,30 @@ struct HeldAsk {
     var card: CardAsk { CardAsk(id: id, prompt: prompt, route: route, sending: sending) }
 }
 
+/// Where the session runs, which only changes how its terminal is named.
+enum Machine: Equatable, Sendable {
+    case local, remote
+}
+
 enum AnswerSource: String, Equatable, Sendable {
-    case mac, telegram
+    case vibejump, telegram, terminal
+
+    func label(on machine: Machine) -> String {
+        switch self {
+        case .vibejump: return "VibeJump"
+        case .telegram: return "Telegram"
+        case .terminal: return machine == .local ? "Terminal (Local Machine)" : "Terminal (Remote Machine)"
+        }
+    }
 }
 
 /// How a held ask ended, which the Telegram bridge writes on the ask's message.
 enum AskEnd: Equatable, Sendable {
     case answered(by: AnswerSource, label: String?)
-    case terminal
     case replaced
     case gone
+
+    static let terminal = AskEnd.answered(by: .terminal, label: nil)
 }
 
 struct CardAsk: Equatable {
@@ -352,7 +366,7 @@ final class SessionStore: ObservableObject {
         onAttention(.raised(ask.prompt.isQuestion ? .question : .permission, key))
     }
 
-    func answer(_ key: SessionKey, _ answer: PermissionAnswer, by source: AnswerSource = .mac) {
+    func answer(_ key: SessionKey, _ answer: PermissionAnswer, by source: AnswerSource = .vibejump) {
         guard let ask = held[key], case .permission(let prompt) = ask.prompt, ask.sending == nil, prompt.offers(answer, on: ask.route) else { return }
         answeredAt[key] = Date()
         switch ask.channel {
@@ -399,11 +413,11 @@ final class SessionStore: ObservableObject {
               let reply = prompt.hookReply(answer) else { return }
         answeredAt[key] = Date()
         release(key, reply, reason: "answered plan \(answer.logLabel)", outcome: answer.outcome,
-                end: .answered(by: .mac, label: nil))
+                end: .answered(by: .vibejump, label: nil))
     }
 
     /// The end carries no label: each Telegram question message writes its own question's answer.
-    func answer(_ key: SessionKey, choices: [QuestionChoice], by source: AnswerSource = .mac) {
+    func answer(_ key: SessionKey, choices: [QuestionChoice], by source: AnswerSource = .vibejump) {
         guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
         answeredAt[key] = Date()
         release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: source, label: nil))

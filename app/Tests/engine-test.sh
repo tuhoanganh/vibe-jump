@@ -367,6 +367,8 @@ direct "${BASH_DIALOG/Print the number 4201 with Python/Print it again}" "$CMD" 
 check "answer.py sends nothing to a newer dialog for the same command" refused false "Claude's prompt changed, so nothing was sent."
 direct "$BASH_DIALOG" "$CMD" yes --by telegram --screen $SCR; check "answer.py answers the dialog its screen id names" sent 1
 direct "$BASH_DIALOG" "$CMD" yes --screen ZZ; check "answer.py rejects a malformed screen id" eval '[[ "$OUT" == "{\"ok\": false, \"error\": \"usage: "* && -z "$KEYS" ]]'
+direct "$BASH_DIALOG" "$CMD" yes --by vibejump; check "answer.py accepts the Mac's --by vibejump" sent 1
+direct "$BASH_DIALOG" "$CMD" yes --by mac; check "answer.py still accepts a legacy --by mac" sent 1
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
 B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
@@ -383,9 +385,9 @@ rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 print(len(rows), json.dumps(rows[-1]["body"], separators=(",", ":"), sort_keys=True) if rows else "")' "$ASP" 2>/dev/null || print 0; }
 FP="$("$PYREAL" -I -c 'import hashlib,re,sys; print(hashlib.sha256(re.sub(r"\s+", "", sys.argv[1])[:160].encode()).hexdigest()[:16])' "$CMD")"
 answer "$BASH_DIALOG" always "$CMD"; check "answer with a bridge still prints the pinned line" sent 2
-check "a cleared Mac answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+check "a cleared Mac answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"vibejump\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
 answer "$BASH_DIALOG" yes 'python3 -c "print(9)"'
-check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"vibejump\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
 answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
 check "an answer whose dialog stays on screen sends no notice" [ "$(abody | cut -d' ' -f1)" = 1 ]
 check "the notice carries no request text" [ -z "$(grep -F 'print(4201)' $ASP)" ]

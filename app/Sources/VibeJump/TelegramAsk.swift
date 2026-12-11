@@ -487,21 +487,20 @@ enum AskText {
         return diff.isEmpty ? nil : diff.joined(separator: "\n")
     }
 
-    static func outcome(_ end: AskEnd) -> String {
+    static func outcome(_ end: AskEnd, on machine: Machine = .local) -> String {
         switch end {
         case .answered(let source, let label):
-            let place = source == .mac ? "Answered on Mac" : "Answered in Telegram"
+            let place = "Answered in " + source.label(on: machine)
             return label.map { "\(place): \($0)" } ?? place
-        case .terminal: return "Answered in the terminal"
         case .replaced, .gone: return "No longer pending"
         }
     }
 
     /// A question answered from Telegram names its own question's answer, which only the bridge holds.
-    static func closing(_ message: AskMessage, _ end: AskEnd) -> String {
+    static func closing(_ message: AskMessage, _ end: AskEnd, on machine: Machine = .local) -> String {
         var end = end
         if case .answered(.telegram, _) = end, let picked = message.picked { end = .answered(by: .telegram, label: picked) }
-        return message.text + "\n\n" + TelegramHTML.escape(outcome(end))
+        return message.text + "\n\n" + TelegramHTML.escape(outcome(end, on: machine))
     }
 }
 

@@ -432,7 +432,7 @@ ck "no held message is skipped" [ -z "$(grep -F 'tg message skipped' "$D/bridge.
 ck "General stays empty after the quick session" [ "$(Q general-left)" = 0 ]
 
 # A pane permission posts one message with the pane-route buttons, and answer.py, installed from
-# remote-setup.sh, answers it. A Telegram press and the Mac's `--by mac` answer take the same pane lock.
+# remote-setup.sh, answers it. A Telegram press and the Mac's `--by vibejump` answer take the same pane lock.
 awk '/^cat <<.VJ_ANSWER_PY.$/ { on = 1; next } /^VJ_ANSWER_PY$/ { on = 0 } on' "$ROOT/remote-setup.sh" \
   > "$H/.config/vibe-jump/answer.py"
 ck "remote-setup.sh carries a compilable answer.py" \
@@ -450,13 +450,13 @@ T6="$(Q created | awk '{print $NF}')"
 ck "the ask topic posts its opening and status" wait_thread $T6 2
 
 ask_cmd() { printf 'python3 -c "print(%s)"' "$1"; }
-ask_len() {   # <command> <mac:CHOICE | telegram:CHOICE | terminal>: bytes of the ask's final text
+ask_len() {   # <command> <vibejump:CHOICE | telegram:CHOICE | terminal>: bytes of the ask's final text
   python3 -I -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import asks, model
 tool = model.ToolCall("Bash", None, {"command": sys.argv[2], "description": "Print a number"})
 how = sys.argv[3]
-outcome = asks.TERMINAL if how == "terminal" else asks.answered(how.split(":")[0], model.PaneAnswer(how.split(":")[1]))
+outcome = asks.TERMINAL if how == "terminal" else asks.answered(model.AnswerSource(how.split(":")[0]), model.PaneAnswer(how.split(":")[1]))
 print(len(asks.closing(asks.html(tool), outcome).encode()))' "$ROOT/app/Bridge" "$1" "$2"
 }
 DIALOG6="$STUB/${PANE6#%}.dialog"
@@ -490,6 +490,9 @@ press() {   # <update id> <message id> <callback_data>
     "$1" "$1" "$2" "$3" > "$T/updates.json"
 }
 mac_answer() {   # <choice> <command>: what `vibe-jump --answer` runs on the VM over ssh
+  printf '%s' "$2" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" "$1" --by vibejump
+}
+legacy_answer() {   # <choice> <command>: an install that predates the rename sends --by mac
   printf '%s' "$2" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" "$1" --by mac
 }
 
@@ -505,6 +508,8 @@ ck "a Telegram press sends the dialog's Allow Once key" wait_for "[ \"\$(cat $KE
 ck "the message ends Answered in Telegram: Allow Once, with no buttons" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4201)" telegram:yes) ]"
 ck "the press is answered" wait_for "has \"\$(Q answered)\" cb5001"
+sleep 1
+ck "the bridge's own press leaves no unmatched notice in the log" [ -z "$(grep -F 'tg ask notice unmatched' "$D/bridge.log")" ]
 press 5002 "$AMID" "$ABTN1"
 ck "a repeat press is answered" wait_for "has \"\$(Q answered)\" cb5002"
 ck "and sends no second key" [ "$(cat "$KEYS6")" = 1 ]
@@ -514,8 +519,8 @@ ck "a second permission posts its message" raise_ask 4202
 after_quiet
 MOUT="$(mac_answer no "$(ask_cmd 4202)")"
 ck "a Mac answer prints the pinned line" [ "$MOUT" = '{"ok": true, "option": 4, "cleared": true}' ]
-ck "the Mac answer edits the message to Answered on Mac: Deny" \
-  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4202)" mac:no) ]"
+ck "the Mac answer edits the message to Answered in VibeJump: Deny" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4202)" vibejump:no) ]"
 
 : > "$KEYS6"
 ck "a third permission posts its message" raise_ask 4203
@@ -546,7 +551,7 @@ terminal_key
 ck "a fourth permission posts its message" raise_ask 4204
 terminal_key
 hook "$PANE6" "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"$SID6\",\"transcript_path\":\"/t6\",\"cwd\":\"$SCRATCH6\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"x\"},\"tool_response\":{}}"
-ck "a dialog answered in the terminal ends Answered in the terminal" \
+ck "a dialog answered in the terminal ends Answered in Terminal (Remote Machine)" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4204)" terminal) ]"
 
 : > "$KEYS6"
@@ -560,7 +565,7 @@ press 5005 "$AMID" "$ABTN1"
 ck "a press for the first dialog finds it gone" \
   wait_for "grep -q 'tg ask answer ask=5 answer=yes outcome=refused' $D/bridge.log"
 ck "and sends no key to the second dialog" [ "$(cat "$KEYS6")" = 1 ]
-ck "the first dialog's ask ends Answered in the terminal" \
+ck "the first dialog's ask ends Answered in Terminal (Remote Machine)" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4205)" terminal) ]"
 OTHER='{"ok": false, "dialog": true, "error": "Claude'"'"'s prompt is for another request, so nothing was sent."}'
 ck "a Mac answer for a command that only starts the dialog's command sends nothing" \
@@ -581,6 +586,12 @@ ck "and leaves the main ask open" [ -z "$(Q ask-final $AMID)" ]
 press 5006 "$AMID" "$ABTN1"
 ck "a press still answers the main ask" wait_for "[ \"\$(cat $KEYS6 2>/dev/null)\" = 1 ]"
 ck "no request text reaches the bridge log" [ -z "$(grep -F -e 'print(420' -e 'of two' "$D/bridge.log")" ]
+
+: > "$KEYS6"
+ck "a seventh permission posts its message" raise_ask 4207
+after_quiet
+ck "a legacy --by mac answer prints the pinned line" [ "$(legacy_answer yes "$(ask_cmd 4207)")" = '{"ok": true, "option": 1, "cleared": true}' ]
+ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4207)" vibejump:yes) ]"
 tmux kill-session -t '=vjprobe-ask'
 
 kill $BR $SRV 2>/dev/null

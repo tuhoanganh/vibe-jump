@@ -224,10 +224,16 @@ extension SelfTest {
               visible(write).count <= AskText.limit && visible(write).count > AskText.limit - 20 && write.hasSuffix("…</pre>")
                   && write.contains("+ line of text"), "\(visible(write).count)")
         check("ask text: a Read has no diff excerpt", AskText.excerpt(tool("Read", input: .object(["file_path": .string("/x")]))) == nil)
-        check("ask text: each way an ask ends reads as the plan says",
-              [AskEnd.answered(by: .mac, label: "Deny"), .answered(by: .telegram, label: "Allow Once"), .terminal, .replaced, .gone]
-                  .map(AskText.outcome) == ["Answered on Mac: Deny", "Answered in Telegram: Allow Once", "Answered in the terminal",
-                                            "No longer pending", "No longer pending"])
+        check("ask text: each way an ask ends names who answered, the terminal by its machine",
+              [AskEnd.answered(by: .vibejump, label: "Deny"), .answered(by: .telegram, label: "Allow Once"), .terminal, .replaced, .gone]
+                  .map { AskText.outcome($0, on: .local) } == ["Answered in VibeJump: Deny", "Answered in Telegram: Allow Once",
+                                                              "Answered in Terminal (Local Machine)", "No longer pending",
+                                                              "No longer pending"])
+        let places: [(AnswerSource, Machine)] = [(.vibejump, .local), (.telegram, .remote), (.terminal, .local), (.terminal, .remote)]
+        check("ask text: each source names its place on the machine the session runs on",
+              places.map { $0.0.label(on: $0.1) } == ["VibeJump", "Telegram", "Terminal (Local Machine)", "Terminal (Remote Machine)"])
+        check("ask text: a question closed with no label names VibeJump",
+              AskText.outcome(.answered(by: .vibejump, label: nil)) == "Answered in VibeJump")
     }
 
     private static func checkAskPressSender() {
@@ -289,8 +295,8 @@ extension SelfTest {
         rig.store.answer(rig.key, .deny)
         let panelClose = askFields(rig.recorder.asks().first)
         let late = token(secondKeyboard, "Allow Once").map { rig.bridge.press(token: $0.0, index: $0.1) }
-        check("ask: panel first, the message reads Answered on Mac with the label, and loses its buttons",
-              (panelClose["text"] as? String)?.hasSuffix("Answered on Mac: Deny") == true && buttons(panelClose) == [],
+        check("ask: panel first, the message reads Answered in VibeJump with the label, and loses its buttons",
+              (panelClose["text"] as? String)?.hasSuffix("Answered in VibeJump: Deny") == true && buttons(panelClose) == [],
               "\(panelClose)")
         let kept = behavior(await second.value)
         check("ask: panel first, a later Telegram press is expired and the hook keeps the panel's deny",
@@ -374,8 +380,9 @@ extension SelfTest {
         rig.apply(.postToolUse(write, response: .object([:])))
         _ = await newer.value
         let terminal = rig.recorder.asks().first { if case .close(_, 401, _, _) = $0 { true } else { false } }
-        check("stale: an ask that clears with no answer from VibeJump reads Answered in the terminal",
-              (askFields(terminal)["text"] as? String)?.hasSuffix("Answered in the terminal") == true, "\(String(describing: terminal))")
+        check("stale: an ask that clears with no answer from VibeJump reads Answered in Terminal (Local Machine)",
+              (askFields(terminal)["text"] as? String)?.hasSuffix("Answered in Terminal (Local Machine)") == true,
+              "\(String(describing: terminal))")
 
         let quiet = AskRig(dir: askDir("unwired"), wired: false)
         defer { try? FileManager.default.removeItem(at: quiet.dir) }
@@ -608,8 +615,8 @@ extension SelfTest {
         rig.store.answer(rig.key, choices: [.options(["Blue"]), .options(["B"])])
         let panelClosed = closes(rig.recorder.asks())
         let panelPrinted = payload(await partial.value)
-        check("question race: a panel answer closes every message of a partly answered ask with Answered on Mac",
-              panelClosed[710]?.hasSuffix("\n\nAnswered on Mac") == true && panelClosed[711]?.hasSuffix("\n\nAnswered on Mac") == true,
+        check("question race: a panel answer closes every message of a partly answered ask with Answered in VibeJump",
+              panelClosed[710]?.hasSuffix("\n\nAnswered in VibeJump") == true && panelClosed[711]?.hasSuffix("\n\nAnswered in VibeJump") == true,
               "\(panelClosed)")
         check("question race: panel first, the hook prints the panel's choices, not the Telegram pick",
               panelPrinted != nil && panelPrinted == panelPayload(two) { draft in
@@ -642,9 +649,9 @@ extension SelfTest {
         rig.apply(.postToolUse(two, response: .object([:])))
         _ = await terminal.value
         let terminalClosed = closes(rig.recorder.asks())
-        check("question race: an ask the terminal answers closes every message with Answered in the terminal",
-              terminalClosed[730]?.hasSuffix("Answered in the terminal") == true
-                  && terminalClosed[731]?.hasSuffix("Answered in the terminal") == true, "\(terminalClosed)")
+        check("question race: an ask the terminal answers closes every message with Answered in Terminal (Local Machine)",
+              terminalClosed[730]?.hasSuffix("Answered in Terminal (Local Machine)") == true
+                  && terminalClosed[731]?.hasSuffix("Answered in Terminal (Local Machine)") == true, "\(terminalClosed)")
         check("question race: a stale press on the terminal-answered ask is expired",
               terminalKeyboards.count == 2 && press(rig, terminalKeyboards[1], "2. B") == "expired")
     }

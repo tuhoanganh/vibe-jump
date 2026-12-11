@@ -623,6 +623,37 @@ class PaneAnswer(enum.Enum):
     AUTO_MODE = "auto"
 
 
+class AnswerSource(enum.Enum):
+    """Who answered an ask. Only VIBEJUMP and TELEGRAM travel on the wire; an install that predates the
+    rename sends the legacy word mac."""
+    VIBEJUMP = "vibejump"
+    TELEGRAM = "telegram"
+    TERMINAL = "terminal"
+
+    @classmethod
+    def from_wire(cls, value: object) -> "AnswerSource | None":
+        if not isinstance(value, str):
+            return None
+        if value == "mac":
+            return cls.VIBEJUMP
+        return {cls.VIBEJUMP.value: cls.VIBEJUMP, cls.TELEGRAM.value: cls.TELEGRAM}.get(value)
+
+
+class Machine(enum.Enum):
+    """Where the session runs, relative to the machine running VibeJump."""
+    LOCAL = "local"
+    REMOTE = "remote"
+
+
+def answer_label(source: AnswerSource, machine: Machine) -> str:
+    """The place an ask's message names. Only a terminal's name depends on the machine."""
+    if source is AnswerSource.VIBEJUMP:
+        return "VibeJump"
+    if source is AnswerSource.TELEGRAM:
+        return "Telegram"
+    return "Terminal (Remote Machine)" if machine is Machine.REMOTE else "Terminal (Local Machine)"
+
+
 @dataclass(frozen=True)
 class AnswerJob:
     """Run answer.py for a Telegram press, keyed only to the dialog whose screen id the ask recorded.

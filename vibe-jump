@@ -1658,7 +1658,7 @@ do_answer() {   # <host> <pane> <yes|always|auto|no>   (request text on stdin)
   expect="$(cat)"
   if [[ -z "${expect//[[:space:]]/}" || ${#expect} -gt 4000 ]]; then log "REJECT answer request text (${#expect} chars)"; result_json 0 "missing or oversized request text"; return 1; fi
   # remote-setup.sh installs answer.py. The request text goes on ssh stdin, so it never reaches an argument vector.
-  rcmd="f=\"\$HOME/.config/vibe-jump/answer.py\"; [ -r \"\$f\" ] || { echo VJ_NO_ANSWER_PY; exit 0; }; exec python3 -I \"\$f\" '$pane' $choice --by mac"
+  rcmd="f=\"\$HOME/.config/vibe-jump/answer.py\"; [ -r \"\$f\" ] || { echo VJ_NO_ANSWER_PY; exit 0; }; exec python3 -I \"\$f\" '$pane' $choice --by vibejump"
   vj_ssh_args "$host"
   if [[ "$DRYRUN" == 1 ]]; then
     log "DRYRUN ssh ${(j: :)${(q)reply[@]}} $host ${(q)rcmd} <request on stdin>"

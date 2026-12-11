@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=24
+VJ_VERSION=25
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -592,7 +592,7 @@ except Exception as e:
 VJ_SL_PY
 }
 
-# answer.py <pane> <yes|always|auto|no> [--by mac|telegram] [--screen <id>], request text on stdin: answers
+# answer.py <pane> <yes|always|auto|no> [--by vibejump|telegram] [--screen <id>], request text on stdin: answers
 # Claude's permission dialog in that pane, for `vibe-jump --answer` over ssh and for the Telegram bridge on this host.
 # answer.py <pane> --check, request text on stdin: prints whether that pane shows a permission dialog, and the
 # dialog's screen id when it shows that request.
@@ -750,7 +750,7 @@ def fail(error):
     return 2
 
 def main(argv):
-    usage = "usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram] [--screen <id>] | <pane> --check"
+    usage = "usage: answer.py <pane> <yes|always|auto|no> [--by vibejump|telegram] [--screen <id>] | <pane> --check"
     if len(argv) < 2 or re.fullmatch(r"%[0-9]+", argv[0]) is None:
         return fail(usage)
     pane = argv[0]
@@ -762,8 +762,9 @@ def main(argv):
     choice, flags = argv[1], argv[2:]
     options = dict(zip(flags[::2], flags[1::2]))
     by, screen = options.get("--by"), options.get("--screen")
+    # mac is the word installs that predate the rename send.
     if len(flags) % 2 or len(options) != len(flags) // 2 or not set(options) <= {"--by", "--screen"} \
-            or by not in (None, "mac", "telegram") or (screen is not None and re.fullmatch(r"[0-9a-f]{16}", screen) is None):
+            or by not in (None, "vibejump", "telegram", "mac") or (screen is not None and re.fullmatch(r"[0-9a-f]{16}", screen) is None):
         return fail(usage)
     if choice not in CHOICES:
         return fail("invalid choice")

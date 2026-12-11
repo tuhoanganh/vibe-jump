@@ -77,7 +77,7 @@ class Hands:
     def answer(self, job: AnswerJob) -> AnswerOutcome:
         if time.time() > job.deadline:
             return AnswerRefused(True, STALE)
-        args = [job.pane.value, job.answer.value, "--by", "telegram", "--screen", job.screen]
+        args = [job.pane.value, job.answer.value, "--screen", job.screen]
         try:
             out = self._run(args, job.expect, ANSWER_TIMEOUT_S)
         except subprocess.TimeoutExpired:

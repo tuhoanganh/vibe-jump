@@ -10,8 +10,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -19,7 +19,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -54,8 +54,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -63,7 +63,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -98,8 +98,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -107,7 +107,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -141,8 +141,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -150,7 +150,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -185,8 +185,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -194,7 +194,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -230,8 +230,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -239,7 +239,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -274,8 +274,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -283,7 +283,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -318,8 +318,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -327,7 +327,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -361,8 +361,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -370,7 +370,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",
@@ -405,8 +405,8 @@
       ],
       "endings" : [
         {
-          "source" : "mac",
-          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered on Mac: Allow Once"
+          "source" : "vibejump",
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered in VibeJump: Allow Once"
         },
         {
           "source" : "telegram",
@@ -414,7 +414,7 @@
         },
         {
           "source" : "terminal",
-          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered in the terminal"
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered in Terminal (Remote Machine)"
         },
         {
           "source" : "gone",

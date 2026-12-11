@@ -2386,17 +2386,17 @@ def _check_core_ask_notice(tmp: Path) -> None:
     request = asks.fingerprint("python3 -c 'print(4201)'")
 
     def notice(**fields):
-        body = {"pane": "%1", "choice": "no", "by": "mac", "request": request}
+        body = {"pane": "%1", "choice": "no", "by": "vibejump", "request": request}
         body.update(fields)
         return model.Record(0, model.RecordKind.ANSWER, None, body)
 
     effects = core.handle([_batch([notice(request="0" * 16)])], 1000.0)
     _eq(_edits(effects), [])
-    effects = core.handle([_batch([notice(choice="maybe"), notice(by="vm"), notice(pane="x")])], 1000.0)
-    _eq(core.last_stats.poison, 3)
+    effects = core.handle([_batch([notice(choice="maybe"), notice(by="vm"), notice(by=5), notice(pane="x")])], 1000.0)
+    _eq(core.last_stats.poison, 4)
     effects = core.handle([_batch([notice()])], 1000.0)
     edit = _edits(effects)[0]
-    if not edit.text.endswith("\n\nAnswered on Mac: Deny"):
+    if not edit.text.endswith("\n\nAnswered in VibeJump: Deny"):
         raise AssertionError(edit.text)
     core.handle([_accept(edit)], 1000.0)
     _eq(_press_replies(_press(core, "tok01", 1, 101)), ["expired"])
@@ -2414,7 +2414,7 @@ def _check_core_ask_notice(tmp: Path) -> None:
     _post_ask(race)
     job = _press(race, "tok01", 1, 101).jobs[0]
     first = race.handle([_batch([notice(choice="always")])], 1000.0)
-    _eq(_edits(first)[0].text.endswith("Answered on Mac: Always Allow"), True)
+    _eq(_edits(first)[0].text.endswith("Answered in VibeJump: Always Allow"), True)
     race.handle([_accept(_edits(first)[0])], 1000.0)
     later = race.handle([model.AnswerDone(job, model.AnswerRefused(False, "Claude shows no permission prompt in "
                                                                            "that pane."))], 1000.0)
@@ -2425,7 +2425,7 @@ def _check_core_ask_notice(tmp: Path) -> None:
     second = _raise_ask(replaced, tool_input={"command": "ls"})
     replaced.handle([_accept(second[0], message_id=601)], 1000.0)
     effects = replaced.handle([_batch([notice(choice="yes")])], 1000.5)
-    _eq([(edit.message_id, edit.text.endswith("Answered on Mac: Allow Once")) for edit in _edits(effects)],
+    _eq([(edit.message_id, edit.text.endswith("Answered in VibeJump: Allow Once")) for edit in _edits(effects)],
         [(600, True)])
 
 
@@ -2436,16 +2436,17 @@ def _check_core_ask_terminal(tmp: Path) -> None:
                                tool_response={})])], 1001.0)
     _eq(_edits(core.handle([], 1003.9)), [])
     edit = _edits(core.handle([], 1004.0))[0]
-    if not edit.text.endswith("\n\nAnswered in the terminal"):
+    if not edit.text.endswith("\n\nAnswered in Terminal (Remote Machine)"):
         raise AssertionError(edit.text)
 
     grace = _ask_core()
     _post_ask(grace)
     grace.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="Bash", tool_input=BASH_ASK,
                                 tool_response={})])], 1001.0)
+    # An install that predates the rename still sends mac.
     body = {"pane": "%1", "choice": "yes", "by": "mac", "request": asks.fingerprint(BASH_ASK["command"])}
     edit = _edits(grace.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, body)])], 1002.0))[0]
-    _eq(edit.text.endswith("Answered on Mac: Allow Once"), True)
+    _eq(edit.text.endswith("Answered in VibeJump: Allow Once"), True)
 
     probed = _ask_core()
     _post_ask(probed)
@@ -2460,7 +2461,7 @@ def _check_core_ask_terminal(tmp: Path) -> None:
     _eq(_edits(probed.handle([model.ProbeDone(jobs[0], None)], 1045.0)), [])
     jobs = probed.handle([], 1060.0).jobs
     edit = _edits(probed.handle([model.ProbeDone(jobs[0], False)], 1060.0))[0]
-    _eq(edit.text.endswith("Answered in the terminal"), True)
+    _eq(edit.text.endswith("Answered in Terminal (Remote Machine)"), True)
 
     ended = _ask_core()
     _post_ask(ended)
@@ -2534,9 +2535,10 @@ def _check_core_ask_endings(tmp: Path) -> None:
     _post_ask(core)
     second = _raise_ask(core)
     core.handle([_accept(second[0], message_id=601)], 1000.0)
+    # An install that predates the rename still sends mac.
     body = {"pane": "%1", "choice": "yes", "by": "mac", "request": asks.fingerprint(BASH_ASK["command"])}
     effects = core.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, body)])], 1000.5)
-    _eq([(edit.message_id, edit.text.endswith("Answered on Mac: Allow Once")) for edit in _edits(effects)],
+    _eq([(edit.message_id, edit.text.endswith("Answered in VibeJump: Allow Once")) for edit in _edits(effects)],
         [(601, True)])
 
     unknown = _ask_core()
@@ -2545,7 +2547,7 @@ def _check_core_ask_endings(tmp: Path) -> None:
     effects = unknown.handle([model.AnswerDone(job, model.AnswerUnknown())], 1001.0)
     _eq((_press_replies(effects), _edits(effects)), ([asks.UNKNOWN], []))
     _eq(_press_replies(_press(unknown, "tok01", 1, 102, now=1001.0)), ["already answered"])
-    _eq(_edits(unknown.handle([], 1004.0))[0].text.endswith("Answered in the terminal"), True)
+    _eq(_edits(unknown.handle([], 1004.0))[0].text.endswith("Answered in Terminal (Remote Machine)"), True)
 
     refused = _ask_core()
     _post_ask(refused)
@@ -2574,7 +2576,7 @@ def _check_hands(tmp: Path) -> None:
 
     _eq(hands.do(job(model.PaneAnswer.ALLOW_ONCE, time.time() + 60)).outcome, model.AnswerSent(True))
     _eq(json.loads(seen.read_text(encoding="utf-8")),
-        [["%1", "yes", "--by", "telegram", "--screen", SCREEN], "ls -la ~/Tải xuống"])
+        [["%1", "yes", "--screen", SCREEN], "ls -la ~/Tải xuống"])
     seen.unlink()
     _eq(hands.do(job(model.PaneAnswer.ALLOW_ONCE, time.time() - 1)).outcome, model.AnswerRefused(True, tmux.STALE))
     _eq(seen.exists(), False)
@@ -2596,6 +2598,13 @@ def _check_hands(tmp: Path) -> None:
     probe = model.ProbeJob(1, model.PaneId("%1"), "ls")
     _eq((broken.do(job(model.PaneAnswer.ALLOW_ONCE, 0.0)).outcome, broken.do(probe)),
         (model.AnswerUnknown(), model.ProbeDone(probe, None)))
+
+
+def _check_answer_labels() -> None:
+    _eq([model.answer_label(source, machine) for source in model.AnswerSource for machine in model.Machine],
+        ["VibeJump", "VibeJump", "Telegram", "Telegram", "Terminal (Local Machine)", "Terminal (Remote Machine)"])
+    _eq([model.AnswerSource.from_wire(value) for value in ("vibejump", "telegram", "mac", "vm", None, ["x"])],
+        [model.AnswerSource.VIBEJUMP, model.AnswerSource.TELEGRAM, model.AnswerSource.VIBEJUMP, None, None, None])
 
 
 def _check_hands_parse() -> None:
@@ -2628,8 +2637,8 @@ def _check_golden_asks(root: Path) -> tuple[int, int]:
                             if answer is model.PaneAnswer.AUTO_MODE)
                 _eq(table.press("t", auto), asks.PressReply(case["confirm_reply"]))
                 _eq(_labels(ask.state.grant.keyboard()), case["confirm_rows"])
-                outcomes = {"mac": asks.answered("mac", model.PaneAnswer.ALLOW_ONCE),
-                            "telegram": asks.answered("telegram", model.PaneAnswer.AUTO_MODE),
+                outcomes = {"vibejump": asks.answered(model.AnswerSource.VIBEJUMP, model.PaneAnswer.ALLOW_ONCE),
+                            "telegram": asks.answered(model.AnswerSource.TELEGRAM, model.PaneAnswer.AUTO_MODE),
                             "terminal": asks.TERMINAL, "gone": asks.GONE}
                 for ending in case["endings"]:
                     _eq(asks.closing(case["html"], outcomes[ending["source"]]), ending["text"])
@@ -2735,7 +2744,7 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_ask_press(tmp)),
             ("a matching notice names who answered, and a Mac answer beats a racing press",
              lambda: _check_core_ask_notice(tmp)),
-            ("a dialog gone with no notice reads Answered in the terminal, and an ended session closes last",
+            ("a dialog gone with no notice reads Answered in Terminal (Remote Machine), and an ended session closes last",
              lambda: _check_core_ask_terminal(tmp)),
             ("a press keys only the dialog a probe saw for its ask, and a newer request stops the binding",
              lambda: _check_core_ask_bind(tmp)),
@@ -2744,6 +2753,8 @@ def main(argv: list[str]) -> int:
             ("a notice ends the open ask, an unknown run reopens nothing, and a refused edit is retried",
              lambda: _check_core_ask_endings(tmp)),
             ("Hands passes the screen id, skips a stale press, and reports every job", lambda: _check_hands(tmp)),
+            ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
+             _check_answer_labels),
             ("answer.py's output parses at the boundary", _check_hands_parse),
         ]
         for name, check in checks:

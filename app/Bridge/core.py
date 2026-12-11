@@ -23,8 +23,9 @@ import reducer
 import store
 import subagents
 import topics
-from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, AnswerSent, AnswerUnknown,
-                   CloseReason, CloseTopic, Command, CreateTopic, Cursor, Done, Drop, DropReason, EditAgentList,
+from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, AnswerSent, AnswerSource,
+                   AnswerUnknown, CloseReason, CloseTopic, Command, CreateTopic, Cursor, Done, Drop, DropReason,
+                   EditAgentList,
                    EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen,
                    NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
                    PanesSeen, Pinned, PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Press, Priority,
@@ -419,19 +420,19 @@ class Core:
     def _on_answer_notice(self, record) -> None:
         body = record.body
         pane = PaneId.parse(body.get("pane") if isinstance(body.get("pane"), str) else None)
-        by = body.get("by")
+        source = AnswerSource.from_wire(body.get("by"))
         request = body.get("request")
         try:
             answer = PaneAnswer(body.get("choice"))
         except ValueError:
             raise _Poison()
-        if pane is None or by not in ("mac", "telegram") or not isinstance(request, str):
+        if pane is None or source is None or not isinstance(request, str):
             raise _Poison()
-        ask = self.asks.notice(pane, answer, by, request)
+        ask = self.asks.notice(pane, answer, source, request)
         if ask is None:
-            self._log("tg ask notice unmatched", by=by)
+            self._log("tg ask notice unmatched", by=source.value)
         else:
-            self._log("tg ask notice", sid=_sid8(ask.session_id), ask=ask.id, by=by, answer=answer)
+            self._log("tg ask notice", sid=_sid8(ask.session_id), ask=ask.id, by=source.value, answer=answer)
 
     def _on_answered(self, done: AnswerDone, now: float) -> None:
         job = done.job

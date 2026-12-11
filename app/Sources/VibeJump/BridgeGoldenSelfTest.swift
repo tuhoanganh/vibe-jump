@@ -57,7 +57,7 @@ extension SelfTest {
             ("mcp__notion__search", ["query": "vibe jump", "limit": 5]),
         ]
         let endings: [(source: String, end: AskEnd)] = [
-            ("mac", .answered(by: .mac, label: PermissionAnswer.allowOnce.label(on: .pane))),
+            ("vibejump", .answered(by: .vibejump, label: PermissionAnswer.allowOnce.label(on: .pane))),
             ("telegram", .answered(by: .telegram, label: PermissionAnswer.bypass.label(on: .pane))),
             ("terminal", .terminal),
             ("gone", .gone),
@@ -106,7 +106,8 @@ extension SelfTest {
                 "rows": keyboard.map { $0.map(\.text) },
                 "confirm_rows": confirm.map { $0.map(\.text) },
                 "confirm_reply": reply,
-                "endings": endings.map { ["source": $0.source, "text": AskText.closing(message, $0.end)] },
+                // The golden replays on the VM bridge, whose sessions run on a remote machine.
+                "endings": endings.map { ["source": $0.source, "text": AskText.closing(message, $0.end, on: .remote)] },
             ])
             store.apply(hook(.stop(lastAssistantMessage: "Done."), session: session))
             check(name, true)
