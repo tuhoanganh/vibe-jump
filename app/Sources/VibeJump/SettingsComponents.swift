@@ -18,6 +18,7 @@ enum SettingsMetrics {
     static let headerTitle: CGFloat = 16
     static let contentInset: CGFloat = 20
     static let actionGap: CGFloat = 10
+    static let secretField: CGFloat = 220
     static let openPanelColumn: CGFloat = 80
     static let soundColumn: CGFloat = 120
     static let rowDetailGap: CGFloat = Space.half

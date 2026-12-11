@@ -347,33 +347,40 @@ struct SettingsView: View {
                     Text("Limits")
                     Spacer()
                     if store.routerReport != nil {
-                        Text("Hover a name to rename it").font(.caption).fontWeight(.regular).foregroundStyle(.tertiary)
+                        Text("Hover a name to rename it").font(.caption).fontWeight(.regular).foregroundStyle(Ink.secondary)
                     }
                 }
             } footer: {
                 Text("OmniRoute refreshes Claude limits about every 70 minutes unless its dashboard is open, so a number can lag behind your real usage.")
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(Ink.secondary)
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Section("OmniRoute quota for This Mac") {
+            Section("OmniRoute quota") {
                 TextField("URL", text: $routerURL)
                     .focused($routerURLFocused)
                     .onSubmit(commitRouterURL)
                     .onChange(of: routerURLFocused) { _, focused in if !focused { commitRouterURL() } }
                     .onDisappear(perform: commitRouterURL)
-                SecureField("API key", text: $routerKey)
-                HStack {
-                    Button("Save key", action: saveRouterKey)
+                SecureField("API key", text: $routerKey, prompt: Text("Paste key"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: SettingsMetrics.secretField)
+                HStack(spacing: SettingsMetrics.actionGap) {
+                    SettingsAction("Save key", action: saveRouterKey)
                         .disabled(routerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Remove key") {
+                    SettingsAction("Remove key", confirmation: .init(title: "Remove the OmniRoute key from your Keychain?",
+                                                                     message: "VibeJump stops listing OmniRoute limits until you save a key again.",
+                                                                     button: "Remove")) {
                         router.removeKey()
                         routerError = nil
                     }
                 }
-                Text(routerError ?? router.status.message)
-                    .font(.caption).foregroundStyle(routerError == nil ? Color.secondary : Color.red)
+                if let routerError {
+                    StatusLine(.error, routerError)
+                } else {
+                    StatusLine(router.status.settingsStatus, router.status.message)
+                }
                 Text("Create a separate API key in OmniRoute's API key manager and turn on 'allow usage command' for it. VibeJump keeps the key in your login Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -698,5 +705,16 @@ private enum RemotePhase: Equatable {
     var removeFailed: Bool {
         if case .removeFailed = self { return true }
         return false
+    }
+}
+
+private extension RouterUsageStatus {
+    var settingsStatus: SettingsStatus {
+        switch self {
+        case .notConfigured: .off
+        case .checking: .busy
+        case .ok: .ok
+        case .keyRejected, .usageNotAllowed, .unreachable, .badResponse: .error
+        }
     }
 }
