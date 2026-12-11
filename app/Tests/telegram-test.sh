@@ -352,6 +352,17 @@ elif op == "ask-post-t":
 elif op == "press-t":
     found = [r for r in rows if r.get("method") == "getUpdates" and r.get("got")]
     print(found[0].get("t") if found else "")
+elif op == "ask-buttons":
+    found = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+             and r.get("message_id") == int(sys.argv[3]) and r.get("buttons")]
+    print(" ".join(found[-1]["buttons"]) if found else "")
+elif op == "checked":
+    found = [r for r in rows if r.get("method") == "editMessageReplyMarkup" and r.get("ok")
+             and r.get("message_id") == int(sys.argv[3])]
+    print(",".join(str(i) for i in found[-1].get("checked", [])) if found else "none")
+elif op == "answer-t":
+    found = [r for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok") and r.get("callback") == sys.argv[3]]
+    print(found[0].get("t") if found else "")
 elif op == "ask-close-t":
     found = [r for r in rows if r.get("method") == "editMessageText" and r.get("ok")
              and r.get("message_id") == int(sys.argv[3]) and "buttons" in r]
@@ -1034,12 +1045,53 @@ has "the question answer is logged by session and question count only" "$LOG_ASK
 hasnt "the ask log holds no question text" "$LOG_ASK" "Pick a color"
 
 print -r -- '[]' > "$T/ask-updates.json"
+python3 -I -c 'import json,sys
+sample=json.load(open(sys.argv[1])); b=sample["body"]; b["session_id"]=sys.argv[2]
+q=b["tool_input"]["questions"][0]; q.update(question="Pick toppings.", header="Toppings", multiSelect=True)
+q["options"]=[{"label":"Cheese"},{"label":"Ham"},{"label":"Olives"}]
+json.dump(sample,open(sys.argv[3],"w"))' "$ROOT/app/Tests/hook-samples/s04-ask-perm-003-PermissionRequest.json" "$SID" "$T/multi.json"
+ask_hook "$T/multi.json" "$T/ask-reply-m.json" &
+ASK_CURLM=$!
+ASKM=$(until_ask ${ASK_MIDQ:-0} 0)
+ASK_MIDM=${ASKM%% *}
+MULTI=(${=$(Q ask-buttons ${ASK_MIDM:-0})})
+same "a multiSelect question offers three toggles, Other… and Submit" "${#MULTI}" "5"
+typeset -a TAPS
+tap() {  # <update id> <callback id> <button data>: appends one press to what getUpdates returns
+  TAPS+=("{\"update_id\":$1,\"callback_query\":{\"id\":\"$2\",\"from\":{\"id\":263847120},\"data\":\"$3\",\"message\":{\"message_id\":${ASK_MIDM:-0},\"chat\":{\"id\":-1005617049053}}}}")
+  print -r -- "[${(j:,:)TAPS}]" > "$T/ask-updates.tmp" && mv "$T/ask-updates.tmp" "$T/ask-updates.json"
+}
+# The owner taps as fast as a thumb goes: Cheese, Olives half a second later, then Cheese again to clear it.
+sleep 3
+TAP1=$EPOCHREALTIME; tap 920011 cb-m1 "${MULTI[1]}"
+sleep 0.5
+TAP2=$EPOCHREALTIME; tap 920012 cb-m2 "${MULTI[3]}"
+sleep 0.5
+TAP3=$EPOCHREALTIME; tap 920013 cb-m3 "${MULTI[1]}"
+for (( i=0; i<240; i++ )); do [[ -n "$(Q answer-t cb-m3)" ]] && break; sleep 0.05; done
+for (( i=0; i<100; i++ )); do [[ "$(Q checked ${ASK_MIDM:-0})" == "2" ]] && break; sleep 0.05; done
+print "  calls after the first toggle: $(Q after $TAP1 ${ASK_MIDM:-0})"
+for pair in "1 $TAP1" "2 $TAP2" "3 $TAP3"; do
+  n=${pair%% *}
+  lagged=$(lag ${pair#* } "$(Q answer-t cb-m$n)")
+  print "  toggle $n answered after ${lagged}s"
+  (( lagged < 1.5 )) && pass "toggle $n is answered within 1.5 s" || fail "toggle $n is answered within 1.5 s" "${lagged}s"
+done
+same "the keyboard ends with Olives checked and Cheese cleared" "$(Q checked ${ASK_MIDM:-0})" "2"
+wait_for "tg ask keyboard ${SID:0:8} message=${ASK_MIDM:-0} ok" "$LOG_ASK" && pass "a keyboard edit's result is logged by message id" \
+  || fail "a keyboard edit's result is logged by message id"
+tap 920014 cb-m4 "${MULTI[5]}"
+until_exit $ASK_CURLM && pass "Submit releases the held multiSelect hook" || fail "Submit releases the held multiSelect hook"
+has "the hook answers with the checked option only" "$T/ask-reply-m.json" '"answers":{"Pick toppings.":"Olives"}'
+hasnt "the ask log holds no option label" "$LOG_ASK" "Olives"
+
+print -r -- '[]' > "$T/ask-updates.json"
 # The next permission comes a few seconds later, again inside a status edit's floor.
 sleep 3
 ASK_HOOK_T=$EPOCHREALTIME
 ask_hook "$ROOT/app/Tests/hook-samples/local-008-PermissionRequest.json" "$T/ask-reply2.json" &
 ASK_CURL2=$!
-ASK2=$(until_ask ${ASK_MIDQ:-0})
+ASK2=$(until_ask ${ASK_MIDM:-0})
 ASK_MID2=${ASK2%% *}
 quick "the next ask post follows its held hook" "$(lag $ASK_HOOK_T "$(Q ask-post-t ${ASK_MID2:-0})")"
 print "  calls after the first ask post: $(Q after "$(Q ask-post-t ${ASK_MID:-0})" ${ASK_MID:-0})"
