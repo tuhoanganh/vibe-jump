@@ -391,6 +391,98 @@ check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"vibejump\",
 answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
 check "an answer whose dialog stays on screen sends no notice" [ "$(abody | cut -d' ' -f1)" = 1 ]
 check "the notice carries no request text" [ -z "$(grep -F 'print(4201)' $ASP)" ]
+
+Q_DIALOG="$RULE
+ ☐ City
+
+ Which city?
+
+ ❯ 1. Hanoi
+      The capital
+   2. Hue
+   3. Type something.
+ $RULE
+   4. Chat about this
+
+ Enter to select · ↑/↓ to navigate · Esc to cancel"
+QS='{"questions":[{"question":"Which city?","header":"City","options":["Hanoi","Hue"],"multiSelect":false}]'
+qanswer() {   # <screen> <request json>: --answer-question through the engine, with no recent key to the pane
+  print -r -- "$1" > $T/pane; print -r -- "$IDLE" > $T/after; : > $T/keys.log; [ -e $LK ] && : > $LK
+  OUT="$(print -r -- "$2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer-question user@192.0.2.10 %3 2>&1)"; RC=$?
+  KEYS="$(<$T/keys.log)"
+}
+qrefused() { [ "$OUT" = "{\"ok\": false, \"dialog\": $1, \"error\": \"$2\"}" -a -z "$KEYS" ]; }
+INVALID='{"ok": false, "error": "missing or invalid answers"}'
+QFP="$("$PYREAL" -I -c 'import hashlib, json, re
+key = json.dumps({"questions": [{"question": "Which city?", "header": "City", "options": ["Hanoi", "Hue"], "multiSelect": False}]},
+                 sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+print(hashlib.sha256(re.sub(r"\s+", "", key)[:160].encode()).hexdigest()[:16])')"
+: > $T/ssh.log
+qanswer "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}'
+check "answer-question keys the option under the cursor and reports the dialog cleared" [ "$OUT" = '{"ok": true, "cleared": true}' -a "$KEYS" = "-t %3 Enter" -a $RC -eq 0 ]
+check "a cleared Mac question answer appends one question notice for the bridge" [ "$(abody)" = "2 {\"by\":\"vibejump\",\"choice\":\"question\",\"pane\":\"%3\",\"request\":\"$QFP\"}" ]
+check "answer-question runs answer.py's key script with --by vibejump" grep -qF "'%3' question --by vibejump" $T/ssh.log
+qanswer "$IDLE" "$QS"',"answers":[{"options":[0]}]}'
+check "answer-question refuses when no question is on screen" qrefused false "Claude shows no question in that pane."
+qanswer "$BASH_DIALOG" "$QS"',"answers":[{"options":[0]}]}'
+check "answer-question takes a permission dialog for no question" qrefused false "Claude shows no question in that pane."
+qanswer "${Q_DIALOG/Which city?/Which town?}" "$QS"',"answers":[{"options":[0]}]}'
+check "answer-question refuses a dialog for another question" qrefused true "Claude's question is another one, so nothing was sent."
+qanswer "${Q_DIALOG/Type something./Da Nang}" "$QS"',"answers":[{"options":[0]}]}'
+check "answer-question refuses a dialog someone started answering in the terminal" qrefused false "Claude's question is already being answered in the terminal, so nothing was sent."
+qanswer "$Q_DIALOG" "$QS"',"answers":[{"options":[0,1]}]}'
+check "answer-question refuses two picks on a single select" [ "$OUT" = "$INVALID" -a -z "$KEYS" ]
+qanswer "$Q_DIALOG" "$QS"',"answers":[{"text":"/compact VJQ-SECRET-TEXT"}]}'
+check "answer-question refuses typed text that would run as a command" [ "$OUT" = "$INVALID" -a -z "$KEYS" ]
+qanswer "$Q_DIALOG" "$QS"',"answers":[{"text":" \n\t"}]}'
+check "answer-question refuses empty typed text, so Enter never lands on an empty row" [ "$OUT" = "$INVALID" -a -z "$KEYS" ]
+qanswer "$Q_DIALOG" "$QS"',"answers":[{"options":["0"]}]}'
+check "answer-question refuses an option that is not an index" [ "$OUT" = "$INVALID" -a -z "$KEYS" ]
+: > $T/ssh.log
+qanswer "$Q_DIALOG" 'VJQ-SECRET-TEXT'
+check "answer-question rejects a request that is not JSON before any ssh" [ "$OUT" = '{"ok":false,"error":"missing or invalid answers"}' -a $RC -eq 1 -a ! -s $T/ssh.log ]
+OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer-question user@192.0.2.10 '%3;id' </dev/null 2>&1)"
+check "answer-question rejects a bad pane id" [ "$OUT" = '{"ok":false,"error":"invalid pane id"}' ]
+check "answer-question keeps typed text out of the log and the ssh command line" [ -z "$(grep -F 'VJQ-SECRET' $T/vj.log $T/ssh.log)" ]
+TAB1="$RULE
+ ←  ☐ City  ☐ Food  ✔ Submit  →
+
+ Which city?
+
+ ❯ 1. Hanoi
+   2. Hue
+   3. Type something.
+ $RULE
+   4. Chat about this
+
+ Enter to select · Tab/Arrow keys to navigate · Esc to cancel"
+TAB2_TICKED="$RULE
+ ←  ☒ City  ☐ Food  ✔ Submit  →
+
+ Which food?
+
+ ❯ 1. [ ] Pho
+   2. [✔] Bun
+   3. [ ] Type something
+   Next
+
+ Enter to select · Tab/Arrow keys to navigate · Esc to cancel"
+QS2='{"questions":[{"question":"Which city?","header":"City","options":["Hanoi","Hue"],"multiSelect":false},{"question":"Which food?","header":"Food","options":["Pho","Bun"],"multiSelect":true}],"answers":[{"options":[0]},{"options":[0]}]}'
+print -r -- "$TAB1" > $T/pane; print -r -- "$TAB2_TICKED" > $T/after; : > $T/keys.log; : > $LK
+OUT="$(print -r -- "$QS2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$VM "$PYREAL" -I $VM/.config/vibe-jump/answer.py %3 question 2>&1)"
+check "a later question someone already ticked in the terminal stops the script after the first question's key" \
+  [ "$OUT" = '{"ok": false, "dialog": false, "error": "Claude'"'"'s question didn'"'"'t take the whole answer. Finish it in the terminal."}' -a "$(<$T/keys.log)" = "-t %3 Enter" ]
+direct "$Q_DIALOG" "$QS}" question --check
+QSCR="${${OUT#*\"screen\": \"}%\"\}}"
+check "answer.py question --check names an untouched question dialog by its screen id" [ "$OUT" = "{\"dialog\": true, \"screen\": \"$QSCR\"}" -a ${#QSCR} -eq 16 -a "$QSCR" != "$SCR" ]
+direct "${Q_DIALOG/Type something./Da Nang}" "$QS}" question --check
+check "answer.py question --check gives no screen id once the terminal has typed into it" [ "$OUT" = '{"dialog": true, "screen": null}' ]
+direct "$BASH_DIALOG" "$QS}" question --check
+check "answer.py question --check sees no question in a permission dialog" [ "$OUT" = '{"dialog": false, "screen": null}' ]
+direct "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}' question --by telegram --screen 0123456789abcdef
+check "answer.py sends nothing to a question dialog its screen id doesn't name" qrefused false "Claude's question changed, so nothing was sent."
+direct "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}' question --by telegram --screen $QSCR
+check "answer.py answers the question dialog its screen id names" [ "$OUT" = '{"ok": true, "cleared": true}' -a "$KEYS" = "-t %3 Enter" ]
 rm -rf $VM/.config/vibe-jump/bridge
 
 mv $VM/.config/vibe-jump/answer.py $T/answer.py.kept

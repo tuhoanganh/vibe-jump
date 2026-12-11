@@ -18,7 +18,8 @@ from typing import Mapping, Sequence
 import reducer
 from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditAgentList, EditAsk,
                    EditOpening, EditStatus, Live, OpeningAwaitingFill, OpeningOwed, OpeningView,
-                   PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic, RenameTopic,
+                   PostAgentList, PostAsk, PostAskPrompt, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic,
+                   RenameTopic,
                    ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts, TopicOp, TopicRecord, TopicView)
 
 TITLE_MAX_CODEPOINTS = 128
@@ -183,9 +184,11 @@ def op_key(op: TopicOp) -> tuple:
     if isinstance(op, AnswerPress):
         return ("press", op.callback_id)
     if isinstance(op, PostAsk):
-        return ("ask", op.ask)
+        return ("ask", op.ask, op.part)
     if isinstance(op, EditAsk):
-        return ("askedit", op.ask)
+        return ("askedit", op.ask, op.part)
+    if isinstance(op, PostAskPrompt):
+        return ("askprompt", op.ask, op.part, op.sequence)
     raise TypeError("unknown topic op")
 
 
@@ -206,9 +209,15 @@ def priority(op: TopicOp) -> Priority:
         return Priority.NOTICE
     if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):
         return Priority.STATUS
-    if isinstance(op, (AnswerPress, PostAsk, EditAsk)):
+    if isinstance(op, (AnswerPress, PostAsk, EditAsk, PostAskPrompt)):
         return Priority.ASK
     raise TypeError("unknown topic op")
+
+
+def paced(op: TopicOp) -> bool:
+    """A callback answer goes inside the 1 s gap and does not restart it, as on the Mac (S3.2a): a multiSelect
+    toggle's answer must not wait behind the keyboard edit of the press before it. It still spends the budget."""
+    return not isinstance(op, AnswerPress)
 
 
 def status_topic(op: TopicOp) -> int | None:

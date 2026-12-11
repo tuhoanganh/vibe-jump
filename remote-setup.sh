@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=25
+VJ_VERSION=26
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -596,21 +596,31 @@ VJ_SL_PY
 # Claude's permission dialog in that pane, for `vibe-jump --answer` over ssh and for the Telegram bridge on this host.
 # answer.py <pane> --check, request text on stdin: prints whether that pane shows a permission dialog, and the
 # dialog's screen id when it shows that request.
+# answer.py <pane> question [--by vibejump|telegram] [--screen <id>], {"questions": [...], "answers": [...]} on
+# stdin: answers Claude's question dialog with a key script. `answer.py <pane> question --check` with
+# {"questions": [...]} prints whether the pane shows a question dialog, and its screen id while it shows those
+# questions untouched.
 vj_answer_py() {
 cat <<'VJ_ANSWER_PY'
 """Answers Claude's permission dialog in a tmux pane only when the pane shows one for the expected request and
 the dialog offers the choice. It prints one JSON line and never echoes the request or option text, which can hold
-the command. Question dialogs are a different screen and are not answered here.
+the command.
 
 A command dialog matches only when the command fills whole lines, so `git push` never answers
 `git push --force`. --screen binds the answer to one dialog: the hash of its request text, which --check reports.
 
-A per-pane lock in ~/.config/vibe-jump/locks covers the capture, the digit, and the clear poll. An answer that
+A question dialog takes a key script instead of a digit: a tab per question, Enter picks and moves on in a single
+select, Enter toggles in a multi select, free text is pasted into the `Type something.` row before its Enter, and a
+set of several questions ends on a review screen that needs one more Enter. Every key waits for the screen the key
+before it should have made, and the script stops at the first screen it does not expect. Enter on an empty
+`Type something.` row cancels every answer, so no Enter is ever sent while the cursor is on one.
+
+A per-pane lock in ~/.config/vibe-jump/locks covers the capture, the keys, and the clear poll. An answer that
 finds the lock held, or that comes within QUIET_S of the pane's last key, sends nothing: it may have been meant
 for the dialog that key answered. After a cleared answer given --by, the notice {pane, choice, by, request} goes
 to the bridge's spool when the bridge is installed.
 """
-import fcntl, hashlib, json, os, re, subprocess, sys, time
+import fcntl, hashlib, json, os, re, subprocess, sys, time, unicodedata
 
 RULE = re.compile(r"^\s*─+\s*$")
 QUESTION = re.compile(r"^\s*Do you want to .+\?\s*$")
@@ -627,7 +637,25 @@ CONFIG = os.path.join(os.path.expanduser("~"), ".config", "vibe-jump")
 QUIET_S = 2
 NOTIFY_TIMEOUT_S = 2
 MAX_REQUEST = 8000
+MAX_QUESTIONS_REQUEST = 32000
 BUSY = "Another answer just ran, so nothing was sent."
+
+NUMBERED = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(\S.*?)\s*$")
+CURSOR = re.compile(r"^\s*❯\s*(\S.*?)\s*$")
+CHECKBOX = re.compile(r"^\[(.)\]\s*(.*)$")
+PLACEHOLDER = re.compile(r"^Type something\.?$")
+QUESTION_FOOT = "Esc to cancel"
+REVIEW = "Review your answers"
+KEYS = ("Down", "Up", "Enter")
+MAX_TEXT = 500
+STEP_S = 3
+POLL_S = 0.1
+MAX_MOVES = 12
+NO_QUESTION = "Claude shows no question in that pane."
+OTHER_QUESTION = "Claude's question is another one, so nothing was sent."
+CHANGED_QUESTION = "Claude's question changed, so nothing was sent."
+TOUCHED = "Claude's question is already being answered in the terminal, so nothing was sent."
+PARTIAL = "Claude's question didn't take the whole answer. Finish it in the terminal."
 
 def tmux(*args):
     try:
@@ -710,6 +738,329 @@ def answer(pane, choice, expect, screen):
             return {"ok": True, "option": digit, "cleared": True}
     return {"ok": True, "option": digit, "cleared": False}
 
+def free_text(raw):
+    """A typed answer as one pasteable line, or None. Control and format characters become spaces, and a leading
+    / or ! is refused: if the dialog left before the paste, the text would run as a command in Claude's prompt."""
+    if not isinstance(raw, str):
+        return None
+    text = " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") else c for c in raw).split())
+    if not text or len(text) > MAX_TEXT or text[0] in "/!":
+        return None
+    return text
+
+def questions_key(questions):
+    """The questions as the bridge writes them for a probe. A notice names them by its fingerprint."""
+    return json.dumps({"questions": questions}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+def parse_questions(raw, answered):
+    """(questions, answers) from the request on stdin, or None. Answers are option indexes or one free text."""
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    items = body.get("questions") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= 8:
+        return None
+    questions = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        q = {"question": item.get("question"), "header": item.get("header"), "options": item.get("options"),
+             "multiSelect": item.get("multiSelect")}
+        if not isinstance(q["question"], str) or not q["question"].strip() or not isinstance(q["header"], str) \
+                or not isinstance(q["multiSelect"], bool) or not isinstance(q["options"], list) \
+                or not 1 <= len(q["options"]) <= 9 or not all(isinstance(o, str) and o.strip() for o in q["options"]):
+            return None
+        questions.append(q)
+    if not answered:
+        return questions, None
+    raw_answers = body.get("answers")
+    if not isinstance(raw_answers, list) or len(raw_answers) != len(questions):
+        return None
+    answers = []
+    for q, a in zip(questions, raw_answers):
+        if not isinstance(a, dict) or len(a) != 1:
+            return None
+        if "text" in a:
+            text = free_text(a["text"])
+            if text is None:
+                return None
+            answers.append({"text": text})
+            continue
+        picks = a.get("options")
+        if not isinstance(picks, list) or not picks \
+                or not all(type(p) is int and 0 <= p < len(q["options"]) for p in picks) \
+                or len(set(picks)) != len(picks) or (not q["multiSelect"] and len(picks) != 1):
+            return None
+        answers.append({"options": sorted(picks)})
+    return questions, answers
+
+def unbox(text):
+    """A row's text without a multi select's checkbox, and whether the box is ticked (None: no box)."""
+    m = CHECKBOX.match(text)
+    return (m[1] != " ", m[2]) if m else (None, text)
+
+def rows_of(lines):
+    """Each numbered row as [number, text, cursor], and the cursor's row when it has no number (Next)."""
+    rows = []
+    for line in lines:
+        m = NUMBERED.match(line)
+        if m:
+            rows.append([int(m[2]), m[3], m[1] is not None])
+            continue
+        m = CURSOR.match(line)
+        if m:
+            rows.append([None, m[1], True])
+    return rows
+
+def question_dialog(screen):
+    """Claude's question dialog at the bottom of the screen, as {tabs, question, rows}, its review screen as
+    {review, rows}, or None. question is the squashed text between the tab bar or rule and the first option."""
+    lines = [line.rstrip() for line in screen.splitlines()]
+    review = [i for i, line in enumerate(lines) if line.strip() == REVIEW]
+    if review:
+        rows = rows_of(lines[review[-1] + 1:])
+        if any(squash(text) == "Submitanswers" for _, text, _ in rows):
+            first = next(i for i in range(review[-1] + 1, len(lines)) if NUMBERED.match(lines[i]) or CURSOR.match(lines[i]))
+            return {"review": squash("".join(lines[review[-1] + 1:first])), "rows": rows}
+    feet = [i for i, line in enumerate(lines) if QUESTION_FOOT in line]
+    if not feet:
+        return None
+    firsts = [i for i in range(feet[-1]) if NUMBERED.match(lines[i]) and NUMBERED.match(lines[i])[2] == "1"]
+    if not firsts:
+        return None
+    first = firsts[-1]
+    top = max((j for j in range(first) if RULE.match(lines[j]) or "←" in lines[j]), default=-1)
+    tabs = lines[top] if top >= 0 and "←" in lines[top] else None
+    return {"tabs": tabs, "question": squash("".join(lines[top + 1:first])), "rows": rows_of(lines[first:feet[-1]]),
+            "navigate": "to navigate" in lines[feet[-1]]}
+
+def is_question(d):
+    """A question dialog, not a permission dialog: a review screen, a tab bar, the question footer's navigation
+    hint, or a free text or chat row."""
+    if d is None:
+        return False
+    if "review" in d or d["tabs"] is not None or d["navigate"]:
+        return True
+    return any(PLACEHOLDER.match(unbox(text)[1]) or text == "Chat about this" for _, text, _ in d["rows"])
+
+def same_label(row, label):
+    row, label = squash(row), squash(label)
+    return row == label or (len(row) >= 20 and label.startswith(row.rstrip("…")))
+
+def numbered(d):
+    return {n: text for n, text, _ in d["rows"] if n is not None}
+
+def on_question(d, q):
+    """d shows question q: its text, each option in order, and the free text row after them."""
+    if d is None or "review" in d or not d["question"].endswith(squash(q["question"])):
+        return False
+    rows = numbered(d)
+    return all(k in rows and same_label(unbox(rows[k])[1], label) for k, label in enumerate(q["options"], 1)) \
+        and len(q["options"]) + 1 in rows
+
+def shows_all(d, questions):
+    """d shows the first question, and its tab bar names every question in order."""
+    if not on_question(d, questions[0]):
+        return False
+    if d["tabs"] is None:
+        return len(questions) == 1
+    tabs, at = squash(d["tabs"]), 0
+    for q in questions:
+        header = squash(q["header"])
+        if header:
+            at = tabs.find(header, at)
+            if at < 0:
+                return False
+            at += len(header)
+    return True
+
+def blank(d, q):
+    """d shows question q with no box ticked and no text typed."""
+    rows = numbered(d)
+    typed = unbox(rows[len(q["options"]) + 1])[1]
+    return PLACEHOLDER.match(typed) is not None and not any(unbox(text)[0] for text in rows.values())
+
+def untouched(d, questions):
+    """d shows the questions as Claude drew them: no tab answered, and the first one blank. The other tabs are
+    off screen, so the key script checks each one as it reaches it."""
+    if not shows_all(d, questions):
+        return False
+    if d["tabs"] is not None and d["tabs"].count("☐") != len(questions):
+        return False
+    return blank(d, questions[0])
+
+def question_id(questions):
+    """The screen id of a dialog that shows these questions untouched. It comes from the questions, not from how
+    they are drawn, so a terminal of another width keeps it."""
+    return hashlib.sha256(("q" + questions_key(questions)).encode("utf-8")).hexdigest()[:16]
+
+def cursor(d):
+    """(number, text) of the row under the cursor, or None."""
+    return next(((n, text) for n, text, on in d["rows"] if on), None) if d is not None else None
+
+def ticked(d, n):
+    text = numbered(d).get(n)
+    return text is not None and unbox(text)[0] is True
+
+class Stop(Exception):
+    """The screen is not the one the last key should have made."""
+
+class Keys:
+    def __init__(self, pane):
+        self.pane = pane
+        self.sent = False
+
+    def read(self):
+        return question_dialog(tmux("capture-pane", "-p", "-t", self.pane))
+
+    def wait(self, test):
+        """The screen once test holds for two reads in a row: a capture taken while Claude redraws can show half
+        a frame."""
+        deadline = time.time() + STEP_S
+        held = False
+        while True:
+            d = self.read()
+            ok = test(d)
+            if ok and held:
+                return d
+            held = ok
+            if time.time() >= deadline:
+                raise Stop()
+            time.sleep(POLL_S)
+
+    def key(self, name):
+        if name not in KEYS:
+            raise Stop()
+        tmux("send-keys", "-t", self.pane, name)
+        self.sent = True
+
+    def paste(self, text):
+        """The text goes to tmux on stdin and is pasted, so it never reaches an argument vector or a key name."""
+        name = "vjq-" + os.urandom(6).hex()
+        try:
+            subprocess.run(["tmux", "load-buffer", "-b", name, "-"], input=text.encode("utf-8"), capture_output=True)
+        except OSError:
+            raise Stop()
+        tmux("paste-buffer", "-p", "-d", "-b", name, "-t", self.pane)
+        self.sent = True
+
+    def move(self, q, target):
+        """The cursor onto numbered row target of question q, one arrow key at a time."""
+        for _ in range(MAX_MOVES):
+            d = self.wait(lambda d: on_question(d, q) and cursor(d) is not None)
+            at = cursor(d)[0]
+            if at == target:
+                return d
+            self.key("Up" if at is None or at > target else "Down")
+            self.wait(lambda d: not on_question(d, q) or cursor(d) is None or cursor(d)[0] != at)
+        raise Stop()
+
+    def enter(self, q, target):
+        """Enter on the row it is meant for, read just before the key, never on an empty Type something row.
+        target None is a multi select's Next row."""
+        d = self.read()
+        at = cursor(d)
+        if not on_question(d, q) or at is None:
+            raise Stop()
+        if target is None:
+            if at[0] not in (None, len(q["options"]) + 2) or squash(unbox(at[1])[1]) not in ("Next", "Submit"):
+                raise Stop()
+        elif at[0] != target:
+            raise Stop()
+        if PLACEHOLDER.match(unbox(at[1])[1]) or (at[0] == len(q["options"]) + 1 and not unbox(at[1])[1].strip()):
+            raise Stop()
+        self.key("Enter")
+
+    def type_in(self, q, text):
+        """Pastes text into q's free text row, read just before the paste, and waits for the row to show it."""
+        other = len(q["options"]) + 1
+        self.move(q, other)
+        d = self.read()
+        if not on_question(d, q) or cursor(d) != (other, numbered(d)[other]):
+            raise Stop()
+        self.paste(text)
+        want = squash(text)[:16]
+        return self.wait(lambda d: on_question(d, q) and cursor(d) == (other, numbered(d)[other])
+                         and squash(unbox(numbered(d)[other])[1]).startswith(want))
+
+def gone(d):
+    return not is_question(d)
+
+def drive(keys, questions, answers):
+    for q, a in zip(questions, answers):
+        before = keys.wait(lambda d: on_question(d, q))
+        if not blank(before, q):
+            raise Stop()
+        left = lambda d: gone(d) or "review" in d or not on_question(d, q) or d["tabs"] != before["tabs"]
+        other = len(q["options"]) + 1
+        if q["multiSelect"]:
+            for n in [p + 1 for p in a.get("options", [])]:
+                keys.move(q, n)
+                keys.enter(q, n)
+                keys.wait(lambda d: on_question(d, q) and ticked(d, n))
+            if "text" in a:
+                d = keys.type_in(q, a["text"])
+                if not ticked(d, other):
+                    keys.enter(q, other)
+                    d = keys.wait(lambda d: left(d) or ticked(d, other))
+                    if left(d):
+                        continue
+            keys.move(q, other)
+            keys.key("Down")
+            keys.wait(lambda d: on_question(d, q) and cursor(d) is not None and cursor(d)[0] != other
+                      and squash(unbox(cursor(d)[1])[1]) in ("Next", "Submit"))
+            keys.enter(q, None)
+        elif "text" in a:
+            keys.type_in(q, a["text"])
+            keys.enter(q, other)
+        else:
+            n = a["options"][0] + 1
+            keys.move(q, n)
+            keys.enter(q, n)
+        keys.wait(left)
+    d = settled(keys)
+    if d is None:
+        return
+    said = [a["text"] if "text" in a else ", ".join(q["options"][p] for p in a["options"])
+            for q, a in zip(questions, answers)]
+    # Each review line ends →<the answer it shows>. Anything missing or different leaves the dialog for the terminal.
+    lines = d["review"].split("●")[1:]
+    if len(lines) != len(said) or not all(line.endswith("→" + squash(s)) for line, s in zip(lines, said)):
+        raise Stop()
+    at = cursor(d)
+    if at is None or squash(at[1]) != "Submitanswers":
+        raise Stop()
+    keys.key("Enter")
+    settled(keys, review=False)
+
+def settled(keys, review=True):
+    """The review screen, or None once no question dialog shows."""
+    d = keys.wait(lambda d: gone(d) or (review and "review" in d))
+    return None if gone(d) else d
+
+def check_questions(pane, questions):
+    d = question_dialog(tmux("capture-pane", "-p", "-t", pane))
+    return {"dialog": is_question(d), "screen": question_id(questions) if is_question(d) and untouched(d, questions) else None}
+
+def answer_questions(keys, questions, answers, screen):
+    d = keys.read()
+    if not is_question(d):
+        return {"ok": False, "dialog": False, "error": NO_QUESTION}
+    if not shows_all(d, questions):
+        return {"ok": False, "dialog": True, "error": OTHER_QUESTION}
+    if screen is not None and question_id(questions) != screen:
+        return {"ok": False, "dialog": False, "error": CHANGED_QUESTION}
+    if not untouched(d, questions):
+        return {"ok": False, "dialog": False, "error": TOUCHED}
+    try:
+        drive(keys, questions, answers)
+    except Stop:
+        if keys.sent:
+            return {"ok": False, "dialog": False, "error": PARTIAL}
+        return {"ok": False, "dialog": True, "error": OTHER_QUESTION}
+    return {"ok": True, "cleared": True}
+
 def lock(pane):
     """The pane's lock, held until this process exits. None when another answer holds it or sent its key less
     than QUIET_S ago. The file holds the time of the pane's last key."""
@@ -750,14 +1101,21 @@ def fail(error):
     return 2
 
 def main(argv):
-    usage = "usage: answer.py <pane> <yes|always|auto|no> [--by vibejump|telegram] [--screen <id>] | <pane> --check"
+    usage = "usage: answer.py <pane> <yes|always|auto|no|question> [--by vibejump|telegram] [--screen <id>]" \
+            " | <pane> [question] --check"
     if len(argv) < 2 or re.fullmatch(r"%[0-9]+", argv[0]) is None:
         return fail(usage)
     pane = argv[0]
-    expect = sys.stdin.read(MAX_REQUEST + 1)
+    expect = sys.stdin.read(MAX_QUESTIONS_REQUEST + 1)
     if argv[1:] == ["--check"]:
         found = dialog(tmux("capture-pane", "-p", "-t", pane))
         print(json.dumps({"dialog": found is not None, "screen": screen_id(found[0]) if shows(found, expect) else None}))
+        return 0
+    if argv[1:] == ["question", "--check"]:
+        parsed = parse_questions(expect, answered=False) if len(expect) <= MAX_QUESTIONS_REQUEST else None
+        if parsed is None:
+            return fail("missing or invalid questions")
+        print(json.dumps(check_questions(pane, parsed[0])))
         return 0
     choice, flags = argv[1], argv[2:]
     options = dict(zip(flags[::2], flags[1::2]))
@@ -766,17 +1124,33 @@ def main(argv):
     if len(flags) % 2 or len(options) != len(flags) // 2 or not set(options) <= {"--by", "--screen"} \
             or by not in (None, "vibejump", "telegram", "mac") or (screen is not None and re.fullmatch(r"[0-9a-f]{16}", screen) is None):
         return fail(usage)
-    if choice not in CHOICES:
+    if choice == "question":
+        parsed = parse_questions(expect, answered=True) if len(expect) <= MAX_QUESTIONS_REQUEST else None
+        if parsed is None:
+            print(json.dumps({"ok": False, "error": "missing or invalid answers"}))
+            return 0
+    elif choice not in CHOICES:
         return fail("invalid choice")
-    if not expect.strip() or len(expect) > MAX_REQUEST:
+    elif not expect.strip() or len(expect) > MAX_REQUEST:
         return fail("missing or oversized request text")
     fd = lock(pane)
     if fd is None:
         print(json.dumps({"ok": False, "dialog": True, "error": BUSY}))
         return 0
-    result = answer(pane, choice, expect, screen)
-    if result["ok"]:
-        stamp(fd)
+    if choice == "question":
+        keys = Keys(pane)
+        try:
+            result = answer_questions(keys, parsed[0], parsed[1], screen)
+        except Exception:
+            result = {"ok": False, "dialog": not keys.sent, "error": PARTIAL if keys.sent else "answer failed"}
+        finally:
+            if keys.sent:
+                stamp(fd)
+        expect = questions_key(parsed[0])
+    else:
+        result = answer(pane, choice, expect, screen)
+        if result["ok"]:
+            stamp(fd)
     print(json.dumps(result), flush=True)
     if by is not None and result.get("cleared"):
         notify(pane, choice, by, expect)

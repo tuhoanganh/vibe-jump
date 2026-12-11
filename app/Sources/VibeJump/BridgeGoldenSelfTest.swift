@@ -37,6 +37,97 @@ extension SelfTest {
         writeSubagentsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/subagents"))
         checkSubagentTranscript(samplesDir: samplesDir)
         await writeAsksGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/asks"))
+        await writeQuestionsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/asks"))
+    }
+
+    /// The VM bridge posts a question set the way the Mac would: a message per question with the same text and buttons,
+    /// the empty Submit and a toggle on a multiSelect question, Other…'s prompt, the pick each question shows, each
+    /// ending's text, and the answer.py request the panel sends for the same choices. Typed answers here are one clean
+    /// line, the only kind a VM pastes; text_rules holds the cleaning both sides apply before a paste.
+    private static func writeQuestionsGolden(to outDir: URL) async {
+        func option(_ label: String, _ description: String? = nil) -> [String: Any] {
+            description.map { ["label": label, "description": $0] } ?? ["label": label]
+        }
+        let inputs: [(questions: [[String: Any]], choices: [QuestionChoice])] = [
+            ([["question": "Pick a color?", "header": "Color", "multiSelect": false, "options": [option("Red", "Warm <hot> & bright"), option("Blue", "Cool")]],
+              ["question": "Pick letters?", "header": "Letters", "multiSelect": true, "options": [option("A"), option("B"), option("C <c> & d")]],
+              ["question": "Type a word?", "header": "Word", "multiSelect": false, "options": [option("Foo"), option("Bar")]]],
+             [.options(["Blue"]), .options(["C <c> & d", "A"]), .text("VJP text here")]),
+            ([["question": "Which city should the trip start in, given the weather this week and the train times between them?",
+               "options": [option(String(repeating: "Ho Chi Minh City ", count: 3)), option("Huế", "Cố đô")]]],
+             [.text("Đà Nẵng")]),
+            ([["question": "Which toppings?", "header": "Toppings", "multiSelect": true, "options": [option("Cheese"), option("Olives"), option("Ham")]]],
+             [.options(["Olives"])]),
+        ]
+        let endings: [(source: String, end: AskEnd)] = [
+            ("vibejump", .answered(by: .vibejump, label: nil)), ("telegram", .answered(by: .telegram, label: nil)),
+            ("terminal", .terminal), ("gone", .gone),
+        ]
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        var asks: [[String: Any]] = []
+        for (index, item) in inputs.enumerated() {
+            let name = "bridge golden questions \(index)"
+            let input: [String: Any] = ["questions": item.questions]
+            guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
+                  let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+                check(name, false, "input did not encode")
+                continue
+            }
+            let request = hook(.permissionRequest(ToolCall(name: "AskUserQuestion", input: json, useId: nil), suggestions: []),
+                               session: "golden-question-\(index)")
+            let key = SessionKey(request)
+            store.apply(request)
+            _ = await store.reply(to: request)
+            guard let held = store.held[key], case .question(let ask) = held.prompt, held.route == .pane,
+                  let paneRequest = ask.paneRequest(choices: item.choices) else {
+                check(name, false, "no pane question held")
+                continue
+            }
+            var table = TelegramAsks(leftovers: [])
+            table.hold(key, held)
+            let posts = table.posts(thread: { _ in 7 })
+            var messages: [[String: Any]] = []
+            for (number, post) in posts.enumerated() {
+                guard case .post(_, let thread, let part, let text, let keyboard) = post else { continue }
+                _ = table.finish(.post(key, threadId: thread, part: part, text: text, keyboard: keyboard),
+                                 .ok(TelegramReply(messageId: 900 + number)))
+                guard var message = table.messages[part], case .question(let asked, _) = message.kind else { continue }
+                var entry: [String: Any] = ["html": text, "rows": keyboard.map { $0.map(\.text) }, "prompt": AskText.prompt(message)]
+                if asked.multiSelect, let token = keyboard.joined().last.map({ String($0.data.split(separator: ":")[1]) }) {
+                    if case .update(nil, let reply) = table.press(token: token, index: keyboard.joined().count - 1, current: { _, _ in true }) {
+                        entry["empty_submit"] = reply
+                    }
+                    if case .update(.keyboard(_, _, let toggled)?, _) = table.press(token: token, index: 0, current: { _, _ in true }) {
+                        entry["toggled_rows"] = toggled.map { $0.map(\.text) }
+                    }
+                }
+                message.state = .picked(item.choices[part.index])
+                entry["picked"] = AskText.picked(message)
+                entry["endings"] = endings.map { ["source": $0.source, "text": AskText.closing(message, $0.end, on: .remote)] }
+                messages.append(entry)
+            }
+            let choices: [[String: Any]] = item.choices.map {
+                switch $0 {
+                case .options(let labels): ["options": labels]
+                case .text(let text): ["text": text]
+                }
+            }
+            asks.append(["tool_input": input, "messages": messages, "choices": choices,
+                         "request": String(decoding: paneRequest, as: UTF8.self)])
+            store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "golden-question-\(index)"))
+            check(name, messages.count == item.questions.count, "\(messages.count) messages")
+        }
+        let raws = ["  Da\nNang ", "a\u{200B}b\tc\u{2028}d", "/compact", "  !ls", "\u{1B}[201~x", "\n\t ", String(repeating: "x", count: 501)]
+        let rules: [[String: Any]] = raws.map { ["raw": $0, "text": QuestionAsk.paneText($0) ?? NSNull()] }
+        let document: [String: Any] = ["case": "question", "asks": asks, "text_rules": rules]
+        do {
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            try (data + Data("\n".utf8)).write(to: outDir.appendingPathComponent("question.json"), options: .atomic)
+            check("bridge golden questions writes every case", asks.count == inputs.count, "wrote \(asks.count) of \(inputs.count)")
+        } catch {
+            check("bridge golden questions writes every case", false, "\(error)")
+        }
     }
 
     /// The VM bridge posts a pane permission the way the Mac would: the same text, the dialog's expected request,

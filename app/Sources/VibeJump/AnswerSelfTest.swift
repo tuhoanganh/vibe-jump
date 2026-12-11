@@ -9,6 +9,7 @@ extension SelfTest {
         await checkPaneReplyIsImmediate(engine)
         await checkPaneAskClears()
         await checkPaneAnswers()
+        await checkPaneQuestionAnswers()
         await checkAnswerStdinWithNoReader()
         await checkHeldAlwaysAllow()
         await checkAnswerRow(engine)
@@ -174,7 +175,7 @@ extension SelfTest {
         let inFlight = store.cards.first { $0.sessionKey == twice }?.ask?.sending
         store.answer(twice, .deny)
         _ = await waitFor(seconds: 3) { store.held[twice] == nil }
-        check("a second click while the first answer is on its way sends nothing", inFlight == .allowOnce && argvs().count == 1 && argvs().first?[3] == "yes" && stdins() == [command], "\(argvs()) \(stdins())")
+        check("a second click while the first answer is on its way sends nothing", inFlight == .answer(.allowOnce) && argvs().count == 1 && argvs().first?[3] == "yes" && stdins() == [command], "\(argvs()) \(stdins())")
         unsetenv("VJ_ANSWER_DELAY")
 
         store.banner = nil
@@ -198,6 +199,59 @@ extension SelfTest {
         store.answer(stuck, .allowOnce)
         _ = await waitFor(seconds: 3) { store.banner != nil }
         check("a key that leaves the dialog on screen keeps the ask and says so", store.held[stuck] != nil && store.held[stuck]?.sending == nil && store.banner?.contains("still shows") == true, store.banner ?? "")
+    }
+
+    /// A VM question returns its hook at once, as a permission does, and the panel answers it with answer.py's key script:
+    /// the questions and the answers, typed text cleaned to one line, go to `--answer-question` on stdin.
+    private static func checkPaneQuestionAnswers() async {
+        let (engine, log) = answerEngine()
+        defer { try? FileManager.default.removeItem(atPath: (log as NSString).deletingLastPathComponent); unsetenv("VJ_ANSWER_REPLY"); unsetenv("VJ_ANSWER_DELAY") }
+        let store = SessionStore(engine: engine)
+        func recorded(_ prefix: String) -> [String] {
+            ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        }
+        let questions: JSONValue = .object(["questions": .array([
+            .object(["question": .string("Pick a color?"), "header": .string("Color"), "multiSelect": .bool(false),
+                     "options": .array([.object(["label": .string("Red")]), .object(["label": .string("Blue")])])]),
+            .object(["question": .string("Type a word?"), "multiSelect": .bool(true),
+                     "options": .array([.object(["label": .string("Foo")]), .object(["label": .string("Bar")])])]),
+        ])])
+        func ask(_ session: String) async -> (SessionKey, HookReply) {
+            let request = hook(.permissionRequest(tool("AskUserQuestion", input: questions), suggestions: []), session: session, pane: "%3")
+            store.apply(request)
+            return (SessionKey(request), await store.reply(to: request))
+        }
+        let sent = #"{"answers":[{"options":[1]},{"text":"Da Nang"}],"questions":[{"header":"Color","multiSelect":false,"options":["Red","Blue"],"question":"Pick a color?"},{"header":"","multiSelect":true,"options":["Foo","Bar"],"question":"Type a word?"}]}"#
+
+        setenv("VJ_ANSWER_REPLY", #"{"ok": true, "cleared": true}"#, 1)
+        setenv("VJ_ANSWER_DELAY", "0.6", 1)
+        let (key, reply) = await ask("q-pane")
+        var empty = false
+        if case .empty = reply { empty = true }
+        check("a VM question returns its hook at once and waits on the pane", empty && store.held[key]?.route == .pane)
+        store.answer(key, choices: [.options(["Blue"]), .text(" Da\nNang ")])
+        let inFlight = store.cards.first { $0.sessionKey == key }?.ask?.sending
+        store.answer(key, choices: [.options(["Red"]), .options(["Foo"])])
+        let done = await waitFor(seconds: 3) { store.held[key] == nil }
+        check("the panel's question answer runs the key script once with the questions and answers on stdin",
+              done && inFlight == .choices && recorded("ARGV: ") == ["--answer-question \(vm) %3"] && recorded("STDIN: ") == [sent],
+              "\(recorded("ARGV: ")) \(recorded("STDIN: "))")
+        unsetenv("VJ_ANSWER_DELAY")
+
+        store.banner = nil
+        try? FileManager.default.removeItem(atPath: log)
+        let (command, _) = await ask("q-command")
+        store.answer(command, choices: [.options(["Red"]), .text("/compact")])
+        check("a typed answer that would run as a command sends nothing and says why",
+              recorded("ARGV: ").isEmpty && store.held[command]?.sending == nil && store.banner?.contains("can't start with /") == true, store.banner ?? "")
+
+        store.banner = nil
+        setenv("VJ_ANSWER_REPLY", #"{"ok": false, "dialog": false, "error": "Claude's question didn't take the whole answer. Finish it in the terminal."}"#, 1)
+        let (partial, _) = await ask("q-partial")
+        store.answer(partial, choices: [.options(["Red"]), .options(["Foo", "Bar"])])
+        _ = await waitFor(seconds: 3) { store.banner != nil }
+        check("a key script that stopped partway drops the card and sends the owner to the terminal",
+              store.held[partial] == nil && store.banner?.contains("Finish it in the terminal") == true, store.banner ?? "")
     }
 
     @MainActor private final class SettleBox {

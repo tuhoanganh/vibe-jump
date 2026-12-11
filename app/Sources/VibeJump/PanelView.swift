@@ -745,7 +745,7 @@ private struct SessionCardView: View {
     @ViewBuilder private var heldPrompt: some View {
         switch card.heldPrompt {
         case .question(let ask)?:
-            QuestionPrompt(ask: ask, onTyping: onTyping, onSubmit: onChoose)
+            QuestionPrompt(ask: ask, sending: card.ask?.sending != nil, onTyping: onTyping, onSubmit: onChoose)
                 .id(card.heldAskId)
                 .padding(.leading, inset)
                 .padding(.top, 2)
@@ -755,7 +755,7 @@ private struct SessionCardView: View {
                 .padding(.leading, inset)
                 .padding(.top, 2)
         case .permission(let prompt)?:
-            PermissionPromptView(prompt: prompt, route: card.ask?.route ?? .hook, sending: card.ask?.sending, onAnswer: onAnswer)
+            PermissionPromptView(prompt: prompt, route: card.ask?.route ?? .hook, sending: card.ask?.sending?.answer, onAnswer: onAnswer)
                 .padding(.leading, inset)
                 .padding(.top, 4)
         case nil:

@@ -329,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
             keys = [b for row in markup.get("inline_keyboard") or [] for b in row]
             entry["buttons"] = [b.get("callback_data") for b in keys]
             entry["checked"] = [i for i, b in enumerate(keys) if str(b.get("text", "")).startswith("✓")]
+            if markup.get("force_reply"):
+                entry["force_reply"] = True
         if method == "answerCallbackQuery":
             entry["callback"] = params.get("callback_query_id")
         if method == "createForumTopic" and isinstance(result, dict):

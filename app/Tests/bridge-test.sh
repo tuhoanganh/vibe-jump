@@ -195,6 +195,23 @@ elif op == "ask-keys":
     print(" ".join(edits[-1]["buttons"]) if edits else "")
 elif op == "answered":
     print(" ".join(str(r.get("callback")) for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok")))
+elif op == "ask-posts":
+    tid = int(sys.argv[3])
+    print(" ".join(str(r.get("message_id")) for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                   and r.get("thread") == tid and r.get("buttons")))
+elif op == "ask-buttons":
+    mid = int(sys.argv[3])
+    print(" ".join(next((r["buttons"] for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+                         and r.get("message_id") == mid), [])))
+elif op == "checked":
+    mid = int(sys.argv[3])
+    edits = [r for r in rows if r.get("method") == "editMessageReplyMarkup" and r.get("ok") and r.get("message_id") == mid]
+    print(" ".join(str(i) for i in edits[-1].get("checked", [])) if edits else "")
+elif op == "prompt":
+    tid = int(sys.argv[3])
+    ids = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
+           and r.get("thread") == tid and r.get("force_reply")]
+    print(ids[-1] if ids else "")
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -592,6 +609,147 @@ ck "a seventh permission posts its message" raise_ask 4207
 after_quiet
 ck "a legacy --by mac answer prints the pinned line" [ "$(legacy_answer yes "$(ask_cmd 4207)")" = '{"ok": true, "option": 1, "cleared": true}' ]
 ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4207)" vibejump:yes) ]"
+
+# A question set posts one message per question, and answer.py answers the stub's question dialog with a key
+# script: from Telegram presses, an Other… reply, or the Mac's `--answer-question`. The stub draws the dialog as
+# S0.5 measured it and ends it declined on an Enter on an empty `Type something.` row, as Claude does.
+QUESTION6="$STUB/${PANE6#%}.question"; ANSWERED6="$STUB/${PANE6#%}.answered"; QKEYS6="$STUB/${PANE6#%}.qkeys"
+Q3='{"questions":[{"question":"Pick a color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Warm"},{"label":"Blue"}]},{"question":"Pick letters?","header":"Letters","multiSelect":true,"options":[{"label":"A"},{"label":"B"},{"label":"C"}]},{"question":"Type a word?","header":"Word","multiSelect":false,"options":[{"label":"Foo"},{"label":"Bar"}]}]}'
+Q2='{"questions":[{"question":"Pick a color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Warm"},{"label":"Blue"}]},{"question":"Pick letters?","header":"Letters","multiSelect":true,"options":[{"label":"A"},{"label":"B"},{"label":"C"}]}]}'
+Q1='{"questions":[{"question":"Which city?","header":"City","multiSelect":false,"options":[{"label":"Hanoi"},{"label":"Hue"}]}]}'
+QM='{"questions":[{"question":"Which toppings?","header":"Toppings","multiSelect":true,"options":[{"label":"Cheese"},{"label":"Olives"},{"label":"Ham"}]}]}'
+wire() {   # <AskUserQuestion input> <answers json>: answer.py's request, with each question's options as labels
+  python3 -I -c 'import json, sys
+qs = [dict(q, options=[o["label"] for o in q["options"]]) for q in json.loads(sys.argv[1])["questions"]]
+print(json.dumps({"questions": qs, "answers": json.loads(sys.argv[2])}))' "$1" "$2"
+}
+show_question() {   # <AskUserQuestion input>: the stub draws its dialog
+  printf '%s\n' "$1" > "$QUESTION6"
+  wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'to navigate'"
+}
+dismiss() { tmux send-keys -t "$PANE6" Escape; wait_until "[ ! -e \"$QUESTION6\" ]" 50; }
+mac_question() {   # <request json>: what `vibe-jump --answer-question` runs on the VM over ssh
+  printf '%s' "$1" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" question --by vibejump
+}
+answered_last() { tail -1 "$ANSWERED6" 2>/dev/null; }
+OKQ='{"ok": true, "cleared": true}'
+PARTIAL='{"ok": false, "dialog": false, "error": "Claude'"'"'s question didn'"'"'t take the whole answer. Finish it in the terminal."}'
+
+after_quiet
+show_question "$Q3"
+ck "answer.py answers three questions: a pick, two toggles, and typed text, then Submit answers" \
+  [ "$(mac_question "$(wire "$Q3" '[{"options":[1]},{"options":[0,2]},{"text":"VJP text here"}]')")" = "$OKQ" ]
+ck "and Claude's dialog took those answers" [ "$(answered_last)" = '{"answers": ["Blue", ["A", "C"], "VJP text here"]}' ]
+after_quiet
+show_question "$Q1"
+ck "answer.py types an Other answer into a single question" [ "$(mac_question "$(wire "$Q1" '[{"text":"Da Nang"}]')")" = "$OKQ" ]
+ck "and the question is answered with the text" [ "$(answered_last)" = '{"answers": ["Da Nang"]}' ]
+after_quiet
+show_question "$QM"
+ck "answer.py types an Other answer into a multi select" [ "$(mac_question "$(wire "$QM" '[{"text":"Pineapple"}]')")" = "$OKQ" ]
+ck "and ticks it before Next" [ "$(answered_last)" = '{"answers": [["Pineapple"]]}' ]
+after_quiet
+printf '%s\n' "$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["deaf"] = True; print(json.dumps(d))' "$Q1")" > "$QUESTION6"
+wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'to navigate'"
+: > "$QKEYS6"
+ck "a paste the row does not show stops the script before its Enter" [ "$(mac_question "$(wire "$Q1" '[{"text":"Hue town"}]')")" = "$PARTIAL" ]
+ck "so no Enter reached the empty Type something row and the question still waits" \
+  eval '[ -z "$(grep -x Enter "$QKEYS6")" -a -e "$QUESTION6" ]'
+dismiss
+after_quiet
+show_question "$Q1"
+ck "answer.py refuses blank typed text without a key" \
+  eval '[ "$(mac_question "$(wire "$Q1" "[{\"text\":\" \"}]")")" = "{\"ok\": false, \"error\": \"missing or invalid answers\"}" -a -e "$QUESTION6" ]'
+exec 8>>"$LOCK6"; flock 8
+ck "a question answer while another answer holds the pane's lock refuses at once" \
+  [ "$(mac_question "$(wire "$Q1" '[{"options":[0]}]')")" = "$BUSY" ]
+exec 8>&-
+tmux send-keys -t "$PANE6" Down Down; tmux send-keys -t "$PANE6" -l x
+wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q '3. x'"
+ck "a question someone started answering in the terminal gets no keys" \
+  [ "$(mac_question "$(wire "$Q1" '[{"options":[0]}]')")" = '{"ok": false, "dialog": false, "error": "Claude'"'"'s question is already being answered in the terminal, so nothing was sent."}' ]
+dismiss
+
+q_len() {   # <AskUserQuestion input> <question index> <vibejump | telegram | terminal> [pick]: bytes of its final text
+  python3 -I -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import asks, model
+qs = asks.asked_questions(model.ToolCall("AskUserQuestion", None, json.loads(sys.argv[2])))
+part, how = int(sys.argv[3]), sys.argv[4]
+outcome = asks.TERMINAL if how == "terminal" else asks.answered_in(model.AnswerSource(how))
+if sys.argv[5:]:
+    outcome += ": " + sys.argv[5]
+print(len(asks.closing(asks.question_html(qs[part], part + 1, len(qs)), outcome).encode()))' "$ROOT/app/Bridge" "$@"
+}
+question_hook() {   # <AskUserQuestion input>: the PermissionRequest Claude sends before it draws the dialog
+  hook "$PANE6" "$(python3 -I -c 'import json, sys
+print(json.dumps({"hook_event_name": "PermissionRequest", "session_id": sys.argv[1], "transcript_path": "/t6",
+                  "cwd": sys.argv[2], "tool_name": "AskUserQuestion", "permission_suggestions": [],
+                  "tool_input": json.loads(sys.argv[3])}))' "$SID6" "$SCRATCH6" "$1")"
+}
+raise_question() {   # <AskUserQuestion input> <messages>: draws the dialog, sends its request, waits for the posts
+                     # and for a probe to bind the dialog, and sets QMIDS to the new message ids
+  local before seen
+  before="$(Q ask-posts $T6 | wc -w)"; seen="$(seen_count)"
+  : > "$QKEYS6"
+  printf '%s\n' "$1" > "$QUESTION6"
+  question_hook "$1"
+  wait_until "[ \$(Q ask-posts $T6 | wc -w) -ge $((before + $2)) ]" 200 || return 1
+  wait_until "[ \"\$(seen_count)\" -gt $seen ]" 200 || return 1
+  QMIDS=($(Q ask-posts $T6 | tr ' ' '\n' | tail -n "$2"))
+}
+button() { Q ask-buttons "$1" | tr ' ' '\n' | sed -n "$(($2 + 1))p"; }
+reply_to() {   # <update id> <message id replied to> <text>: the owner's reply in the ask topic
+  python3 -I -c 'import json, sys
+print(json.dumps([{"update_id": int(sys.argv[1]), "message": {"message_id": 7000 + int(sys.argv[1]), "message_thread_id": int(sys.argv[2]),
+  "is_topic_message": True, "chat": {"id": -1001234567890, "type": "supergroup", "is_forum": True},
+  "from": {"id": 263847120, "username": "owner"}, "text": sys.argv[4], "reply_to_message": {"message_id": int(sys.argv[3])}}}]))' \
+    "$1" "$T6" "$2" "$3" > "$T/updates.json"
+}
+
+after_quiet
+ck "a two-question set posts one message per question once a probe sees its dialog" raise_question "$Q2" 2
+ck "the single select carries its options and Other…, the multi select adds Submit" \
+  eval '[ "$(Q ask-buttons ${QMIDS[0]} | wc -w)" = 3 -a "$(Q ask-buttons ${QMIDS[1]} | wc -w)" = 5 ]'
+press 5101 "${QMIDS[0]}" "$(button ${QMIDS[0]} 1)"
+ck "a pick is answered at once and its message shows the pick" \
+  eval 'wait_for "has \"\$(Q answered)\" cb5101" && wait_for "[ -n \"\$(Q ask-final ${QMIDS[0]})\" ]"'
+ck "and no key goes to the dialog while a question waits" [ ! -s "$QKEYS6" ]
+press 5102 "${QMIDS[1]}" "$(button ${QMIDS[1]} 0)"
+ck "a toggle ticks its option" wait_for "[ \"\$(Q checked ${QMIDS[1]})\" = 0 ]"
+press 5103 "${QMIDS[1]}" "$(button ${QMIDS[1]} 2)"
+wait_for "has \"\$(Q answered)\" cb5103"
+press 5104 "${QMIDS[1]}" "$(button ${QMIDS[1]} 4)"
+ck "Submit runs one key script that answers both questions" \
+  wait_long "[ \"\$(answered_last)\" = '{\"answers\": [\"Blue\", [\"A\", \"C\"]]}' ]"
+ck "each message ends Answered in Telegram with its own answer" \
+  wait_for "[ \"\$(Q ask-final ${QMIDS[0]} | awk '{print \$NF}')\" = $(q_len "$Q2" 0 telegram Blue) -a \"\$(Q ask-final ${QMIDS[1]})\" = $(q_len "$Q2" 1 telegram 'A, C') ]"
+ck "the Submit press is answered" wait_for "has \"\$(Q answered)\" cb5104"
+
+after_quiet
+ck "a one-question set posts its message" raise_question "$Q1" 1
+press 5105 "${QMIDS[0]}" "$(button ${QMIDS[0]} 2)"
+ck "Other… posts a ForceReply prompt" wait_for "[ -n \"\$(Q prompt $T6)\" ]"
+PROMPT6="$(Q prompt $T6)"
+N_LINE="$(thread_sends $T6)"
+reply_to 5106 "$PROMPT6" "/compact"
+ck "a reply that would run a command is refused with a notice and no key" \
+  eval 'wait_for "[ \"\$(thread_sends $T6)\" -gt $N_LINE ]" && [ ! -s "$QKEYS6" ] && [ -e "$QUESTION6" ]'
+reply_to 5107 "$PROMPT6" "Da Nang"
+ck "the reply to the prompt becomes the typed answer" wait_long "[ \"\$(answered_last)\" = '{\"answers\": [\"Da Nang\"]}' ]"
+ck "and the message ends Answered in Telegram: Da Nang" \
+  wait_for "[ \"\$(Q ask-final ${QMIDS[0]})\" = $(q_len "$Q1" 0 telegram 'Da Nang') ]"
+
+after_quiet
+ck "a question set for the Mac panel posts its message" raise_question "$Q1" 1
+after_quiet
+ck "a Mac answer runs the key script" [ "$(mac_question "$(wire "$Q1" '[{"options":[1]}]')")" = "$OKQ" ]
+ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final ${QMIDS[0]})\" = $(q_len "$Q1" 0 vibejump) ]"
+press 5108 "${QMIDS[0]}" "$(button ${QMIDS[0]} 0)"
+ck "a later press on that message is expired" wait_for "has \"\$(Q answered)\" cb5108"
+ck "no question ever ended on an empty Type something row" [ -z "$(grep -F '"empty"' "$ANSWERED6")" ]
+ck "no question or answer text reaches the bridge log" \
+  [ -z "$(grep -F -e 'Pick a color' -e 'Da Nang' -e 'Which city' -e 'VJP text' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-ask'
 
 kill $BR $SRV 2>/dev/null
