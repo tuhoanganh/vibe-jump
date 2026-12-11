@@ -19,6 +19,16 @@ enum PermissionAnswer: String, CaseIterable, Sendable {
         }
     }
 
+    /// The word `vibe-jump --answer` and the VM's answer.py take for this answer on a pane.
+    var paneChoice: String {
+        switch self {
+        case .deny: "no"
+        case .allowOnce: "yes"
+        case .alwaysAllow: "always"
+        case .bypass: "auto"
+        }
+    }
+
     /// After No on a VM dialog, Claude stops the turn and waits for the user, so the card waits too.
     func outcome(on route: AnswerRoute) -> AskOutcome {
         switch (self, route) {

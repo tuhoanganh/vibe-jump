@@ -298,6 +298,13 @@ extension SelfTest {
         check("ask: the log holds ids and counts, never the request text",
               rig.log.all.contains { $0.hasPrefix("tg ask post a5f2544e thread=55 message=200 buttons=4") }
                   && !rig.log.all.joined().contains("4201"), "\(rig.log.all)")
+
+        _ = rig.recorder.take()
+        let vmAsk = hook(.permissionRequest(askBash, suggestions: []), session: "vm-ask-\(UUID().uuidString.prefix(6))")
+        rig.store.apply(vmAsk)
+        _ = await rig.store.reply(to: vmAsk)
+        check("ask: a VM pane permission is held by the panel and posted only by that VM's bridge, never the Mac bot",
+              rig.store.held[SessionKey(vmAsk)]?.route == .pane && rig.recorder.asks().isEmpty)
     }
 
     private static func checkAskConfirm() async {

@@ -17,18 +17,19 @@ import re
 from dataclasses import dataclass, replace
 from typing import Sequence
 
+import asks
 import conversation
 import reducer
 import store
 import subagents
 import topics
-from model import (AgentTicks, AnswerPress, AskLedger, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
-                   Done, Drop, DropReason, EditAgentList, EditOpening, EditStatus, Ended, EventKind, Live,
-                   MessagePost, MetaSeen, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult,
-                   PaneId, PanesSeen, Pinned, PostAgentList, PostMessage, PostOpening, PostStatus, Press,
-                   Priority, ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId,
-                   SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp, TopicRecord, TopicView,
-                   Update)
+from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, CloseReason, CloseTopic, Command,
+                   CreateTopic, Cursor, Done, Drop, DropReason, EditAgentList, EditAsk, EditOpening, EditStatus,
+                   Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen, NeedsPermission, NotModified, Ok,
+                   OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId, PanesSeen, Pinned,
+                   PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Press, Priority, ProbeDone,
+                   ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch,
+                   StatusMeta, Text, ThreadGone, TitleFacts, TopicOp, TopicRecord, TopicView, Update)
 
 SPOOL_TICK_S = 0.25
 # The most subagent lists one session keeps live. Each costs at most one edit per refresh tick, so a
@@ -69,7 +70,6 @@ class Session:
     archived: bool = False
     pane_gone: bool = False
     meta: StatusMeta | None = None
-    ask: AskLedger | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +108,7 @@ class Effects:
     commit: bool
     acked: int | None = None
     ops: tuple[TopicOp, ...] = ()
+    jobs: tuple[HandsJob, ...] = ()
 
 
 class Core:
@@ -138,6 +139,8 @@ class Core:
         self.dropped = 0
         self.replays = 0
         self._pending_ops: list[TopicOp] = []
+        self.asks = asks.Asks()
+        self._jobs: list[HandsJob] = []
         self._restore(saved)
         if metas:
             for session_id, meta in metas.items():
@@ -196,6 +199,7 @@ class Core:
         saw_update = False
         self.last_stats = Stats()
         self._pending_ops = []
+        self._jobs = []
         for msg in msgs:
             if isinstance(msg, SpoolBatch):
                 before = self.cursor
@@ -216,12 +220,18 @@ class Core:
                     changed = True
             elif isinstance(msg, AgentTicks):
                 self._on_agent_ticks(msg)
+            elif isinstance(msg, AnswerDone):
+                self._on_answered(msg, now)
+            elif isinstance(msg, ProbeDone):
+                self.asks.probed(msg.job.ask, msg.present)
+        self.asks.expire(now)
+        self._jobs.extend(self.asks.probes(now))
         ops = list(self._pending_ops)
         for op in ops:
             self.inflight.add(topics.op_key(op))
         ops.extend(self._reconcile(now))
         acked = self.last_update_id if saw_update else None
-        return Effects(commit=changed, acked=acked, ops=tuple(ops))
+        return Effects(commit=changed, acked=acked, ops=tuple(ops), jobs=tuple(self._jobs))
 
     def snapshot(self) -> store.Saved:
         sessions = {str(sid): reducer.to_state(reducer.redact(session.live))
@@ -305,6 +315,9 @@ class Core:
         if record.kind is RecordKind.NOTIFY:
             self._on_notify(record)
             return "notify", None, None
+        if record.kind is RecordKind.ANSWER:
+            self._on_answer_notice(record)
+            return "answer", None, None
         return "skipped", None, None
 
     def _on_hook(self, record, now: float) -> tuple[str, str | None, SessionId | None]:
@@ -328,6 +341,7 @@ class Core:
             self.create_refused.discard(session_id)
         elif event.kind in (EventKind.USER_PROMPT_SUBMIT, EventKind.PERMISSION_REQUEST):
             session.archived = False
+        self._track_ask(session, event, now)
         self._subagents(event)
         self._conversation(event, change, session_id, now)
         phase = reducer.phase_kind(change.new) if change is not None else None
@@ -367,8 +381,51 @@ class Core:
             if notice.replied or notice.idle_posted:
                 return
             notice.idle_posted = True
+        elif kind is EventKind.NOTIFICATION and event.notification_type == "permission_prompt":
+            # The ask's own message already sounds for a pane permission.
+            if self.asks.pending(session_id):
+                return
         for post in posts:
             self._hold(session_id, post)
+
+    def _track_ask(self, session: Session, event, now: float) -> None:
+        """A pane permission becomes an ask with buttons. A plan's dialog keys are unmeasured, so a plan
+        stays read-only, and questions arrive with S3.4. Leaving the permission phase clears the dialog."""
+        phase = session.live.phase
+        if event.kind is EventKind.PERMISSION_REQUEST:
+            self.asks.requested(session.id)
+        if isinstance(phase, Ended):
+            self.asks.gone(session.id)
+        elif not isinstance(phase, NeedsPermission):
+            self.asks.left(session.id, now)
+        elif event.kind is EventKind.PERMISSION_REQUEST and phase.tool.name != reducer.PLAN_TOOL \
+                and session.pane is not None:
+            ask = self.asks.raise_ask(session.id, session.pane, phase.tool, now)
+            self._log("tg ask raise", sid=_sid8(session.id), ask=ask.id)
+
+    def _on_answer_notice(self, record) -> None:
+        body = record.body
+        pane = PaneId.parse(body.get("pane") if isinstance(body.get("pane"), str) else None)
+        by = body.get("by")
+        request = body.get("request")
+        try:
+            answer = PaneAnswer(body.get("choice"))
+        except ValueError:
+            raise _Poison()
+        if pane is None or by not in ("mac", "telegram") or not isinstance(request, str):
+            raise _Poison()
+        ask = self.asks.notice(pane, answer, by, request)
+        if ask is None:
+            self._log("tg ask notice unmatched", by=by)
+        else:
+            self._log("tg ask notice", sid=_sid8(ask.session_id), ask=ask.id, by=by, answer=answer)
+
+    def _on_answered(self, done: AnswerDone, now: float) -> None:
+        job = done.job
+        reply = self.asks.answered(job.ask, job.answer, done.outcome, now)
+        self._pending_ops.append(AnswerPress(job.callback_id, reply))
+        outcome = "refused" if isinstance(done.outcome, AnswerRefused) else "sent"
+        self._log("tg ask answer", ask=job.ask, answer=job.answer, outcome=outcome)
 
     def _turn_notice(self, session_id: SessionId) -> TurnNotice:
         notice = self.turn_notices.get(session_id)
@@ -476,7 +533,7 @@ class Core:
             return
         if isinstance(body.get("rename"), str):
             session.name = body["rename"].strip() or None
-        if "archive" in body and not _effective_ask(session):
+        if "archive" in body and not self._effective_ask(session):
             session.archived = True
         if "unarchive" in body:
             session.archived = False
@@ -500,9 +557,17 @@ class Core:
             self._on_inbound(item)
             return True
         if isinstance(item, Press):
-            self._pending_ops.append(AnswerPress(item.callback_id, "expired"))
+            self._on_press(item)
             return True
         return True
+
+    def _on_press(self, press: Press) -> None:
+        result = self.asks.press(press.token, press.index) if press.kind == "ask" else asks.PressReply("expired")
+        if isinstance(result, asks.PressReply):
+            self._pending_ops.append(AnswerPress(press.callback_id, result.text))
+            return
+        self._log("tg ask press", ask=result.ask, answer=result.answer)
+        self._jobs.append(AnswerJob(result.ask, result.pane, result.answer, result.expect, press.callback_id))
 
     def _on_inbound(self, item) -> None:
         thread = item.thread
@@ -542,6 +607,13 @@ class Core:
     def _on_result(self, result: OpResult, now: float) -> bool:
         op = result.op
         self.inflight.discard(topics.op_key(op))
+        if isinstance(op, (PostAsk, EditAsk)):
+            gone = isinstance(result.result, ThreadGone)
+            accepted = isinstance(result.result, (Ok, NotModified))
+            self.asks.settled(op, result.reply, accepted, gone)
+            self._log("tg ask " + ("post" if isinstance(op, PostAsk) else "edit"), sid=_sid8(op.session_id),
+                      ask=op.ask, ok=accepted)
+            return self._forget(op) if gone else False
         if isinstance(result.result, ThreadGone):
             if result.result.misrouted is not None:
                 session_id = _op_session(op)
@@ -773,6 +845,7 @@ class Core:
                 continue
             if session.pane not in present and not session.pane_gone:
                 session.pane_gone = True
+                self.asks.gone(session.id)
                 changed = True
         return changed
 
@@ -803,7 +876,8 @@ class Core:
         views = self._views(now)
         for session_id in self.create_refused:
             views.pop(session_id, None)
-        owed = frozenset(held.session_id for held in self.messages.values())
+        ask_ops = self.asks.ops(self._ask_thread)
+        owed = frozenset(held.session_id for held in self.messages.values()) | self.asks.owed()
         agent_ops = self._agent_ops(views)
         owed = owed | frozenset(op.session_id for op in agent_ops)
         ops = list(topics.diff(views, self.topics, frozenset(self.inflight), owed))
@@ -839,9 +913,18 @@ class Core:
                       f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else ""))
             ops.append(PostMessage(held.session_id, record.thread_id, message_id, held.post))
         ops.extend(agent_ops)
+        ops.extend(ask_ops)
         for op in ops:
             self.inflight.add(topics.op_key(op))
         return ops
+
+    def _ask_thread(self, session_id: SessionId) -> int | None:
+        """An ask follows its topic's opening and pinned status, like a conversation message."""
+        record = self.topics.get(session_id)
+        return record.thread_id if record is not None and topics.settled(record) else None
+
+    def _effective_ask(self, session: Session) -> bool:
+        return reducer.pending_ask(session.live) and session.id not in self.asks.answered_sessions
 
     def _agent_ops(self, views: dict[SessionId, TopicView]) -> list[TopicOp]:
         """The subagent list work this reconcile owes, per live list: one post for the turn, or one edit
@@ -886,15 +969,10 @@ class Core:
             self._logger.event(name, **fields)
 
 
-def _effective_ask(session: Session) -> bool:
-    if not reducer.pending_ask(session.live):
-        return False
-    return session.ask is None or session.ask.resolution is None
-
-
 def _op_session(op: TopicOp) -> SessionId | None:
     if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
-                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage, PostAgentList, EditAgentList)):
+                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage, PostAgentList, EditAgentList, PostAsk,
+                       EditAsk)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)

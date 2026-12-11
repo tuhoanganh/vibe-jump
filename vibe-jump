@@ -1646,80 +1646,8 @@ do_kill() {   # <host> <pane>
   esac
 }
 
-# Runs on the VM for --answer, as `python3 -I - <pane> <choice>` with the request text embedded in this script
-# (sent on stdin, so it never reaches an argument vector). It answers Claude's permission dialog only when the
-# pane shows one for the expected request and the dialog offers the choice. It prints one JSON line and never
-# echoes the request or option text, which can hold the command.
-read -r -d '' VJ_ANSWER_PY <<'VJ_PY'
-import base64, json, re, subprocess, sys, time
-
-RULE = re.compile(r"^\s*─+\s*$")
-QUESTION = re.compile(r"^\s*Do you want to .+\?\s*$")
-OPTION = re.compile(r"^[\s❯>]*(\d+)\.\s+(\S.*?)\s*$")
-CHOICES = {
-    "yes": lambda text: text == "Yes",
-    "always": lambda text: text.startswith("Yes,") and "auto mode" not in text
-        and re.search(r"don.t ask again|always allow|accept edits|this session", text, re.I) is not None,
-    "auto": lambda text: text.startswith("Yes,") and "auto mode" in text,
-    "no": lambda text: re.match(r"No\b", text) is not None,
-}
-
-def tmux(*args):
-    return subprocess.run(["tmux", *args], capture_output=True).stdout.decode("utf-8", "replace")
-
-def squash(text):
-    return re.sub(r"\s+", "", text)
-
-def dialog(screen):
-    """The permission dialog at the bottom of the screen, as (request text, [[digit, option text]]), or None."""
-    lines = screen.splitlines()
-    asks = [i for i, line in enumerate(lines) if QUESTION.match(line)]
-    if not asks:
-        return None
-    q = asks[-1]
-    options, i = [], q + 1
-    while i < len(lines) and lines[i].strip():
-        m = OPTION.match(lines[i])
-        if m:
-            options.append([int(m[1]), m[2]])
-        elif options:
-            options[-1][1] += " " + lines[i].strip()
-        else:
-            return None
-        i += 1
-    # Claude's prompt box below the options means the dialog was answered and this is its leftover text.
-    if any(RULE.match(line) for line in lines[i:]):
-        return None
-    if len(options) < 2 or [n for n, _ in options] != list(range(1, len(options) + 1)) or options[0][1] != "Yes":
-        return None
-    top = max((j for j in range(q) if RULE.match(lines[j])), default=-1)
-    return " ".join(lines[top + 1:q + 1]), options
-
-def answer(pane, choice, expect):
-    found = dialog(tmux("capture-pane", "-p", "-t", pane))
-    if found is None:
-        return {"ok": False, "dialog": False, "error": "Claude shows no permission prompt in that pane."}
-    request, options = found
-    if not expect.strip() or squash(expect)[:160] not in squash(request):
-        return {"ok": False, "dialog": True, "error": "Claude's prompt is for another request, so nothing was sent."}
-    digit = next((n for n, text in options if CHOICES[choice](text)), None)
-    if digit is None or digit > 9:
-        return {"ok": False, "dialog": True, "error": f"Claude's prompt has no {choice} option, so nothing was sent."}
-    tmux("send-keys", "-t", pane, str(digit))
-    for _ in range(8):
-        time.sleep(0.25)
-        after = dialog(tmux("capture-pane", "-p", "-t", pane))
-        if after is None or after[0] != request:
-            return {"ok": True, "option": digit, "cleared": True}
-    return {"ok": True, "option": digit, "cleared": False}
-
-pane, choice = sys.argv[1], sys.argv[2]
-expect = base64.b64decode("__VJ_EXPECT_B64__").decode("utf-8", "replace")
-print(json.dumps(answer(pane, choice, expect)))
-VJ_PY
-
 do_answer() {   # <host> <pane> <yes|always|auto|no>   (request text on stdin)
-  local host="${1-}" pane="${2-}" choice="${3-}" expect b64 out rc
+  local host="${1-}" pane="${2-}" choice="${3-}" expect rcmd out rc
   local -a lines
   resolve_hosts
   if ! vj_host_ok "$host"; then log "REJECT answer host ${(q)host}"; result_json 0 "unknown or invalid host"; return 1; fi
@@ -1729,18 +1657,19 @@ do_answer() {   # <host> <pane> <yes|always|auto|no>   (request text on stdin)
   if [[ -t 0 ]]; then log "REJECT answer: request text expected on stdin"; result_json 0 "missing or oversized request text"; return 1; fi
   expect="$(cat)"
   if [[ -z "${expect//[[:space:]]/}" || ${#expect} -gt 4000 ]]; then log "REJECT answer request text (${#expect} chars)"; result_json 0 "missing or oversized request text"; return 1; fi
-  # Some base64 builds emit CRLF; a stray CR breaks the python string literal it is embedded in.
-  b64="$(print -rn -- "$expect" | base64 | tr -d '\r\n')"
+  # remote-setup.sh installs answer.py. The request text goes on ssh stdin, so it never reaches an argument vector.
+  rcmd="f=\"\$HOME/.config/vibe-jump/answer.py\"; [ -r \"\$f\" ] || { echo VJ_NO_ANSWER_PY; exit 0; }; exec python3 -I \"\$f\" '$pane' $choice --by mac"
   vj_ssh_args "$host"
   if [[ "$DRYRUN" == 1 ]]; then
-    log "DRYRUN ssh ${(j: :)${(q)reply[@]}} $host python3 -I - $pane $choice <request on stdin>"
+    log "DRYRUN ssh ${(j: :)${(q)reply[@]}} $host ${(q)rcmd} <request on stdin>"
     print -r -- '{"ok":true,"dryRun":true}'
     return 0
   fi
-  out="$(print -r -- "${VJ_ANSWER_PY//__VJ_EXPECT_B64__/$b64}" | ssh "${reply[@]}" "$host" "python3 -I - '$pane' $choice" 2>/dev/null)"; rc=$?
+  out="$(print -rn -- "$expect" | ssh "${reply[@]}" "$host" "$rcmd" 2>/dev/null)"; rc=$?
   lines=(${(f)out}); out="${lines[-1]-}"
   log "answer $host $pane $choice: rc=$rc out=${(q)out}"
   if (( rc != 0 )); then result_json 0 "host unreachable (ssh exit $rc)"; return 1; fi
+  if [[ "$out" == VJ_NO_ANSWER_PY ]]; then result_json 0 "VibeJump on that host is out of date. Reconnect it, then answer again."; return 1; fi
   if [[ "$out" != \{*\} ]]; then result_json 0 "answer failed"; return 1; fi
   print -r -- "$out"
 }

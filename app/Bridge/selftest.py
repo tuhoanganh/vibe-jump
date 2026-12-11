@@ -26,6 +26,7 @@ import queue
 import tempfile
 from pathlib import Path
 
+import asks
 import avatar
 import conversation
 import core as core_module
@@ -37,6 +38,7 @@ import store
 import subagents
 import telegram
 import tghtml
+import tmux
 import topics
 from model import Allowlist, Command, CommandName, Config, Drop, DropReason, Pin, Pinned, Press, Text, Update
 
@@ -2228,6 +2230,286 @@ def _check_golden_html(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
+BASH_ASK = {"command": "python3 -c 'print(4201)'", "description": "Print the number 4201"}
+
+
+def _ask_core(log=None):
+    core = core_module.Core.start(store.Saved(), log=log)
+    tokens = iter(f"tok{n:02d}" for n in range(1, 100))
+    core.asks = asks.Asks(token=lambda: next(tokens))
+    _open_session(core)
+    return core
+
+
+def _raise_ask(core, tool_input=None, tool="Bash", now: float = 1000.0, sid: str = SID, pane: str = "%1"):
+    effects = core.handle([_batch([_hook("PermissionRequest", sid, pane=pane, tool_name=tool,
+                                         tool_input=tool_input or BASH_ASK)])], now)
+    return [op for op in effects.ops if isinstance(op, model.PostAsk)]
+
+
+def _press(core, token: str, index: int, update_id: int, now: float = 1000.0):
+    return core.handle([Update(update_id, Press(f"cb{update_id}", 600, "ask", token, index))], now)
+
+
+def _press_replies(effects) -> list[str]:
+    return [op.text for op in effects.ops if isinstance(op, model.AnswerPress)]
+
+
+def _edits(effects) -> list:
+    return [op for op in effects.ops if isinstance(op, model.EditAsk)]
+
+
+def _labels(keyboard) -> list[list[str]]:
+    return [[text for text, _ in row] for row in keyboard]
+
+
+def _post_ask(core, now: float = 1000.0, message_id: int = 600, **kwargs):
+    posts = _raise_ask(core, now=now, **kwargs)
+    _eq(len(posts), 1)
+    core.handle([_accept(posts[0], message_id=message_id)], now)
+    return posts[0]
+
+
+def _check_core_ask_post(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = _ask_core(log)
+    posts = _raise_ask(core)
+    _eq(len(posts), 1)
+    post = posts[0]
+    _eq((post.thread, post.text), (42, "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>"))
+    _eq(_labels(post.keyboard), [["Deny", "Allow Once"], ["Always Allow", "Auto Mode"]])
+    _eq([data for row in post.keyboard for _, data in row], [f"ask:tok01:{i}" for i in range(4)])
+    _eq(topics.priority(post), model.Priority.ASK)
+    _eq(core.handle([], 1000.0).ops, ())
+    calls = telegram.calls_for(post, CHAT)
+    _eq([method for method, _ in calls], ["sendMessage"])
+    _eq((calls[0][1]["parse_mode"], calls[0][1]["reply_markup"]["inline_keyboard"][1][1]),
+        ("HTML", {"text": "Auto Mode", "callback_data": "ask:tok01:3"}))
+    core.handle([_accept(post, message_id=600)], 1000.0)
+    line = core.handle([_batch([_hook("Notification", SID, pane="%1", notification_type="permission_prompt",
+                                      message="needs permission")])], 1000.0)
+    _eq(_messages(line), [])
+    if any("4201" in str(fields) for _, fields in log.events):
+        raise AssertionError("request text reached the log")
+
+    plan = _ask_core()
+    _eq(_raise_ask(plan, tool="ExitPlanMode", tool_input={"plan": "x"}), [])
+    line = plan.handle([_batch([_hook("Notification", SID, pane="%1", notification_type="permission_prompt",
+                                      message="needs permission")])], 1000.0)
+    _eq([m.post.parts for m in _messages(line)], [("🔐 Waiting for permission",)])
+
+    paneless = _ask_core()
+    paneless.handle([_batch([_hook("SessionStart", "51503308-aaaa", cwd="/home/jun/other")])], 1000.0)
+    _eq(_raise_ask(paneless, sid="51503308-aaaa", pane=None), [])
+
+    waiting = core_module.Core.start(store.Saved())
+    waiting.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(_raise_ask(waiting), [])
+
+    gone = _ask_core()
+    effects = gone.handle([model.OpResult(_raise_ask(gone)[0], model.ThreadGone(), None)], 1000.0)
+    reposts = []
+    for _ in range(4):
+        reposts = [op for op in effects.ops if isinstance(op, model.PostAsk)]
+        if reposts:
+            break
+        effects = _accept_all(gone, effects, 1000.0, thread=43)
+    _eq([(op.thread, op.ask) for op in reposts], [(43, 1)])
+
+
+def _check_core_ask_press(tmp: Path) -> None:
+    core = _ask_core()
+    _post_ask(core)
+    effects = _press(core, "tok01", 1, 101)
+    _eq(effects.jobs, (model.AnswerJob(1, model.PaneId("%1"), model.PaneAnswer.ALLOW_ONCE,
+                                       "python3 -c 'print(4201)'", "cb101"),))
+    _eq(_press_replies(effects), [])
+    _eq(_press_replies(_press(core, "tok01", 0, 102)), ["already answered"])
+    _eq(_press_replies(_press(core, "nope", 0, 103)), ["expired"])
+    done = core.handle([model.AnswerDone(effects.jobs[0], model.AnswerSent(True))], 1001.0)
+    _eq(_press_replies(done), ["Allow Once"])
+    edit = _edits(done)[0]
+    _eq((edit.message_id, edit.keyboard), (600, ()))
+    if not edit.text.endswith("\n\nAnswered in Telegram: Allow Once"):
+        raise AssertionError(edit.text)
+    _eq(telegram.calls_for(edit, CHAT)[0][1]["reply_markup"], {"inline_keyboard": []})
+    core.handle([_accept(edit)], 1001.0)
+    _eq(core.asks.asks, {})
+
+    auto = _ask_core()
+    _post_ask(auto)
+    effects = _press(auto, "tok01", 3, 101)
+    _eq((_press_replies(effects), effects.jobs), (["Tap Confirm to Auto Mode"], ()))
+    keyboard = _edits(effects)[0]
+    _eq((keyboard.text, _labels(keyboard.keyboard)), (None, [["Confirm Auto Mode", "Back"]]))
+    _eq(telegram.calls_for(keyboard, CHAT)[0][0], "editMessageReplyMarkup")
+    auto.handle([_accept(keyboard)], 1000.0)
+    back = _press(auto, "tok02", 1, 102)
+    _eq(_labels(_edits(back)[0].keyboard), [["Deny", "Allow Once"], ["Always Allow", "Auto Mode"]])
+    auto.handle([_accept(_edits(back)[0])], 1000.0)
+    _eq(_press_replies(_press(auto, "tok02", 0, 103)), ["already answered"])
+    again = _press(auto, "tok03", 3, 104)
+    _eq(again.jobs, ())
+    auto.handle([_accept(_edits(again)[0])], 1000.0)
+    confirm = _press(auto, "tok04", 0, 105)
+    _eq([job.answer for job in confirm.jobs], [model.PaneAnswer.AUTO_MODE])
+
+    refused = _ask_core()
+    _post_ask(refused)
+    job = _press(refused, "tok01", 0, 101).jobs[0]
+    effects = refused.handle([model.AnswerDone(job, model.AnswerRefused(True, "Claude's prompt is for another "
+                                                                         "request, so nothing was sent."))], 1000.0)
+    _eq(_press_replies(effects), ["Claude's prompt is for another request, so nothing was sent."])
+    _eq((_edits(effects)[0].text, _edits(effects)[0].keyboard[0][0][1]), (None, "ask:tok02:0"))
+    refused.handle([_accept(_edits(effects)[0])], 1000.0)
+    job = _press(refused, "tok02", 0, 102).jobs[0]
+    effects = refused.handle([model.AnswerDone(job, model.AnswerSent(False))], 1000.0)
+    _eq(_press_replies(effects), [asks.STILL_SHOWN])
+
+
+def _check_core_ask_notice(tmp: Path) -> None:
+    core = _ask_core()
+    _post_ask(core)
+    request = asks.fingerprint("python3 -c 'print(4201)'")
+
+    def notice(**fields):
+        body = {"pane": "%1", "choice": "no", "by": "mac", "request": request}
+        body.update(fields)
+        return model.Record(0, model.RecordKind.ANSWER, None, body)
+
+    effects = core.handle([_batch([notice(request="0" * 16)])], 1000.0)
+    _eq(_edits(effects), [])
+    effects = core.handle([_batch([notice(choice="maybe"), notice(by="vm"), notice(pane="x")])], 1000.0)
+    _eq(core.last_stats.poison, 3)
+    effects = core.handle([_batch([notice()])], 1000.0)
+    edit = _edits(effects)[0]
+    if not edit.text.endswith("\n\nAnswered on Mac: Deny"):
+        raise AssertionError(edit.text)
+    core.handle([_accept(edit)], 1000.0)
+    _eq(_press_replies(_press(core, "tok01", 1, 101)), ["expired"])
+    core.handle([_batch([_notify(archive=True)])], 1000.0)
+    _eq(core.sessions[model.SessionId(SID)].archived, True)
+    core.handle([_batch([_notify(unarchive=True), _hook("PermissionRequest", SID, pane="%1",
+                                                        tool_name="AskUserQuestion",
+                                                        tool_input={"questions": [{"question": "Which?",
+                                                                                   "options": [{"label": "A"}]}]})])],
+                1000.0)
+    core.handle([_batch([_notify(archive=True)])], 1000.0)
+    _eq(core.sessions[model.SessionId(SID)].archived, False)
+
+    race = _ask_core()
+    _post_ask(race)
+    job = _press(race, "tok01", 1, 101).jobs[0]
+    first = race.handle([_batch([notice(choice="always")])], 1000.0)
+    _eq(_edits(first)[0].text.endswith("Answered on Mac: Always Allow"), True)
+    race.handle([_accept(_edits(first)[0])], 1000.0)
+    later = race.handle([model.AnswerDone(job, model.AnswerRefused(False, "Claude shows no permission prompt in "
+                                                                           "that pane."))], 1000.0)
+    _eq((_press_replies(later), _edits(later)), (["Claude shows no permission prompt in that pane."], []))
+
+    replaced = _ask_core()
+    _post_ask(replaced)
+    second = _raise_ask(replaced, tool_input={"command": "ls"})
+    replaced.handle([_accept(second[0], message_id=601)], 1000.0)
+    effects = replaced.handle([_batch([notice(choice="yes")])], 1000.5)
+    _eq([(edit.message_id, edit.text.endswith("Answered on Mac: Allow Once")) for edit in _edits(effects)],
+        [(600, True)])
+
+
+def _check_core_ask_terminal(tmp: Path) -> None:
+    core = _ask_core()
+    _post_ask(core)
+    core.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="Bash", tool_input=BASH_ASK,
+                               tool_response={})])], 1001.0)
+    _eq(_edits(core.handle([], 1003.9)), [])
+    edit = _edits(core.handle([], 1004.0))[0]
+    if not edit.text.endswith("\n\nAnswered in the terminal"):
+        raise AssertionError(edit.text)
+
+    grace = _ask_core()
+    _post_ask(grace)
+    grace.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="Bash", tool_input=BASH_ASK,
+                                tool_response={})])], 1001.0)
+    body = {"pane": "%1", "choice": "yes", "by": "mac", "request": asks.fingerprint(BASH_ASK["command"])}
+    edit = _edits(grace.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, body)])], 1002.0))[0]
+    _eq(edit.text.endswith("Answered on Mac: Allow Once"), True)
+
+    probed = _ask_core()
+    _post_ask(probed)
+    _eq(probed.handle([], 1014.0).jobs, ())
+    jobs = probed.handle([], 1015.0).jobs
+    _eq(jobs, (model.ProbeJob(1, model.PaneId("%1")),))
+    _eq(probed.handle([], 1016.0).jobs, ())
+    probed.handle([model.ProbeDone(jobs[0], True)], 1016.0)
+    jobs = probed.handle([], 1030.0).jobs
+    probed.handle([model.ProbeDone(jobs[0], False)], 1030.0)
+    jobs = probed.handle([], 1045.0).jobs
+    _eq(_edits(probed.handle([model.ProbeDone(jobs[0], None)], 1045.0)), [])
+    jobs = probed.handle([], 1060.0).jobs
+    edit = _edits(probed.handle([model.ProbeDone(jobs[0], False)], 1060.0))[0]
+    _eq(edit.text.endswith("Answered in the terminal"), True)
+
+    ended = _ask_core()
+    _post_ask(ended)
+    edit = _edits(ended.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1001.0))[0]
+    _eq(edit.text.endswith("\n\nNo longer pending"), True)
+    closes = [op for op in ended.handle([], 1001.0).ops if isinstance(op, model.CloseTopic)]
+    _eq(closes, [])
+    effects = ended.handle([_accept(edit)], 1001.0)
+    _eq([type(op) for op in effects.ops if isinstance(op, model.CloseTopic)], [model.CloseTopic])
+
+    unposted = core_module.Core.start(store.Saved())
+    unposted.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
+    _eq(_raise_ask(unposted), [])
+    unposted.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="Bash", tool_input=BASH_ASK,
+                                   tool_response={})])], 1001.0)
+    unposted.handle([], 1005.0)
+    _eq(unposted.asks.asks, {})
+
+
+def _check_hands_parse() -> None:
+    _eq(tmux.parse_answer('{"ok": true, "option": 1, "cleared": true}\n'), model.AnswerSent(True))
+    _eq(tmux.parse_answer('{"ok": true, "option": 1, "cleared": false}'), model.AnswerSent(False))
+    _eq(tmux.parse_answer('{"ok": false, "dialog": false, "error": "gone"}'), model.AnswerRefused(False, "gone"))
+    _eq(tmux.parse_answer('{"ok": false, "error": "invalid choice"}'), model.AnswerRefused(True, "invalid choice"))
+    _eq(tmux.parse_answer("Traceback"), model.AnswerRefused(True, tmux.NOT_RUN))
+    _eq(tmux.parse_answer(""), model.AnswerRefused(True, tmux.NOT_RUN))
+    _eq([tmux.parse_probe(out) for out in ('{"dialog": true}', '{"dialog": false}', "", "x", '{"dialog": 1}')],
+        [True, False, None, None, None])
+
+
+def _check_golden_asks(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "asks").glob("*.json")):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            _eq([(choice["label"], choice["choice"]) for choice in document["choices"]],
+                [(asks.LABELS[answer], answer.value) for answer in asks.ANSWERS])
+            for case in document["asks"]:
+                tool = model.ToolCall(case["tool_name"], None, case["tool_input"])
+                _eq(asks.html(tool), case["html"])
+                _eq(asks.expect(tool), case["expect"])
+                table = asks.Asks(token=lambda: "t")
+                ask = table.raise_ask(model.SessionId(SID), model.PaneId("%1"), tool, 0.0)
+                _eq(_labels(ask.state.grant.keyboard()), case["rows"])
+                auto = next(i for i, (_, answer) in enumerate(ask.state.grant.buttons)
+                            if answer is model.PaneAnswer.AUTO_MODE)
+                _eq(table.press("t", auto), asks.PressReply(case["confirm_reply"]))
+                _eq(_labels(ask.state.grant.keyboard()), case["confirm_rows"])
+                outcomes = {"mac": asks.answered("mac", model.PaneAnswer.ALLOW_ONCE),
+                            "telegram": asks.answered("telegram", model.PaneAnswer.AUTO_MODE),
+                            "terminal": asks.TERMINAL, "gone": asks.GONE}
+                for ending in case["endings"]:
+                    _eq(asks.closing(case["html"], outcomes[ending["source"]]), ending["text"])
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden asks {path.stem} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden asks {path.stem} ({len(document['asks'])} asks)")
+    return passed, failed
+
+
 def main(argv: list[str]) -> int:
     golden_root = Path(argv[0]) if argv else None
     passed = failed = 0
@@ -2315,6 +2597,15 @@ def main(argv: list[str]) -> int:
             ("a running row ticks, an older turn's list stays live, and six lists cap at five",
              lambda: _check_core_agent_turns(tmp)),
             ("the avatar is set once per bot and file", lambda: _check_avatar(tmp)),
+            ("a pane permission posts the Mac's text with pane-route buttons, and a plan stays read-only",
+             lambda: _check_core_ask_post(tmp)),
+            ("a press runs answer.py once, Auto Mode takes Confirm, and a refusal regrants",
+             lambda: _check_core_ask_press(tmp)),
+            ("a matching notice names who answered, and a Mac answer beats a racing press",
+             lambda: _check_core_ask_notice(tmp)),
+            ("a dialog gone with no notice reads Answered in the terminal, and an ended session closes last",
+             lambda: _check_core_ask_terminal(tmp)),
+            ("answer.py's output parses at the boundary", _check_hands_parse),
         ]
         for name, check in checks:
             try:
@@ -2327,7 +2618,7 @@ def main(argv: list[str]) -> int:
                 print(f"PASS {name}")
     if golden_root is not None:
         for check in (_check_golden, _check_golden_topics, _check_golden_html, _check_golden_echo,
-                      _check_golden_conversation, _check_golden_subagents):
+                      _check_golden_conversation, _check_golden_subagents, _check_golden_asks):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed
             failed += golden_failed

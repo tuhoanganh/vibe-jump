@@ -28,6 +28,7 @@ from model import (
     Drop,
     DropReason,
     EditAgentList,
+    EditAsk,
     EditOpening,
     EditStatus,
     NetworkDown,
@@ -37,6 +38,7 @@ from model import (
     Pin,
     Pinned,
     PostAgentList,
+    PostAsk,
     PostMessage,
     PostOpening,
     PostStatus,
@@ -528,7 +530,20 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
         return (("deleteMessage", {"chat_id": op.chat_id, "message_id": op.message_id}),)
     if isinstance(op, AnswerPress):
         return (("answerCallbackQuery", {"callback_query_id": op.callback_id, "text": op.text}),)
+    if isinstance(op, PostAsk):
+        return (("sendMessage", {"chat_id": chat_id, "message_thread_id": op.thread, "text": op.text,
+                                 "parse_mode": "HTML", "reply_markup": _markup(op.keyboard)}),)
+    if isinstance(op, EditAsk):
+        if op.text is None:
+            return (("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": op.message_id,
+                                                "reply_markup": _markup(op.keyboard)}),)
+        return (("editMessageText", {"chat_id": chat_id, "message_id": op.message_id, "text": op.text,
+                                     "parse_mode": "HTML", "reply_markup": _markup(op.keyboard)}),)
     raise TypeError("unknown topic op")
+
+
+def _markup(keyboard: tuple) -> dict:
+    return {"inline_keyboard": [[{"text": text, "callback_data": data} for text, data in row] for row in keyboard]}
 
 
 class Sender:

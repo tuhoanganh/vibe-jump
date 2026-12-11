@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=23
+VJ_VERSION=24
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -592,6 +592,160 @@ except Exception as e:
 VJ_SL_PY
 }
 
+# answer.py <pane> <yes|always|auto|no> [--by mac|telegram], request text on stdin: answers Claude's permission
+# dialog in that pane, for `vibe-jump --answer` over ssh and for the Telegram bridge on this host.
+# answer.py <pane> --check: prints whether that pane shows a permission dialog.
+vj_answer_py() {
+cat <<'VJ_ANSWER_PY'
+"""Answers Claude's permission dialog in a tmux pane only when the pane shows one for the expected request and
+the dialog offers the choice. It prints one JSON line and never echoes the request or option text, which can hold
+the command. Question dialogs are a different screen and are not answered here.
+
+A per-pane lock in ~/.config/vibe-jump/locks covers the capture, the digit, and the clear poll, so a Mac answer and
+a Telegram answer to one dialog serialize and the second finds the dialog gone. After a cleared answer given
+--by, the notice {pane, choice, by, request} goes to the bridge's spool when the bridge is installed.
+"""
+import fcntl, hashlib, json, os, re, subprocess, sys, time
+
+RULE = re.compile(r"^\s*─+\s*$")
+QUESTION = re.compile(r"^\s*Do you want to .+\?\s*$")
+OPTION = re.compile(r"^[\s❯>]*(\d+)\.\s+(\S.*?)\s*$")
+CHOICES = {
+    "yes": lambda text: text == "Yes",
+    "always": lambda text: text.startswith("Yes,") and "auto mode" not in text
+        and re.search(r"don.t ask again|always allow|accept edits|this session", text, re.I) is not None,
+    "auto": lambda text: text.startswith("Yes,") and "auto mode" in text,
+    "no": lambda text: re.match(r"No\b", text) is not None,
+}
+CONFIG = os.path.join(os.path.expanduser("~"), ".config", "vibe-jump")
+LOCK_WAIT_S = 10
+MAX_REQUEST = 8000
+
+def tmux(*args):
+    try:
+        return subprocess.run(["tmux", *args], capture_output=True).stdout.decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+def squash(text):
+    return re.sub(r"\s+", "", text)
+
+def request_key(expect):
+    return squash(expect)[:160]
+
+def fingerprint(expect):
+    """Names the request in a notice without its text. The bridge computes the same value for its ask."""
+    return hashlib.sha256(request_key(expect).encode("utf-8")).hexdigest()[:16]
+
+def dialog(screen):
+    """The permission dialog at the bottom of the screen, as (request text, [[digit, option text]]), or None."""
+    lines = screen.splitlines()
+    asks = [i for i, line in enumerate(lines) if QUESTION.match(line)]
+    if not asks:
+        return None
+    q = asks[-1]
+    options, i = [], q + 1
+    while i < len(lines) and lines[i].strip():
+        m = OPTION.match(lines[i])
+        if m:
+            options.append([int(m[1]), m[2]])
+        elif options:
+            options[-1][1] += " " + lines[i].strip()
+        else:
+            return None
+        i += 1
+    # Claude's prompt box below the options means the dialog was answered and this is its leftover text.
+    if any(RULE.match(line) for line in lines[i:]):
+        return None
+    if len(options) < 2 or [n for n, _ in options] != list(range(1, len(options) + 1)) or options[0][1] != "Yes":
+        return None
+    top = max((j for j in range(q) if RULE.match(lines[j])), default=-1)
+    return " ".join(lines[top + 1:q + 1]), options
+
+def shows(found, expect):
+    return found is not None and bool(expect.strip()) and request_key(expect) in squash(found[0])
+
+def answer(pane, choice, expect):
+    found = dialog(tmux("capture-pane", "-p", "-t", pane))
+    if found is None:
+        return {"ok": False, "dialog": False, "error": "Claude shows no permission prompt in that pane."}
+    request, options = found
+    if not shows(found, expect):
+        return {"ok": False, "dialog": True, "error": "Claude's prompt is for another request, so nothing was sent."}
+    digit = next((n for n, text in options if CHOICES[choice](text)), None)
+    if digit is None or digit > 9:
+        return {"ok": False, "dialog": True, "error": f"Claude's prompt has no {choice} option, so nothing was sent."}
+    tmux("send-keys", "-t", pane, str(digit))
+    for _ in range(8):
+        time.sleep(0.25)
+        after = dialog(tmux("capture-pane", "-p", "-t", pane))
+        if after is None or after[0] != request:
+            return {"ok": True, "option": digit, "cleared": True}
+    return {"ok": True, "option": digit, "cleared": False}
+
+def lock(pane):
+    """The pane's lock, held until this process exits. None when another answer holds it past LOCK_WAIT_S."""
+    folder = os.path.join(CONFIG, "locks")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(folder, "pane-%s.lock" % pane[1:]), os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                return None
+            time.sleep(0.1)
+
+def notify(pane, choice, by, expect):
+    ctl = os.path.join(CONFIG, "bridge", "vj-bridge-ctl")
+    if not os.access(ctl, os.X_OK):
+        return
+    body = json.dumps({"pane": pane, "choice": choice, "by": by, "request": fingerprint(expect)})
+    try:
+        subprocess.run([ctl, "answer"], input=body.encode("utf-8"), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+def fail(error):
+    print(json.dumps({"ok": False, "error": error}))
+    return 2
+
+def main(argv):
+    if len(argv) < 2 or re.fullmatch(r"%[0-9]+", argv[0]) is None:
+        return fail("usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram] | <pane> --check")
+    pane = argv[0]
+    if argv[1:] == ["--check"]:
+        print(json.dumps({"dialog": dialog(tmux("capture-pane", "-p", "-t", pane)) is not None}))
+        return 0
+    expect = sys.stdin.read(MAX_REQUEST + 1)
+    choice, by = argv[1], None
+    if argv[2:3] == ["--by"] and len(argv) == 4 and argv[3] in ("mac", "telegram"):
+        by = argv[3]
+    elif len(argv) != 2:
+        return fail("usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram]")
+    if choice not in CHOICES:
+        return fail("invalid choice")
+    if not expect.strip() or len(expect) > MAX_REQUEST:
+        return fail("missing or oversized request text")
+    if lock(pane) is None:
+        print(json.dumps({"ok": False, "dialog": True,
+                          "error": "Another answer to that pane is still running, so nothing was sent."}))
+        return 0
+    result = answer(pane, choice, expect)
+    print(json.dumps(result), flush=True)
+    if by is not None and result.get("cleared"):
+        notify(pane, choice, by, expect)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+VJ_ANSWER_PY
+}
+
 # --uninstall-hooks: remove only the hooks, the statusLine wrapper and the curl config, touch nothing else.
 if [ "${1:-}" = "--uninstall-hooks" ]; then
   rm -f "$VJ_DIR/hook.curlrc"
@@ -849,6 +1003,8 @@ if command -v python3 >/dev/null 2>&1; then
   else
     VJ_STATUSLINE=failed-write-files
   fi
+  # vibe-jump --answer and the bridge run this file; a failed write leaves --answer reporting an old host.
+  vj_answer_py | vj_put 600 "$VJ_DIR/answer.py"
 fi
 
 # A bridge failure never fails setup.

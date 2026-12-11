@@ -26,6 +26,7 @@ import service
 import store
 import subagents
 import telegram
+import tmux
 import topics
 from model import AgentTicks, Cursor, MetaSeen, PaneId, PanesSeen, Update
 from spool import SpoolReader
@@ -174,6 +175,9 @@ def run() -> int:
     threading.Thread(target=poller.run, name="poller", daemon=True).start()
     sender = telegram.Sender(api, cfg, ops, inbox, log, budget=_budget())
     threading.Thread(target=sender.run, name="sender", daemon=True).start()
+    jobs: "queue.Queue" = queue.Queue()
+    hands = tmux.Hands(jobs, inbox, log=log)
+    threading.Thread(target=hands.run, name="hands", daemon=True).start()
 
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda signum, frame: stopping.set())
@@ -234,6 +238,8 @@ def run() -> int:
             acks.put(effects.acked)
         for op in effects.ops:
             ops.put(op)
+        for job in effects.jobs:
+            jobs.put(job)
 
         stats = core.last_stats
         if stats.records or stats.torn:

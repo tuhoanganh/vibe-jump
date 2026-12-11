@@ -179,6 +179,17 @@ elif op == "general-left":
 elif op == "last-general":
     landed = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("general")]
     print(landed[-1] if landed else "")
+elif op == "ask-post":
+    tid = int(sys.argv[3])
+    posts = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid
+             and r.get("buttons")]
+    print(" ".join([str(posts[-1].get("message_id"))] + posts[-1]["buttons"]) if posts else "")
+elif op == "ask-final":
+    mid = int(sys.argv[3])
+    print(" ".join(str(r.get("text_len")) for r in rows if r.get("method") == "editMessageText" and r.get("ok")
+                   and r.get("message_id") == mid and r.get("buttons") == []))
+elif op == "answered":
+    print(" ".join(str(r.get("callback")) for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok")))
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -414,6 +425,112 @@ ck "the quick topic gets the opening, status, echo, reply, end notice, then the 
 ck "the quick session's status is pinned" [ -n "$(grep '"method":"pinChatMessage"' "$T/calls.log" | grep "\"message_id\":$(Q sends $T5 | awk '{print $2}')")" ]
 ck "no held message is skipped" [ -z "$(grep -F 'tg message skipped' "$D/bridge.log")" ]
 ck "General stays empty after the quick session" [ "$(Q general-left)" = 0 ]
+
+# A pane permission posts one message with the pane-route buttons, and answer.py, installed from
+# remote-setup.sh, answers it. A Telegram press and the Mac's `--by mac` answer take the same pane lock.
+awk '/^cat <<.VJ_ANSWER_PY.$/ { on = 1; next } /^VJ_ANSWER_PY$/ { on = 0 } on' "$ROOT/remote-setup.sh" \
+  > "$H/.config/vibe-jump/answer.py"
+ck "remote-setup.sh carries a compilable answer.py" \
+  python3 -I -c 'import sys; compile(open(sys.argv[1]).read(), "answer.py", "exec")' "$H/.config/vibe-jump/answer.py"
+STUB="$T/stub"; mkdir -p "$STUB"
+SID6=81503308-0000-4000-8000-000000000006
+SCRATCH6="$H/vjprobe-ask"; mkdir -p "$SCRATCH6"
+tmux new-session -d -s vjprobe-ask -c "$SCRATCH6" "$ROOT/app/Tests/stub-claude.sh $STUB"
+wait_for "tmux has-session -t =vjprobe-ask"
+PANE6="$(pane_of vjprobe-ask)"; KEYS6="$STUB/${PANE6#%}.keys"
+A_CREATES="$(Q count createForumTopic)"
+hook "$PANE6" "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID6\",\"transcript_path\":\"$T/t6.jsonl\",\"cwd\":\"$SCRATCH6\",\"source\":\"startup\"}"
+ck "the ask session creates its topic" wait_for "[ \"\$(Q count createForumTopic)\" -gt $A_CREATES ]"
+T6="$(Q created | awk '{print $NF}')"
+ck "the ask topic posts its opening and status" wait_thread $T6 2
+
+ask_cmd() { printf 'python3 -c "print(%s)"' "$1"; }
+ask_len() {   # <command> <mac:CHOICE | telegram:CHOICE | terminal>: bytes of the ask's final text
+  python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import asks, model
+tool = model.ToolCall("Bash", None, {"command": sys.argv[2], "description": "Print a number"})
+how = sys.argv[3]
+outcome = asks.TERMINAL if how == "terminal" else asks.answered(how.split(":")[0], model.PaneAnswer(how.split(":")[1]))
+print(len(asks.closing(asks.html(tool), outcome).encode()))' "$ROOT/app/Bridge" "$1" "$2"
+}
+raise_ask() {   # <n>: draws a dialog for print(n), sends its PermissionRequest, and sets AMID and ABTN0..ABTN3
+  local cmd before
+  cmd="$(ask_cmd "$1")"; before="$(Q ask-post $T6)"
+  printf '%s\n' "$cmd" > "$STUB/${PANE6#%}.dialog"
+  hook "$PANE6" "$(python3 -I -c 'import json, sys
+print(json.dumps({"hook_event_name": "PermissionRequest", "session_id": sys.argv[1], "transcript_path": "/t6",
+                  "cwd": sys.argv[2], "tool_name": "Bash", "permission_suggestions": [],
+                  "tool_input": {"command": sys.argv[3], "description": "Print a number"}}))' "$SID6" "$SCRATCH6" "$cmd")"
+  wait_until "[ -n \"\$(Q ask-post $T6)\" -a \"\$(Q ask-post $T6)\" != \"$before\" ]" 200 || return 1
+  read -r AMID ABTN0 ABTN1 ABTN2 ABTN3 <<< "$(Q ask-post $T6)"
+}
+press() {   # <update id> <message id> <callback_data>
+  printf '[{"update_id":%s,"callback_query":{"id":"cb%s","from":{"id":263847120,"username":"owner"},"message":{"message_id":%s,"chat":{"id":-1001234567890}},"data":"%s"}}]\n' \
+    "$1" "$1" "$2" "$3" > "$T/updates.json"
+}
+mac_answer() {   # <choice> <command>: what `vibe-jump --answer` runs on the VM over ssh
+  printf '%s' "$2" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" "$1" --by mac
+}
+
+ck "a pane permission posts its message" raise_ask 4201
+ck "the message carries four buttons, ask:<token>:<index>" eval '[[ "$ABTN0" == ask:*:0 && "$ABTN3" == ask:*:3 ]]'
+ck "the ask is HTML and sounds" eval 'has "$(Q html $T6)" "$AMID" && has "$(Q sound $T6)" "$AMID"'
+N_LINE="$(thread_sends $T6)"
+hook "$PANE6" "{\"hook_event_name\":\"Notification\",\"session_id\":\"$SID6\",\"transcript_path\":\"/t6\",\"cwd\":\"$SCRATCH6\",\"notification_type\":\"permission_prompt\",\"message\":\"Claude needs your permission to use Bash\"}"
+sleep 1
+ck "the ask stands in for the Waiting for permission line" [ "$(thread_sends $T6)" = "$N_LINE" ]
+press 5001 "$AMID" "$ABTN1"
+ck "a Telegram press sends the dialog's Allow Once key" wait_for "[ \"\$(cat $KEYS6 2>/dev/null)\" = 1 ]"
+ck "the message ends Answered in Telegram: Allow Once, with no buttons" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4201)" telegram:yes) ]"
+ck "the press is answered" wait_for "has \"\$(Q answered)\" cb5001"
+press 5002 "$AMID" "$ABTN1"
+ck "a repeat press is answered" wait_for "has \"\$(Q answered)\" cb5002"
+ck "and sends no second key" [ "$(cat "$KEYS6")" = 1 ]
+
+: > "$KEYS6"
+ck "a second permission posts its message" raise_ask 4202
+MOUT="$(mac_answer no "$(ask_cmd 4202)")"
+ck "a Mac answer prints the pinned line" [ "$MOUT" = '{"ok": true, "option": 4, "cleared": true}' ]
+ck "the Mac answer edits the message to Answered on Mac: Deny" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4202)" mac:no) ]"
+
+: > "$KEYS6"
+ck "a third permission posts its message" raise_ask 4203
+LOCK6="$H/.config/vibe-jump/locks/pane-${PANE6#%}.lock"
+mkdir -p "${LOCK6%/*}"
+exec 8>>"$LOCK6"; flock 8
+mac_answer yes "$(ask_cmd 4203)" > "$T/race.out" 8>&- &
+MACPID=$!
+press 5003 "$AMID" "$ABTN1"
+ck "the race's press reaches answer.py" wait_for "grep -q 'tg ask press ask=3 answer=yes' $D/bridge.log"
+sleep 1
+exec 8>&-
+wait $MACPID
+ck "the race's Telegram answer finishes" wait_for "grep -q 'tg ask answer ask=3 answer=yes' $D/bridge.log"
+sleep 1
+ck "a Telegram press and a --by mac answer racing send exactly one key" [ "$(cat "$KEYS6")" = 1 ]
+if [ "$(cat "$T/race.out")" = '{"ok": true, "option": 1, "cleared": true}' ]; then
+  RACE_WINNER=mac
+  ck "the losing Telegram press found the dialog gone" grep -q 'tg ask answer ask=3 answer=yes outcome=refused' "$D/bridge.log"
+else
+  RACE_WINNER=telegram
+  if grep -qF '"dialog": false' "$T/race.out"; then P "the losing Mac answer found the dialog gone"
+  else F "the losing Mac answer found the dialog gone" "$(cat "$T/race.out")"; fi
+fi
+ck "the race's message names the winner ($RACE_WINNER), once" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4203)" $RACE_WINNER:yes) ]"
+ck "the race's press is answered" wait_for "has \"\$(Q answered)\" cb5003"
+
+: > "$KEYS6"
+ck "a fourth permission posts its message" raise_ask 4204
+tmux send-keys -t "$PANE6" 1
+hook "$PANE6" "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"$SID6\",\"transcript_path\":\"/t6\",\"cwd\":\"$SCRATCH6\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"x\"},\"tool_response\":{}}"
+ck "a dialog answered in the terminal ends Answered in the terminal" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4204)" terminal) ]"
+ck "no request text reaches the bridge log" [ -z "$(grep -F 'print(420' "$D/bridge.log")" ]
+tmux kill-session -t '=vjprobe-ask'
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1

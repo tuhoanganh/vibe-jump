@@ -331,6 +331,31 @@ answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ 
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
 B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
+check "answer runs the answer.py remote-setup installed, for the Mac" grep -qF 'vibe-jump/answer.py' $T/ssh.log
+check "answer.py is installed 0600" [ "$(stat -f %Lp $VM/.config/vibe-jump/answer.py 2>/dev/null || stat -c %a $VM/.config/vibe-jump/answer.py)" = 600 ]
+check "answer.py takes the pane's lock under locks/" [ -e $VM/.config/vibe-jump/locks/pane-3.lock ]
+
+mkdir -p $VM/.config/vibe-jump/bridge
+cp "${ENGINE:h}/app/Bridge/vj-bridge-ctl" $VM/.config/vibe-jump/bridge/vj-bridge-ctl
+chmod 700 $VM/.config/vibe-jump/bridge/vj-bridge-ctl
+ASP=$VM/.config/vibe-jump/bridge/spool.jsonl
+abody() { "$PYREAL" -I -c 'import json,sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+print(len(rows), json.dumps(rows[-1]["body"], separators=(",", ":"), sort_keys=True) if rows else "")' "$ASP" 2>/dev/null || print 0; }
+FP="$("$PYREAL" -I -c 'import hashlib,re,sys; print(hashlib.sha256(re.sub(r"\s+", "", sys.argv[1])[:160].encode()).hexdigest()[:16])' "$CMD")"
+answer "$BASH_DIALOG" always "$CMD"; check "answer with a bridge still prints the pinned line" sent 2
+check "a cleared Mac answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+answer "$BASH_DIALOG" yes 'python3 -c "print(9)"'
+check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
+check "an answer whose dialog stays on screen sends no notice" [ "$(abody | cut -d' ' -f1)" = 1 ]
+check "the notice carries no request text" [ -z "$(grep -F 'print(4201)' $ASP)" ]
+rm -rf $VM/.config/vibe-jump/bridge
+
+mv $VM/.config/vibe-jump/answer.py $T/answer.py.kept
+answer "$BASH_DIALOG" yes "$CMD"
+check "answer on a host without answer.py asks to reconnect and sends no key" [ "$OUT" = '{"ok":false,"error":"VibeJump on that host is out of date. Reconnect it, then answer again."}' -a -z "$KEYS" -a $RC -eq 1 ]
+mv $T/answer.py.kept $VM/.config/vibe-jump/answer.py
 
 print "$pass passed, $fail failed"
 (( fail == 0 ))

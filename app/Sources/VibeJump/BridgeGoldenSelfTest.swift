@@ -36,6 +36,89 @@ extension SelfTest {
         writeConversationGolden(to: samplesDir)
         writeSubagentsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/subagents"))
         checkSubagentTranscript(samplesDir: samplesDir)
+        await writeAsksGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/asks"))
+    }
+
+    /// The VM bridge posts a pane permission the way the Mac would: the same text, the dialog's expected request,
+    /// the pane-route buttons and their answer.py words, the Auto Mode confirm step, and each ending's text.
+    private static func writeAsksGolden(to outDir: URL) async {
+        let writeLines = (1...80).map { "line \($0) of the generated file" }.joined(separator: "\n")
+        let inputs: [(name: String, input: [String: Any])] = [
+            ("Bash", ["command": "python3 -c 'print(4201)'", "description": "Print the number 4201"]),
+            ("Bash", ["command": "grep -n '<b>' a.html && echo \"x > y\" | tee   out.txt\n\tdone"]),
+            ("Bash", ["command": "ls -la ~/Tải xuống", "description": "  Liệt kê thư mục Tải xuống  "]),
+            ("Edit", ["file_path": "/home/juniper/proj/app.py", "old_string": "a = 1\nb = <2>", "new_string": "a = 1\nb = 3 & 4"]),
+            ("Write", ["file_path": "/home/juniper/proj/generated.txt", "content": writeLines]),
+            ("Write", ["file_path": "/home/juniper/proj/notes/", "content": ""]),
+            ("Read", ["file_path": "/etc/hosts"]),
+            ("WebFetch", ["url": "https://example.com/a?b=1&c=2", "prompt": "Summarize the page"]),
+            ("mcp__notion__search", ["query": "vibe jump", "limit": 5]),
+        ]
+        let endings: [(source: String, end: AskEnd)] = [
+            ("mac", .answered(by: .mac, label: PermissionAnswer.allowOnce.label(on: .pane))),
+            ("telegram", .answered(by: .telegram, label: PermissionAnswer.bypass.label(on: .pane))),
+            ("terminal", .terminal),
+            ("gone", .gone),
+        ]
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        var asks: [[String: Any]] = []
+        for (index, item) in inputs.enumerated() {
+            let name = "bridge golden asks \(item.name) \(index)"
+            guard let data = try? JSONSerialization.data(withJSONObject: item.input, options: [.sortedKeys]),
+                  let input = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+                check(name, false, "input did not encode")
+                continue
+            }
+            let tool = ToolCall(name: item.name, input: input, useId: nil)
+            let session = "golden-ask-\(index)"
+            let request = hook(.permissionRequest(tool, suggestions: []), session: session)
+            let key = SessionKey(request)
+            store.apply(request)
+            _ = await store.reply(to: request)
+            guard let held = store.held[key], case .permission(let prompt) = held.prompt, held.route == .pane else {
+                check(name, false, "no pane permission held")
+                continue
+            }
+            var table = TelegramAsks(leftovers: [])
+            table.hold(key, held)
+            guard case .post(_, let thread, let part, let text, let keyboard)? = table.posts(thread: { _ in 7 }).first,
+                  let message = table.messages[part] else {
+                check(name, false, "no post")
+                continue
+            }
+            _ = table.finish(.post(key, threadId: thread, part: part, text: text, keyboard: keyboard),
+                             .ok(TelegramReply(messageId: 900 + index)))
+            let buttons = keyboard.joined().map(\.text)
+            let token = keyboard.joined().last.map { String($0.data.split(separator: ":")[1]) } ?? ""
+            guard let auto = buttons.firstIndex(of: PermissionAnswer.bypass.label(on: .pane)),
+                  case .update(.keyboard(_, _, let confirm)?, let reply) = table.press(token: token, index: auto, current: { _, _ in true })
+            else {
+                check(name, false, "no Auto Mode confirm step")
+                continue
+            }
+            asks.append([
+                "tool_name": item.name,
+                "tool_input": item.input,
+                "html": text,
+                "expect": prompt.expect,
+                "rows": keyboard.map { $0.map(\.text) },
+                "confirm_rows": confirm.map { $0.map(\.text) },
+                "confirm_reply": reply,
+                "endings": endings.map { ["source": $0.source, "text": AskText.closing(message, $0.end)] },
+            ])
+            store.apply(hook(.stop(lastAssistantMessage: "Done."), session: session))
+            check(name, true)
+        }
+        let choices = PermissionAnswer.allCases.map { ["label": $0.label(on: .pane), "choice": $0.paneChoice] }
+        let document: [String: Any] = ["case": "permission", "choices": choices, "asks": asks]
+        do {
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            try (data + Data("\n".utf8)).write(to: outDir.appendingPathComponent("permission.json"), options: .atomic)
+            check("bridge golden asks writes every case", asks.count == inputs.count, "wrote \(asks.count) of \(inputs.count)")
+        } catch {
+            check("bridge golden asks writes every case", false, "\(error)")
+        }
     }
 
     /// The VM bridge renders one subagent list per turn to the same HTML the Mac posts. One case per

@@ -16,9 +16,9 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 import reducer
-from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditAgentList,
+from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditAgentList, EditAsk,
                    EditOpening, EditStatus, Live, OpeningAwaitingFill, OpeningOwed, OpeningView,
-                   PostAgentList, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic, RenameTopic,
+                   PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic, RenameTopic,
                    ReopenTopic, SendNote, SessionId, StatusMeta, TitleFacts, TopicOp, TopicRecord, TopicView)
 
 TITLE_MAX_CODEPOINTS = 128
@@ -182,6 +182,10 @@ def op_key(op: TopicOp) -> tuple:
         return ("stray", op.chat_id, op.message_id)
     if isinstance(op, AnswerPress):
         return ("press", op.callback_id)
+    if isinstance(op, PostAsk):
+        return ("ask", op.ask)
+    if isinstance(op, EditAsk):
+        return ("askedit", op.ask)
     raise TypeError("unknown topic op")
 
 
@@ -202,7 +206,7 @@ def priority(op: TopicOp) -> Priority:
         return Priority.NOTICE
     if isinstance(op, (PostStatus, EditStatus, ProbeTopic)):
         return Priority.STATUS
-    if isinstance(op, AnswerPress):
+    if isinstance(op, (AnswerPress, PostAsk, EditAsk)):
         return Priority.ASK
     raise TypeError("unknown topic op")
 
