@@ -476,7 +476,7 @@ enum TelegramPollOnceCommand {
             : ""
         guard let token = piped.isEmpty ? settings.token(TelegramSettings.macAccount) : piped,
               !token.isEmpty else {
-            print("No bot token saved for This Mac.")
+            print("No bot token saved for This Machine.")
             return 2
         }
         guard let chatId = settings.chatID else {

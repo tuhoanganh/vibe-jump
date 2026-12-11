@@ -414,7 +414,7 @@ private struct UsageMeterView: View {
     }
 }
 
-/// This Mac's meter: the account closest to a limit, in OmniRoute's words. Only a window near its limit is colored.
+/// This Machine's meter: the account closest to a limit, in OmniRoute's words. Only a window near its limit is colored.
 private struct RouterUsageMeterView: View {
     let board: UsageBoard
 

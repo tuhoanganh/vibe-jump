@@ -37,6 +37,8 @@ enum SettingsMetrics {
     static let noticeBorder: CGFloat = 1
     static let noticeFill: Double = 0.10
     static let introLead: CGFloat = 12
+    /// A grouped-form card pads its rows this far from its edge. A footer takes the same inset to line up with the row text.
+    static let footerInset: CGFloat = 10
 
     /// Left edge to the sidebar panel's right edge. The content starts `contentInset` after it.
     static let sidebarColumn = sidebarInset + sidebarWidth
@@ -191,6 +193,22 @@ struct SettingsRow<Control: View>: View {
                 }
             }
         }
+    }
+}
+
+/// The text under a card: secondary, left-aligned, and inset to line up with the card's row text.
+struct SettingsFooter: View {
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Ink.secondary)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, SettingsMetrics.footerInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

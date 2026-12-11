@@ -80,7 +80,7 @@ extension SelfTest {
         check("a card with no title reads folder then the first eight characters of the session id, never the placeholder",
               untitled == "grafana-entities · abcdef12" && !untitled.contains("-24"), untitled)
         check("a custom name replaces the whole title and wins over Claude's", hookCard(name: planTitle, custom: "Mine").title(.host) == "Mine")
-        check("project grouping puts the host where the folder was", hookCard(name: planTitle).title(.project) == "This Mac · \(planTitle)")
+        check("project grouping puts the host where the folder was", hookCard(name: planTitle).title(.project) == "This Machine · \(planTitle)")
         check("a title equal to the folder is not repeated", hookCard(name: "grafana-entities").title(.host) == "grafana-entities")
         check("search finds a card by Claude's title", !SessionFilter.apply([hookCard(name: planTitle)], query: "netflow").isEmpty)
     }

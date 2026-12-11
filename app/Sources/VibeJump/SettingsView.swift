@@ -191,9 +191,7 @@ struct SettingsView: View {
             } header: {
                 Text("Events")
             } footer: {
-                Text("A sound plays even when the panel stays closed.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsFooter("A sound plays even when the panel stays closed.")
             }
             Section("Closing") {
                 SettingsRow(title: "Close the panel after the pointer leaves it",
@@ -225,10 +223,7 @@ struct SettingsView: View {
             } header: {
                 Text("Global shortcuts")
             } footer: {
-                Text("Allow and Deny answer the permission request selected in the open panel. When the panel is closed, either one opens it on the newest request and answers nothing, so you see the command first.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsFooter("Allow and Deny answer the permission request selected in the open panel. When the panel is closed, either one opens it on the newest request and answers nothing, so you see the command first.")
             }
         }
         .onDisappear { hotkey.stopRecording() }
@@ -282,8 +277,7 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.red)
                 }
             } footer: {
-                Text("Every bot obeys only these users: user ids or @usernames, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
-                    .font(.caption).foregroundStyle(.secondary)
+                SettingsFooter("Every bot obeys only these users: user ids or @usernames, separated by commas. Telegram is not end-to-end encrypted, so prompts, replies and diffs pass through Telegram's servers.")
             }
             Section {
                 if telegram.pollConflict {
@@ -294,8 +288,7 @@ struct SettingsView: View {
             } header: {
                 Text("This Machine")
             } footer: {
-                Text("This machine's sessions fall back to terminal prompts while the app is not running.")
-                    .font(.caption).foregroundStyle(.secondary)
+                SettingsFooter("This machine's sessions fall back to terminal prompts while the app is not running.")
             }
             Section {
                 ForEach(telegram.remoteHosts, id: \.self) { host in
@@ -351,11 +344,7 @@ struct SettingsView: View {
                     }
                 }
             } footer: {
-                Text("OmniRoute refreshes Claude limits about every 70 minutes unless its dashboard is open, so a number can lag behind your real usage.")
-                    .font(.caption).foregroundStyle(Ink.secondary)
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsFooter("OmniRoute refreshes Claude limits about every 70 minutes unless its dashboard is open, so a number can lag behind your real usage.")
             }
             Section("OmniRoute quota") {
                 TextField("URL", text: $routerURL)
@@ -363,9 +352,13 @@ struct SettingsView: View {
                     .onSubmit(commitRouterURL)
                     .onChange(of: routerURLFocused) { _, focused in if !focused { commitRouterURL() } }
                     .onDisappear(perform: commitRouterURL)
-                SecureField("API key", text: $routerKey, prompt: Text("Paste key"))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: SettingsMetrics.secretField)
+                LabeledContent("API key") {
+                    SecureField("API key", text: $routerKey, prompt: Text("Paste key"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.leading)
+                        .frame(width: SettingsMetrics.secretField)
+                }
                 HStack(spacing: SettingsMetrics.actionGap) {
                     SettingsAction("Save key", action: saveRouterKey)
                         .disabled(routerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -189,7 +189,7 @@ struct UsageBoard: Equatable {
         return best?.index
     }
 
-    /// "Personal Max · Session 4% left · Weekly 50% left": the closest account's windows with a percent, for the This Mac header.
+    /// "Personal Max · Session 4% left · Weekly 50% left": the closest account's windows with a percent, for the This Machine header.
     var headline: (name: String, windows: [ShownWindow])? {
         guard let row = closest else { return nil }
         let windows = row.windows.filter { $0.window.percentLeft != nil }

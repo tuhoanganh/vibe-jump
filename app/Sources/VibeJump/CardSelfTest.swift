@@ -76,7 +76,7 @@ extension SelfTest {
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "abcdef123456", host: nil, pane: nil, iterm: "w0t1p0:Y", cwd: ""))
         let labels = store.groups.map(\.label)
         let mac = store.groups.last
-        check("local hook-only sessions get a This Mac group after the VM groups", labels == ["192.0.2.10", "192.0.2.11", "192.0.2.12", "This Mac"], "\(labels)")
+        check("local hook-only sessions get a This Machine group after the VM groups", labels == ["192.0.2.10", "192.0.2.11", "192.0.2.12", "This Machine"], "\(labels)")
         check("local card is named by its project and has no session", mac?.cards.contains { $0.name == "site" && $0.session == nil && $0.status == .thinking } == true)
         check("local card without a folder is named by the session id prefix", mac?.cards.contains { $0.name == "abcdef12" } == true)
 

@@ -147,11 +147,11 @@ final class SessionStore: ObservableObject {
     @Published private(set) var agents: [String: LocalAgent] = [:]
     @Published var tunnels: [String: TunnelPhase] = [:]
     @Published private(set) var usage: [String: HostUsage] = [:]
-    /// OmniRoute's last answer for This Mac. Nil until a fetch answers, and again once the key is removed.
+    /// OmniRoute's last answer for This Machine. Nil until a fetch answers, and again once the key is removed.
     @Published private(set) var routerReport: RouterReport?
     @Published private(set) var accountLabels: AccountLabels
     @Published private(set) var accountPins: AccountPins
-    /// The account list popover on the This Mac header.
+    /// The account list popover on the This Machine header.
     @Published var showingAccounts = false
     @Published private(set) var archived: Set<SessionKey> = []
     @Published private(set) var expanded: Set<SessionCard.ID> = []

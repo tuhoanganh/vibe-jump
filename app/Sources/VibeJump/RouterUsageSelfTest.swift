@@ -243,7 +243,7 @@ extension SelfTest {
               shown(board, F.personal, "Session")?.help(now: routerNow).hasSuffix("OmniRoute stops using this account at 10% left") == true
               && shown(board, F.personal, "Weekly")?.help(now: routerNow).contains("stops using") == false)
         check("exactly one account is closest, the one with the least left", board?.accounts.filter(\.closest).map(\.id) == [F.personal])
-        check("the This Mac header names the closest account in OmniRoute's words",
+        check("the This Machine header names the closest account in OmniRoute's words",
               board?.headlineText == "Personal Max · Session 4% left · Weekly 50% left",
               "\(board?.headlineText ?? "nil")")
         let later = routerNow.addingTimeInterval(3 * 3600)
@@ -318,16 +318,16 @@ extension SelfTest {
     private static func checkRouterGroup() {
         let board = RouterFixture.board(now: routerNow)
         let only = HostGroup.build(hosts: [], cards: [], includeEmpty: true, accounts: board)
-        check("This Mac shows with accounts only and no cards", only.map(\.key) == [SessionKey.local] && only.first?.accounts?.accounts.count == 7 && only.first?.usage == nil)
-        check("This Mac with accounts only is hidden while filtering", HostGroup.build(hosts: [], cards: [], includeEmpty: false, accounts: board).isEmpty)
-        check("no accounts and no cards means no This Mac group", HostGroup.build(hosts: [], cards: [], includeEmpty: true).isEmpty)
+        check("This Machine shows with accounts only and no cards", only.map(\.key) == [SessionKey.local] && only.first?.accounts?.accounts.count == 7 && only.first?.usage == nil)
+        check("This Machine with accounts only is hidden while filtering", HostGroup.build(hosts: [], cards: [], includeEmpty: false, accounts: board).isEmpty)
+        check("no accounts and no cards means no This Machine group", HostGroup.build(hosts: [], cards: [], includeEmpty: true).isEmpty)
         let vm = try! JSONDecoder().decode(HostInfo.self, from: Data("{\"key\":\"vm\",\"label\":\"vm\"}".utf8))
         let withVM = HostGroup.build(hosts: [vm], cards: [], includeEmpty: true, usage: ["vm": usageFixture()], accounts: board)
-        check("the This Mac group follows the VM hosts", withVM.map(\.key) == ["vm", SessionKey.local])
+        check("the This Machine group follows the VM hosts", withVM.map(\.key) == ["vm", SessionKey.local])
         check("a VM host keeps its own meter and carries no accounts", withVM.first?.accounts == nil && withVM.first?.usage != nil
               && UsageMeter.text(usageFixture(), now: Date()) != nil)
         let both = HostGroup.build(hosts: [], cards: [], includeEmpty: true, usage: [SessionKey.local: usageFixture()], accounts: board)
-        check("This Mac keeps its statusline usage alongside the accounts", both.first?.usage != nil && both.first?.accounts != nil)
+        check("This Machine keeps its statusline usage alongside the accounts", both.first?.usage != nil && both.first?.accounts != nil)
     }
 
     private static func checkRouterKeychain() {

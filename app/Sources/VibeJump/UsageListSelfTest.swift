@@ -51,8 +51,8 @@ extension SelfTest {
         defer { window.orderOut(nil) }
         _ = await waitFor(seconds: 1) { frames.frames["usage"] != nil && frames.frames["usage-info"] != nil }
         let meter = frames.frames["usage"], info = frames.frames["usage-info"]
-        check("the account meter renders in the This Mac header", (meter?.height ?? 0) > 0, "\(String(describing: meter))")
-        check("the (i) sits at the far right of the This Mac header, after the meter",
+        check("the account meter renders in the This Machine header", (meter?.height ?? 0) > 0, "\(String(describing: meter))")
+        check("the (i) sits at the far right of the This Machine header, after the meter",
               info.map { $0.maxX > size.width - 24 && $0.minX >= (meter?.maxX ?? .infinity) } == true,
               "info \(String(describing: info)) meter \(String(describing: meter)) width \(size.width)")
 

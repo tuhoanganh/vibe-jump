@@ -287,7 +287,7 @@ struct HostGroup: Identifiable {
     let cards: [SessionCard]
     let tunnel: TunnelPhase?
     let usage: HostUsage?
-    /// OmniRoute's accounts for This Mac, when OmniRoute answered.
+    /// OmniRoute's accounts for This Machine, when OmniRoute answered.
     let accounts: UsageBoard?
 
     var id: String { key }

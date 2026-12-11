@@ -2,7 +2,7 @@ import Foundation
 
 struct SessionKey: Hashable, Sendable {
     static let local = "local"
-    static let localLabel = "This Mac"
+    static let localLabel = "This Machine"
 
     let host: String
     let sessionId: String

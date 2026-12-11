@@ -119,7 +119,7 @@ private struct UsageRowView: View {
                 .overlay(alignment: .topLeading) {
                     if row.closest {
                         Circle().fill(theme.accent.color).frame(width: 5, height: 5).offset(x: -8, y: 6)
-                            .help("Closest to a limit. The This Mac meter shows this account.")
+                            .help("Closest to a limit. This Machine's meter shows this account.")
                     }
                 }
             windows.frame(maxWidth: .infinity, alignment: .leading)
@@ -331,7 +331,7 @@ private struct UsageEmptyState: View {
     }
 }
 
-/// The panel popover from the (i) on the This Mac header.
+/// The panel popover from the (i) on the This Machine header.
 struct UsagePopover: View {
     let board: UsageBoard
     let now: Date

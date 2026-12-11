@@ -85,7 +85,7 @@ extension SelfTest {
               resolved(IndicatorState.waiting.color, dark: false) != resolved(IndicatorState.waiting.textColor, dark: false))
 
         check("an IPv4 or IPv6 literal is an address", HostAddress.isLiteral("192.0.2.10") && HostAddress.isLiteral("2001:db8::1"))
-        check("a project, a custom name and This Mac are not addresses",
+        check("a project, a custom name and This Machine are not addresses",
               !HostAddress.isLiteral("my-project") && !HostAddress.isLiteral("Build box") && !HostAddress.isLiteral(SessionKey.localLabel)
               && !HostAddress.isLiteral("192.0.2"))
 

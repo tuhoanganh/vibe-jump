@@ -405,7 +405,7 @@ final class RouterUsagePoller: ObservableObject {
 
     var baseURL: String? { OmniRouteUsage.normalizedBase(defaults.string(forKey: Self.urlKey) ?? Self.defaultURL) }
 
-    /// One fetch at launch, so the This Mac meter has numbers when the panel first opens.
+    /// One fetch at launch, so the This Machine meter has numbers when the panel first opens.
     func start() { refresh() }
 
     /// A viewer appearing fetches unless the last attempt is under a minute old, then every minute until no viewer is left.
