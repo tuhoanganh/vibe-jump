@@ -203,13 +203,14 @@ extension SelfTest {
     }
 
     private static func op(_ key: String, _ priority: TelegramPriority, _ methods: [String],
-                           topic: Int? = nil, text: String? = nil, results: TelegramResults? = nil) -> TelegramOp {
+                           topic: Int? = nil, text: String? = nil, paced: Bool = true,
+                           results: TelegramResults? = nil) -> TelegramOp {
         return TelegramOp(key: key, priority: priority, calls: methods.map { TelegramCall.json($0, ["body": text ?? key]) },
-                          statusTopic: topic) { result in results?.record(key, result) }
+                          statusTopic: topic, paced: paced) { result in results?.record(key, result) }
     }
 
     private static func recordCalls(_ entry: TelegramOutbox.Pending, in box: inout TelegramOutbox, at now: Date) {
-        for _ in entry.from..<entry.op.calls.count { box.recordCall(now: now, statusTopic: entry.op.statusTopic) }
+        for _ in entry.from..<entry.op.calls.count { box.recordCall(now: now, statusTopic: entry.op.statusTopic, paced: entry.op.paced) }
         box.succeeded(entry.op)
     }
 
@@ -782,6 +783,44 @@ extension SelfTest {
         } else {
             check("sends keep a 1 s gap", false)
         }
+
+        // Two toggles half a second apart: each press queues its keyboard edit, then its callback answer.
+        var toggles = TelegramOutbox()
+        toggles.put(op("askedit:9", .ask, ["editMessageReplyMarkup"], text: "first"), now: now)
+        toggles.put(op("answer:1", .ask, ["answerCallbackQuery"], paced: false), now: now)
+        var sentKeys: [String] = []
+        var at = now
+        while case .send(let entry) = toggles.next(now: at) {
+            sentKeys.append(entry.op.key)
+            recordCalls(entry, in: &toggles, at: at)
+            at = at.addingTimeInterval(0.2)
+        }
+        check("a press's answer follows its edit inside the 1 s gap", sentKeys == ["askedit:9", "answer:1"], "\(sentKeys)")
+        let second = now.addingTimeInterval(0.5)
+        toggles.put(op("askedit:9", .ask, ["editMessageReplyMarkup"], text: "second"), now: second)
+        toggles.put(op("answer:2", .ask, ["answerCallbackQuery"], paced: false), now: second)
+        if case .send(let entry) = toggles.next(now: second) {
+            check("the next press's answer passes its edit while the gap holds the edit", entry.op.key == "answer:2", entry.op.key)
+            recordCalls(entry, in: &toggles, at: second)
+        } else {
+            check("the next press's answer passes its edit while the gap holds the edit", false)
+        }
+        if case .wait(let until) = toggles.next(now: second) {
+            check("an answer does not restart the gap", until == now.addingTimeInterval(1))
+        } else {
+            check("an answer does not restart the gap", false)
+        }
+
+        var answers = TelegramOutbox()
+        for i in 0..<TelegramOutbox.budget {
+            answers.recordCall(now: now.addingTimeInterval(Double(i) - 30), statusTopic: nil, paced: false)
+        }
+        answers.put(op("answer:3", .ask, ["answerCallbackQuery"], paced: false), now: now)
+        if case .wait(let until) = answers.next(now: now) {
+            check("callback answers count against the budget", until == now.addingTimeInterval(31))
+        } else {
+            check("callback answers count against the budget", false)
+        }
     }
 
     private static func checkTelegramSettles() {
@@ -824,7 +863,7 @@ extension SelfTest {
     private static func checkTelegramTierOrder() {
         var box = TelegramOutbox()
         var now = TelegramFixture.start
-        for i in 0..<15 { box.recordCall(now: now.addingTimeInterval(Double(i) - 15), statusTopic: nil) }
+        for i in 0..<15 { box.recordCall(now: now.addingTimeInterval(Double(i) - 15), statusTopic: nil, paced: true) }
         box.put(op("reply-long", .reply, Array(repeating: "sendMessage", count: 5)), now: now)
         box.put(op("reply-short", .reply, ["sendMessage"]), now: now)
         box.put(op("stray-delete", .lifecycle, ["deleteMessage"]), now: now)

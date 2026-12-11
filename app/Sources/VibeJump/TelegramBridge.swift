@@ -811,7 +811,11 @@ final class TelegramBridge {
         case (.prompt, _):
             log("tg ask prompt failed \(id)")
             return
-        case (.keyboard, _), (.edit, _):
+        case (.keyboard(_, let messageId, _), _):
+            log("tg ask keyboard \(id) message=\(messageId) \(result.logName)")
+            return
+        case (.edit(_, let messageId, _), _):
+            log("tg ask edit \(id) message=\(messageId) \(result.logName)")
             return
         case (.close(_, let messageId, let part, _), _):
             log("tg ask \(part == nil ? "expire" : "close") \(id) message=\(messageId)")
