@@ -335,6 +335,9 @@ elif op == "timeline":
 elif op == "ask":
     posts = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok") and r.get("buttons")]
     print("%s %s" % (posts[-1].get("message_id"), posts[-1]["buttons"][int(sys.argv[3])]) if posts else "")
+elif op == "ask-count":
+    posts = [r for r in rows if r.get("method") == "sendMessage" and r.get("ok") and r.get("message_id") == int(sys.argv[3])]
+    print(len(posts[-1].get("buttons") or []) if posts else "")
 elif op == "ask-close":
     found = [r for r in rows if r.get("method") == "editMessageText" and r.get("ok")
              and r.get("message_id") == int(sys.argv[3]) and "buttons" in r]
@@ -960,8 +963,8 @@ ask_hook() {
 }
 until_exit() { local i; for (( i=0; i<240; i++ )); do kill -0 $1 2>/dev/null || return 0; sleep 0.05; done; return 1 }
 until_ask() {
-  local not=$1 i got
-  for (( i=0; i<600; i++ )); do got=$(Q ask 1); [[ -n $got && ${got%% *} != $not ]] && { print -r -- "$got"; return 0 }; sleep 0.05; done
+  local not=$1 button=${2:-1} i got
+  for (( i=0; i<600; i++ )); do got=$(Q ask $button); [[ -n $got && ${got%% *} != $not ]] && { print -r -- "$got"; return 0 }; sleep 0.05; done
   return 1
 }
 zmodload zsh/datetime
@@ -1009,12 +1012,34 @@ same "a permission_prompt notification adds no line beside the ask's own message
 has "the press is logged by session and answer only" "$LOG_ASK" "tg ask press ${SID:0:8} allowOnce"
 
 print -r -- '[]' > "$T/ask-updates.json"
+python3 -I -c 'import json,sys
+sample=json.load(open(sys.argv[1])); sample["body"]["session_id"]=sys.argv[2]
+json.dump(sample,open(sys.argv[3],"w"))' "$ROOT/app/Tests/hook-samples/s04-ask-perm-003-PermissionRequest.json" "$SID" "$T/question.json"
+ask_hook "$T/question.json" "$T/ask-reply-q.json" &
+ASK_CURLQ=$!
+ASKQ=$(until_ask ${ASK_MID:-0} 0)
+ASK_MIDQ=${ASKQ%% *}
+ASK_DATAQ=${ASKQ#* }
+same "a held question posts its message into the session's topic" "$(Q thread-of ${ASK_MIDQ:-0})" "$ASK_THREAD"
+same "the question offers its two options and Other…" "$(Q ask-count ${ASK_MIDQ:-0})" "3"
+post_as "$ROOT/app/Tests/hook-samples/local-run1-004-Notification.json" "$SID" "$START"
+print -r -- "[{\"update_id\":920002,\"callback_query\":{\"id\":\"cbq-question\",\"from\":{\"id\":263847120},\"data\":\"$ASK_DATAQ\",\"message\":{\"message_id\":${ASK_MIDQ:-0},\"chat\":{\"id\":-1005617049053}}}}]" > "$T/ask-updates.json"
+until_exit $ASK_CURLQ && pass "a Telegram tap on a question option releases the held hook" || fail "a Telegram tap on a question option releases the held hook"
+has "the hook allows the question" "$T/ask-reply-q.json" '"behavior":"allow"'
+has "the hook answers the question with the tapped option, as the panel does" "$T/ask-reply-q.json" '"answers":{"Pick a color.":"Red"}'
+for (( i=0; i<600; i++ )); do [[ -n "$(Q ask-close ${ASK_MIDQ:-0})" ]] && break; sleep 0.05; done
+same "the answered question loses its buttons" "$(Q ask-close ${ASK_MIDQ:-0} | cut -d' ' -f2)" "0"
+same "a permission_prompt while a question waits adds no line" "$(Q count-len 27)" "0"
+has "the question answer is logged by session and question count only" "$LOG_ASK" "tg ask press ${SID:0:8} questions=1"
+hasnt "the ask log holds no question text" "$LOG_ASK" "Pick a color"
+
+print -r -- '[]' > "$T/ask-updates.json"
 # The next permission comes a few seconds later, again inside a status edit's floor.
 sleep 3
 ASK_HOOK_T=$EPOCHREALTIME
 ask_hook "$ROOT/app/Tests/hook-samples/local-008-PermissionRequest.json" "$T/ask-reply2.json" &
 ASK_CURL2=$!
-ASK2=$(until_ask ${ASK_MID:-0})
+ASK2=$(until_ask ${ASK_MIDQ:-0})
 ASK_MID2=${ASK2%% *}
 quick "the next ask post follows its held hook" "$(lag $ASK_HOOK_T "$(Q ask-post-t ${ASK_MID2:-0})")"
 print "  calls after the first ask post: $(Q after "$(Q ask-post-t ${ASK_MID:-0})" ${ASK_MID:-0})"

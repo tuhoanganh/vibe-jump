@@ -546,6 +546,7 @@ final class TelegramBridge {
     private let supportDir: URL
     private let iconColor: Int
     private let threads: TopicThreads
+    private let forceReplies: ForceReplyIds
     private let isEnabled: @MainActor () -> Bool
     private let transport: TopicTransport
     private let log: @Sendable (String) -> Void
@@ -592,7 +593,8 @@ final class TelegramBridge {
     private static let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
 
     init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.macIconColor,
-         threads: TopicThreads = TopicThreads(), isEnabled: @escaping @MainActor () -> Bool,
+         threads: TopicThreads = TopicThreads(), forceReplies: ForceReplyIds = ForceReplyIds(),
+         isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
@@ -600,6 +602,7 @@ final class TelegramBridge {
         self.supportDir = supportDir
         self.iconColor = iconColor
         self.threads = threads
+        self.forceReplies = forceReplies
         self.isEnabled = isEnabled
         self.transport = transport
         self.clock = clock
@@ -629,7 +632,7 @@ final class TelegramBridge {
         case .askHeld(let key):
             if key.host == SessionKey.local, isEnabled(), let ask = store.held[key] { asks.hold(key, ask) }
         case .askEnded(_, let id, let end):
-            if let op = asks.end(id, end) { dispatch(.ask(op)) }
+            for op in asks.end(id, end) { dispatch(.ask(op)) }
         case .archived, .names, .renamed, .archiveChanged:
             break
         }
@@ -659,24 +662,38 @@ final class TelegramBridge {
 
     /// The callback answer for a press. The poller drops presses from anyone off the allowlist before this.
     func press(token: String, index: Int) -> String {
-        let press = asks.press(token: token, index: index) { key, id in
-            store.held[key].map { $0.id == id && $0.sending == nil } ?? false
-        }
+        let press = asks.press(token: token, index: index, current: isCurrent)
+        perform(press, via: "press")
+        return press.reply
+    }
+
+    /// The notice under an Other… reply, empty when the question's own edit says enough. The poller admits only
+    /// allowlisted senders replying to a stored prompt id.
+    func reply(to messageId: Int, text: String) -> String {
+        let press = asks.reply(to: messageId, text: text, current: isCurrent)
+        perform(press, via: "reply")
+        return press.reply
+    }
+
+    private func isCurrent(_ key: SessionKey, _ id: UUID) -> Bool {
+        store.held[key].map { $0.id == id && $0.sending == nil } ?? false
+    }
+
+    private func perform(_ press: AskPress, via: String) {
         switch press {
         case .expired:
-            log("tg ask press expired")
-            return "expired"
+            log("tg ask \(via) expired")
         case .repeated:
-            log("tg ask press repeat")
-            return "already answered"
-        case .regrant(let op, let reply):
-            log("tg ask press keyboard")
+            log("tg ask \(via) repeat")
+        case .update(let op, _):
+            log("tg ask \(via) keyboard")
             if let op { dispatch(.ask(op)) }
-            return reply
-        case .answer(let key, let answer, let label):
-            log("tg ask press \(sid8(key)) \(answer.rawValue)")
+        case .answer(let key, let answer, _):
+            log("tg ask \(via) \(sid8(key)) \(answer.rawValue)")
             store.answer(key, answer, by: .telegram)
-            return label
+        case .choose(let key, let choices, _):
+            log("tg ask \(via) \(sid8(key)) questions=\(choices.count)")
+            store.answer(key, choices: choices, by: .telegram)
         }
     }
 
@@ -787,10 +804,17 @@ final class TelegramBridge {
             forget(.ask(op))
         case (.post, _):
             log("tg ask post failed \(id)")
-        case (.keyboard, _):
+        case (.prompt(_, let threadId, _, _, _), .ok(let reply)):
+            log("tg ask prompt \(id) thread=\(threadId) message=\(reply.messageId ?? 0)")
+            forceReplies.replace(Set(asks.prompts.keys))
             return
-        case (.close(_, let messageId, let askId, _), _):
-            log("tg ask \(askId == nil ? "expire" : "close") \(id) message=\(messageId)")
+        case (.prompt, _):
+            log("tg ask prompt failed \(id)")
+            return
+        case (.keyboard, _), (.edit, _):
+            return
+        case (.close(_, let messageId, let part, _), _):
+            log("tg ask \(part == nil ? "expire" : "close") \(id) message=\(messageId)")
         }
         if let follow { dispatch(.ask(follow)) }
         try? PendingPersistence.save(asks.refs, to: supportDir)
@@ -855,10 +879,10 @@ final class TelegramBridge {
                 turnNotices[key] = notice
                 line = "⏳ Waiting for your input"
             case "permission_prompt":
-                // A held permission already posted its own message with buttons, and this notification
-                // comes seconds later, often after the answer. Only a held question or plan, which has
-                // no Telegram message yet, still needs the line.
-                guard let held = store.held[key]?.prompt, !held.isPermission else { return }
+                // A held permission or question already posted its own messages with buttons, and this
+                // notification comes seconds later, often after the answer. Only a held plan, which has
+                // no Telegram message, still needs the line.
+                guard case .plan? = store.held[key]?.prompt else { return }
                 line = "🔐 Waiting for permission"
             default: line = nil
             }
@@ -1242,6 +1266,7 @@ final class TelegramRuntime {
     private let log: @Sendable (String) -> Void
 
     let threads = TopicThreads()
+    let forceReplies = ForceReplyIds()
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
     private var tickTimer: Timer?
@@ -1269,7 +1294,7 @@ final class TelegramRuntime {
         guard bridge == nil else { return }
         let transport = QueueTopicTransport(bot: { [weak self] in await self?.bot() })
         let bridge = TelegramBridge(
-            store: store, supportDir: supportDir, threads: threads,
+            store: store, supportDir: supportDir, threads: threads, forceReplies: forceReplies,
             isEnabled: { [weak self] in self?.readiness == .ready },
             transport: transport, log: log)
         self.bridge = bridge
@@ -1311,6 +1336,12 @@ final class TelegramRuntime {
                 await transport.settle()
                 return reply
             },
+            onReply: { [bridge, transport] messageId, text in
+                let reply = await MainActor.run { bridge.reply(to: messageId, text: text) }
+                await transport.settle()
+                return reply
+            },
+            isForceReply: { [forceReplies] messageId in forceReplies.contains(messageId) },
             ownsTopic: { [threads] thread in threads.contains(thread) })
         self.poller = poller
         poller.start()

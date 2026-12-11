@@ -402,10 +402,11 @@ final class SessionStore: ObservableObject {
                 end: .answered(by: .mac, label: nil))
     }
 
-    func answer(_ key: SessionKey, choices: [QuestionChoice]) {
+    /// The end carries no label: each Telegram question message writes its own question's answer.
+    func answer(_ key: SessionKey, choices: [QuestionChoice], by source: AnswerSource = .mac) {
         guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
         answeredAt[key] = Date()
-        release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: .mac, label: nil))
+        release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: source, label: nil))
     }
 
     private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil,

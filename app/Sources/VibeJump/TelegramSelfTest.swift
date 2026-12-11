@@ -280,7 +280,7 @@ extension SelfTest {
         guard let first = updates("[\(update)]").first else { return nil }
         return TelegramInboundParser.parse(first, chatId: -1005617049053, allowlist: TelegramAllowlist([.id(263847120)]),
                                            pins: [:], botUsername: "jarvis_circle_bot",
-                                           forceReplyMessageId: forceReply, ownsTopic: ownsTopic).inbound
+                                           isForceReply: { $0 == forceReply }, ownsTopic: ownsTopic).inbound
     }
 
     private static func checkTelegramInbound() {
@@ -1160,7 +1160,7 @@ extension SelfTest {
         await queue.stageForTest(op("reply", .reply, ["sendMessage"]))
         let key = SessionKey(host: SessionKey.local, sessionId: "9re55000-0000-0000-0000-000000000000")
         let results = TelegramResults()
-        transport.send(.ask(.close(key, messageId: 619, askId: UUID(), text: "close"))) { results.record("close", $0) }
+        transport.send(.ask(.close(key, messageId: 619, part: AskPart(ask: UUID(), index: 0), text: "close"))) { results.record("close", $0) }
         await transport.settle()
         await queue.send(op("answer", .ask, ["answerCallbackQuery"], results: results))
         _ = await waitFor { gate.holding }

@@ -5,29 +5,32 @@ enum QuestionChoice: Equatable {
     case text(String)
 }
 
-extension QuestionAsk {
-    static let multiSelectSeparator = ", "
-
-    private func answer(_ question: AskedQuestion, _ choice: QuestionChoice) -> String? {
+extension AskedQuestion {
+    /// The text Claude receives for this question, or nil when the choice does not fit it.
+    func answer(_ choice: QuestionChoice) -> String? {
         switch choice {
         case .text(let raw):
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         case .options(let picked):
-            let known = Set(question.options.map(\.label))
+            let known = Set(options.map(\.label))
             let wanted = Set(picked)
-            guard !wanted.isEmpty, wanted.isSubset(of: known), question.multiSelect || wanted.count == 1 else { return nil }
+            guard !wanted.isEmpty, wanted.isSubset(of: known), multiSelect || wanted.count == 1 else { return nil }
             var seen = Set<String>()
-            let ordered = question.options.map(\.label).filter { wanted.contains($0) && seen.insert($0).inserted }
-            return ordered.joined(separator: Self.multiSelectSeparator)
+            let ordered = options.map(\.label).filter { wanted.contains($0) && seen.insert($0).inserted }
+            return ordered.joined(separator: QuestionAsk.multiSelectSeparator)
         }
     }
+}
+
+extension QuestionAsk {
+    static let multiSelectSeparator = ", "
 
     func reply(choices: [QuestionChoice]) -> HookReply? {
         guard choices.count == questions.count, case .object(let input) = tool.input else { return nil }
         var answers: [String: JSONValue] = [:]
         for (question, choice) in zip(questions, choices) {
-            guard let text = answer(question, choice) else { return nil }
+            guard let text = question.answer(choice) else { return nil }
             answers[question.question] = .string(text)
         }
         var updated = input
