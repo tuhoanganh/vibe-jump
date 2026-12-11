@@ -130,7 +130,7 @@ def run() -> int:
         print(f"vj-bridge: config {err}", file=sys.stderr)
         return 78
     log = store.SafeLog(bridge / "bridge.log", token)
-    api = telegram.BotApi(cfg, token)
+    api = telegram.BotApi(cfg, token, log)
     me = _get_me(api)
     if me is None:
         log.event("tg health fail")

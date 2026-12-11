@@ -85,6 +85,7 @@ class Handler(BaseHTTPRequestHandler):
     latency = 0.0
     handshake = 0.0
     long_poll = False
+    stalled = False
     connections = itertools.count(1)
 
     def setup(self):
@@ -142,6 +143,13 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(delay)
         parts = self.path.split("?")[0].strip("/").split("/")
         method = parts[-1] if parts else "?"
+        mode = self.mode()
+        if mode.startswith("stall:") and not Handler.stalled:
+            # stall:<method>:<seconds> holds that method's first call, as a lossy network does.
+            _, stalled, seconds = mode.split(":")
+            if method == stalled:
+                Handler.stalled = True
+                time.sleep(float(seconds))
         token = parts[0][3:] if parts and parts[0].startswith("bot") else ""
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
@@ -166,7 +174,6 @@ class Handler(BaseHTTPRequestHandler):
             if error:
                 self.log(method, params, 400, False)
                 return self.send(400, {"ok": False, "error_code": 400, "description": error})
-        mode = self.mode()
         if mode != "general":
             Handler.general_done = False
         if mode == "general":

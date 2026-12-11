@@ -3,13 +3,16 @@ exception into a parsed result, so no traceback can print the URL.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import queue
 import re
+import socket
+import ssl
+import threading
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -59,7 +62,14 @@ from model import (
 
 POLL_TIMEOUT_S = 50
 HTTP_TIMEOUT_S = 60
-SEND_TIMEOUT_S = 10
+# A reused connection answers in about 0.25 s and a new one in under 2.5 s from the VM (2026-12-12), so a
+# call past these timeouts has stalled. A stalled call holds every op behind it.
+SEND_TIMEOUT_S = 5
+ANSWER_TIMEOUT_S = 3
+# A callback answer is useless once the client gives up on it, so a failed one is tried once more.
+ANSWER_TRIES = 2
+# Telegram keeps an idle connection at least 90 s (S3.1b); an older one is redialed before use.
+KEEPALIVE_IDLE_S = 60.0
 BACKOFF_S = (1, 2, 4, 8, 16, 30)
 CONFLICT_RETRY_S = 60
 ALLOWED_UPDATES = ["message", "callback_query"]
@@ -74,19 +84,33 @@ RETRY_DELAYS = (1, 2, 4, 8, 16, 30)
 MAX_SLEEP_S = 5.0
 
 
+class _Failed(Exception):
+    """A call that got no HTTP response. It carries words for the log, never the URL."""
+
+    def __init__(self, outcome: str, conn: str) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+        self.conn = conn
+
+
 class BotApi:
-    def __init__(self, cfg: Config, token: str) -> None:
-        self._cfg = cfg
+    """Each thread keeps one keep-alive connection, so the Poller's long poll never holds the Sender's. From the
+    VM a reused connection answers in 0.24 s and a new one in 0.85 s (median of 9, 2026-12-12)."""
+
+    def __init__(self, cfg: Config, token: str, log=None) -> None:
         self._token = token
+        self._log = log
+        base = urllib.parse.urlsplit(cfg.api_base)
+        self._connection = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
+        self._host = base.hostname or ""
+        self._port = base.port
+        self._prefix = base.path.rstrip("/")
+        self._local = threading.local()
 
     def _redact(self, text: str) -> str:
         return text.replace(self._token, "<token>") if self._token else text
 
-    def _http_error(self, err: urllib.error.HTTPError) -> object:
-        try:
-            body = json.loads(err.read().decode("utf-8"))
-        except Exception:
-            body = None
+    def _error(self, status: int, body: object) -> object:
         description = "refused"
         params = {}
         if isinstance(body, dict):
@@ -94,29 +118,28 @@ class BotApi:
                 description = body["description"]
             if isinstance(body.get("parameters"), dict):
                 params = body["parameters"]
-        if err.code == 409:
+        if status == 409:
             return Conflict()
         if "conflict" in description.lower():
             return Conflict()
-        if err.code == 429:
+        if status == 429:
             seconds = params.get("retry_after", 5)
             try:
                 seconds = float(seconds)
             except (TypeError, ValueError):
                 seconds = 5.0
             return RetryAfter(seconds)
-        if err.code == 400:
+        if status == 400:
             lowered = description.lower()
             if "message thread not found" in lowered or "topic_id_invalid" in lowered:
                 return ThreadGone()
             if "message is not modified" in lowered or "topic_not_modified" in lowered:
                 return NotModified()
-        return Refused(self._redact(description), err.code)
+        return Refused(self._redact(description), status)
 
     def call_multipart(self, method: str, fields: dict, files: dict, timeout: float) -> object:
         """A multipart upload, for setMyProfilePhoto. `files` maps a form field to
         (filename, content type, bytes). The token stays in the URL, never in the body."""
-        url = f"{self._cfg.api_base}/bot{self._token}/{method}"
         boundary = "vj-" + os.urandom(16).hex()
         body = bytearray()
         for name in sorted(fields):
@@ -130,64 +153,95 @@ class BotApi:
             body += blob
             body += b"\r\n"
         body += f"--{boundary}--\r\n".encode()
-        request = urllib.request.Request(
-            url, data=bytes(body), method="POST",
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as err:
-            return self._http_error(err)
-        except Exception:
-            return NetworkDown()
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return NetworkDown()
-        if not isinstance(parsed, dict):
-            return NetworkDown()
-        if parsed.get("ok") is not True:
-            description = parsed.get("description")
-            code = parsed.get("error_code")
-            return Refused(self._redact(description if isinstance(description, str) else "refused"),
-                           code if isinstance(code, int) else None)
-        result = parsed.get("result")
-        thread = result.get("message_thread_id") if isinstance(result, dict) else None
-        message_id = result.get("message_id") if isinstance(result, dict) else None
-        return Ok(thread, message_id)
+        result, _ = self._call(method, bytes(body), f"multipart/form-data; boundary={boundary}", timeout, {})
+        return result
 
     def call(self, method: str, params: dict, timeout: float) -> tuple[object, object]:
-        url = f"{self._cfg.api_base}/bot{self._token}/{method}"
         try:
             data = json.dumps(params).encode("utf-8")
-            request = urllib.request.Request(
-                url, data=data, method="POST", headers={"Content-Type": "application/json"}
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
-                    raw = response.read()
-            except urllib.error.HTTPError as err:
-                return self._http_error(err), None
-            parsed = json.loads(raw.decode("utf-8"))
-            if not isinstance(parsed, dict):
-                return NetworkDown(), None
-            if parsed.get("ok") is not True:
-                description = parsed.get("description")
-                if not isinstance(description, str):
-                    description = "refused"
-                code = parsed.get("error_code")
-                return Refused(self._redact(description),
-                               code if isinstance(code, int) else None), None
-            result = parsed.get("result")
-            misroute = misroute_of(params, result)
-            if misroute is not None:
-                return ThreadGone(misroute[0], misroute[1]), result
-            thread = result.get("message_thread_id") if isinstance(result, dict) else None
-            message_id = result.get("message_id") if isinstance(result, dict) else None
-            return Ok(thread, message_id), result
-        except Exception:
+        except (TypeError, ValueError):
             return NetworkDown(), None
+        return self._call(method, data, "application/json", timeout, params)
+
+    def _call(self, method: str, body: bytes, content_type: str, timeout: float,
+              params: dict) -> tuple[object, object]:
+        started = time.monotonic()
+        try:
+            status, raw, conn = self._post(method, body, content_type, timeout)
+        except _Failed as failed:
+            self._note(method, started, failed.outcome, failed.conn)
+            return NetworkDown(), None
+        try:
+            result, payload = self._parse(status, raw, params)
+        except Exception:
+            result, payload = NetworkDown(), None
+        ok = status == 200 and isinstance(result, (Ok, ThreadGone))
+        self._note(method, started, "ok" if ok else str(status), conn)
+        return result, payload
+
+    def _post(self, method: str, body: bytes, content_type: str, timeout: float) -> tuple[int, bytes, str]:
+        """(status, body, fresh|reused|redial). A reused connection the server already closed fails before the
+        server reads the request, so it is redialed once, at once."""
+        local = self._local
+        conn = getattr(local, "conn", None)
+        if conn is None:
+            conn = local.conn = self._connection(self._host, self._port, timeout=timeout)
+        elif conn.sock is not None and time.monotonic() - local.used > KEEPALIVE_IDLE_S:
+            conn.close()
+        conn.timeout = timeout
+        word = "fresh" if conn.sock is None else "reused"
+        path = f"{self._prefix}/bot{self._token}/{method}"
+        while True:
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            try:
+                conn.request("POST", path, body, {"Content-Type": content_type})
+                response = conn.getresponse()
+                raw = response.read()
+            except socket.timeout:
+                conn.close()
+                raise _Failed("timeout", word) from None
+            except (ConnectionError, ssl.SSLEOFError):
+                conn.close()
+                if word == "reused":
+                    word = "redial"
+                    continue
+                raise _Failed("unreachable", word) from None
+            except Exception:
+                conn.close()
+                raise _Failed("unreachable", word) from None
+            local.used = time.monotonic()
+            return response.status, raw, word
+
+    def _parse(self, status: int, raw: bytes, params: dict) -> tuple[object, object]:
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not 200 <= status < 300:
+            return self._error(status, body), None
+        if not isinstance(body, dict):
+            return NetworkDown(), None
+        if body.get("ok") is not True:
+            description = body.get("description")
+            if not isinstance(description, str):
+                description = "refused"
+            code = body.get("error_code")
+            return Refused(self._redact(description), code if isinstance(code, int) else None), None
+        result = body.get("result")
+        misroute = misroute_of(params, result)
+        if misroute is not None:
+            return ThreadGone(misroute[0], misroute[1]), result
+        thread = result.get("message_thread_id") if isinstance(result, dict) else None
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        return Ok(thread, message_id), result
+
+    def _note(self, method: str, started: float, outcome: str, conn: str) -> None:
+        # A long poll lasts as long as its timeout, so only a failed one says anything about the link.
+        if self._log is None or (method == "getUpdates" and outcome == "ok"):
+            return
+        self._log.event("tg call", method=method, ms=round((time.monotonic() - started) * 1000),
+                        outcome=outcome, conn=conn)
 
 
 def misroute_of(params: dict, result: object) -> tuple[int, int] | None:
@@ -361,8 +415,9 @@ class Pending:
 class Outbox:
     """Keyed priority queue with one rate budget, a 1 s gap, and a per-topic status floor.
 
-    A newer op with the same key replaces a queued one. Ordering is (priority, seq). A sliding
-    61 s window holds at most 20 accepted calls; an op at ASK priority may use all 20, any other
+    A newer op with the same key replaces a queued one. Ordering is (priority, seq), except that a topic's
+    posts keep their queue order. A sliding 61 s window holds at most 20 accepted calls; an op at ASK
+    priority may use all 20, any other
     op only 19 so an ask always has a slot. A 429 pauses the whole outbox and requeues the
     failing op from the failed call. A network failure requeues from the failed call after a
     backoff. notModified, threadGone, and a refusal all end the op.
@@ -396,14 +451,25 @@ class Outbox:
         blocked: float | None = gap
         # An op waiting on backoff or budget holds the later ops of its tier, so a tier stays FIFO.
         held_tiers: set[Priority] = set()
+        # Only a topic's oldest queued post may go, so its messages land in queue order whatever their tier.
+        heads: dict[int, int] = {}
+        for entry in self.pending.values():
+            thread = topics.post_thread(entry.op)
+            if thread is not None and entry.seq < heads.get(thread, entry.seq + 1):
+                heads[thread] = entry.seq
         ordered = sorted(self.pending.items(), key=lambda item: (topics.priority(item[1].op), item[1].seq))
         for key, entry in ordered:
             tier = topics.priority(entry.op)
             if tier in held_tiers or (gap is not None and topics.paced(entry.op)):
                 continue
+            thread = topics.post_thread(entry.op)
+            if thread is not None and heads[thread] != entry.seq:
+                continue
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
-                held_tiers.add(tier)
+                # A callback answer orders nothing, so its backoff holds nothing.
+                if not isinstance(entry.op, AnswerPress):
+                    held_tiers.add(tier)
                 continue
             topic = topics.status_topic(entry.op)
             if topic is not None and topic in self.status_at:
@@ -602,7 +668,8 @@ class Sender:
                 final = Ok(reply.thread if reply else None, reply.message_id if reply else None)
                 return OpResult(op, final, reply)
             method, params = calls[entry.from_index]
-            result, _ = self._api.call(method, params, SEND_TIMEOUT_S)
+            result, _ = self._api.call(method, params,
+                                       ANSWER_TIMEOUT_S if isinstance(op, AnswerPress) else SEND_TIMEOUT_S)
             now = time.time()
             if isinstance(result, Ok):
                 self._outbox.record_call(now, status_topic, topics.paced(op))
@@ -616,8 +683,11 @@ class Sender:
                 return None
             if isinstance(result, (NetworkDown, Conflict)):
                 attempts = entry.attempts + 1
-                self._outbox.requeue(entry, now + _retry_delay(attempts), entry.from_index, attempts)
                 self._event(f"tg {method} unreachable")
+                if isinstance(op, AnswerPress) and attempts >= ANSWER_TRIES:
+                    self._outbox.succeeded(entry)
+                    return OpResult(op, result, entry.reply)
+                self._outbox.requeue(entry, now + _retry_delay(attempts), entry.from_index, attempts)
                 return None
             if isinstance(result, NotModified):
                 self._outbox.succeeded(entry)

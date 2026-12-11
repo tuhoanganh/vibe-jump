@@ -754,6 +754,15 @@ ck "no Enter ever landed on an empty Type something else row" [ ! -e "$EMPTY6" ]
 ck "no question or answer text reaches the bridge log" \
   [ -z "$(grep -F -e 'Pick a color' -e 'Da Nang' -e 'Which city' -e 'VJP text' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-ask'
+fresh_share() { python3 -I -c 'import json, sys
+calls = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+sends = [c for c in calls if c["method"] in ("sendMessage", "editMessageText", "answerCallbackQuery")]
+print(len(sends), sum(1 for c in sends if c["fresh"]))' "$T/calls.log"; }
+read -r NSENDS NFRESH <<< "$(fresh_share)"
+ck "sends reuse their connection ($NFRESH new for $NSENDS sends)" [ "$NSENDS" -gt 20 -a $((NFRESH * 5)) -lt "$NSENDS" ]
+ck "every Bot API call logs its method, latency, outcome, and connection" \
+  grep -Eq '^\S+ tg call method=sendMessage ms=[0-9]+ outcome=ok conn=(fresh|reused|redial)$' "$D/bridge.log"
+ck "the call lines carry no token" [ -z "$(grep -F "$TOKEN" "$D/bridge.log")" ]
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1
