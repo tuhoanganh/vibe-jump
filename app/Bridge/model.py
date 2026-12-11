@@ -349,7 +349,7 @@ class PhaseChange:
 
 class RecordKind(enum.Enum):
     HOOK = "hook"              # Claude Code hook payload; pane from the hook's $TMUX_PANE
-    ANSWER = "answer"          # answer.py --by notice {pane, choice, by}
+    ANSWER = "answer"          # answer.py --by notice {pane, choice, by, request}
     NOTIFY = "notify"          # Mac --bridge-notify {sessionId, rename|archive|unarchive}
 
 
@@ -590,9 +590,95 @@ class AnswerPress:
     text: str
 
 
+@dataclass(frozen=True)
+class PostAsk:
+    """A pane permission's message. keyboard rows hold (label, callback_data) pairs."""
+    session_id: SessionId
+    thread: int
+    ask: int
+    text: str
+    keyboard: tuple
+
+
+@dataclass(frozen=True)
+class EditAsk:
+    """A posted ask's new buttons, or with text, its final text and buttons."""
+    session_id: SessionId
+    message_id: int
+    ask: int
+    text: str | None
+    keyboard: tuple
+
+
 TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
                 CloseTopic, ReopenTopic, SendNote, PostMessage, PostAgentList, EditAgentList, DeleteStray,
-                AnswerPress]
+                AnswerPress, PostAsk, EditAsk]
+
+
+class PaneAnswer(enum.Enum):
+    """PermissionAnswer on a pane route. The value is the word answer.py takes."""
+    DENY = "no"
+    ALLOW_ONCE = "yes"
+    ALWAYS_ALLOW = "always"
+    AUTO_MODE = "auto"
+
+
+@dataclass(frozen=True)
+class AnswerJob:
+    """Run answer.py for a Telegram press, keyed only to the dialog whose screen id the ask recorded.
+    callback_id is answered once its outcome is known. Hands skips a job still queued at deadline."""
+    ask: int
+    pane: PaneId
+    answer: PaneAnswer
+    expect: str
+    screen: str
+    callback_id: str
+    deadline: float
+
+
+@dataclass(frozen=True)
+class ProbeJob:
+    """Ask answer.py whether the ask's pane shows a permission dialog, and its screen id if it shows expect."""
+    ask: int
+    pane: PaneId
+    expect: str
+
+
+HandsJob = Union[AnswerJob, ProbeJob]
+
+
+@dataclass(frozen=True)
+class AnswerSent:
+    cleared: bool
+
+
+@dataclass(frozen=True)
+class AnswerRefused:
+    """No key was sent. dialog says whether the pane still shows the ask's dialog."""
+    dialog: bool
+    error: str
+
+
+@dataclass(frozen=True)
+class AnswerUnknown:
+    """answer.py did not report, so a key may have been sent."""
+
+
+AnswerOutcome = Union[AnswerSent, AnswerRefused, AnswerUnknown]
+
+
+@dataclass(frozen=True)
+class AnswerDone:
+    job: AnswerJob
+    outcome: AnswerOutcome
+
+
+@dataclass(frozen=True)
+class ProbeDone:
+    """present is None when the probe could not run. screen is the dialog's id when it shows the ask's request."""
+    job: ProbeJob
+    present: bool | None
+    screen: str | None = None
 
 
 @dataclass(frozen=True)
@@ -602,14 +688,6 @@ class OpResult:
     op: TopicOp
     result: ApiResult
     reply: Ok | None = None
-
-
-@dataclass
-class AskLedger:
-    """The reducer says an ask is pending; the ledger records how it ended when hooks have
-    not said so (a Telegram answer, a Mac answer notice, a dialog probe). effective_ask is the reducer's
-    pending ask and resolution is None."""
-    resolution: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

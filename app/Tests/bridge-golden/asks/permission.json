@@ -1,0 +1,462 @@
+{
+  "asks" : [
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "python3 -c 'print(4201)'",
+      "html" : "<b>🔐 Print the number 4201</b>\n<pre>python3 -c 'print(4201)'</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "command" : "python3 -c 'print(4201)'",
+        "description" : "Print the number 4201"
+      },
+      "tool_name" : "Bash"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "echo step-1 && echo step-2 && echo step-3 && echo step-4 && echo step-5 && echo step-6 && echo step-7 && echo step-8 && echo step-9 && echo step-10 && echo step-11 && echo step-12 && echo step-13 && echo step-14 && echo step-15 && echo step-16 && echo step-17 && echo step-18 && echo step-19 && echo step-20 && echo step-21 && echo step-22 && echo step-23 && echo step-24 && echo step-25 && echo step-26 && echo step-27 && echo step-28 && echo step-29 && echo step-30 && echo step-31 && echo step-32 && echo step-33 && echo step-34 && echo step-35 && echo step-36 && echo step-37 && echo step-38 && echo step-39 && echo step-40",
+      "html" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "command" : "echo step-1 &&\n  echo step-2 &&\n  echo step-3 &&\n  echo step-4 &&\n  echo step-5 &&\n  echo step-6 &&\n  echo step-7 &&\n  echo step-8 &&\n  echo step-9 &&\n  echo step-10 &&\n  echo step-11 &&\n  echo step-12 &&\n  echo step-13 &&\n  echo step-14 &&\n  echo step-15 &&\n  echo step-16 &&\n  echo step-17 &&\n  echo step-18 &&\n  echo step-19 &&\n  echo step-20 &&\n  echo step-21 &&\n  echo step-22 &&\n  echo step-23 &&\n  echo step-24 &&\n  echo step-25 &&\n  echo step-26 &&\n  echo step-27 &&\n  echo step-28 &&\n  echo step-29 &&\n  echo step-30 &&\n  echo step-31 &&\n  echo step-32 &&\n  echo step-33 &&\n  echo step-34 &&\n  echo step-35 &&\n  echo step-36 &&\n  echo step-37 &&\n  echo step-38 &&\n  echo step-39 &&\n  echo step-40",
+        "description" : "Run forty steps"
+      },
+      "tool_name" : "Bash"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "grep -n '<b>' a.html && echo \"x > y\" | tee out.txt done",
+      "html" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "command" : "grep -n '<b>' a.html && echo \"x > y\" | tee   out.txt\n\tdone"
+      },
+      "tool_name" : "Bash"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "ls -la ~/Tải xuống",
+      "html" : "<b>🔐 Liệt kê thư mục Tải xuống</b>\n<pre>ls -la ~/Tải xuống</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "command" : "ls -la ~/Tải xuống",
+        "description" : "  Liệt kê thư mục Tải xuống  "
+      },
+      "tool_name" : "Bash"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "app.py",
+      "html" : "<b>🔐 Edit</b>\n<pre>/home/juniper/proj/app.py</pre>\n<pre>- a = 1\n- b = &lt;2&gt;\n+ a = 1\n+ b = 3 &amp; 4</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "file_path" : "/home/juniper/proj/app.py",
+        "new_string" : "a = 1\nb = 3 & 4",
+        "old_string" : "a = 1\nb = <2>"
+      },
+      "tool_name" : "Edit"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "generated.txt",
+      "html" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/generated.txt</pre>\n<pre>+ line 1 of the generated file\n+ line 2 of the generated file\n+ line 3 of the generated file\n+ line 4 of the generated file\n+ line 5 of the generated file\n+ line 6 of the generated file\n+ line 7 of the generated file\n+ line 8 of the generated file\n+ line 9 of the generated file\n+ line 10 of the generated file\n+ line 11 of the generated file\n+ line 12 of the generated file\n+ line 13 of the generated file\n+ line 14 of the generated file\n+ line 15 of the generated file\n+ line 16 of the generated file\n+ line 17 of the generated file\n+ line 18 of the generated file\n+ line 19 of the generated file\n+ line 20 of the generated file\n+ line 21 of the generated file\n+ line 22 of the generated file\n+ line 23 of the generated file\n+ line 24 of the generated file\n+ line 25 of the generated file\n+ line 26 of the generated file\n+ line 27 of the generated file\n+ line 28 of the generated file\n+ line 29 of the generated file\n+ line 30 of the generated file\n+ line …</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "content" : "line 1 of the generated file\nline 2 of the generated file\nline 3 of the generated file\nline 4 of the generated file\nline 5 of the generated file\nline 6 of the generated file\nline 7 of the generated file\nline 8 of the generated file\nline 9 of the generated file\nline 10 of the generated file\nline 11 of the generated file\nline 12 of the generated file\nline 13 of the generated file\nline 14 of the generated file\nline 15 of the generated file\nline 16 of the generated file\nline 17 of the generated file\nline 18 of the generated file\nline 19 of the generated file\nline 20 of the generated file\nline 21 of the generated file\nline 22 of the generated file\nline 23 of the generated file\nline 24 of the generated file\nline 25 of the generated file\nline 26 of the generated file\nline 27 of the generated file\nline 28 of the generated file\nline 29 of the generated file\nline 30 of the generated file\nline 31 of the generated file\nline 32 of the generated file\nline 33 of the generated file\nline 34 of the generated file\nline 35 of the generated file\nline 36 of the generated file\nline 37 of the generated file\nline 38 of the generated file\nline 39 of the generated file\nline 40 of the generated file\nline 41 of the generated file\nline 42 of the generated file\nline 43 of the generated file\nline 44 of the generated file\nline 45 of the generated file\nline 46 of the generated file\nline 47 of the generated file\nline 48 of the generated file\nline 49 of the generated file\nline 50 of the generated file\nline 51 of the generated file\nline 52 of the generated file\nline 53 of the generated file\nline 54 of the generated file\nline 55 of the generated file\nline 56 of the generated file\nline 57 of the generated file\nline 58 of the generated file\nline 59 of the generated file\nline 60 of the generated file\nline 61 of the generated file\nline 62 of the generated file\nline 63 of the generated file\nline 64 of the generated file\nline 65 of the generated file\nline 66 of the generated file\nline 67 of the generated file\nline 68 of the generated file\nline 69 of the generated file\nline 70 of the generated file\nline 71 of the generated file\nline 72 of the generated file\nline 73 of the generated file\nline 74 of the generated file\nline 75 of the generated file\nline 76 of the generated file\nline 77 of the generated file\nline 78 of the generated file\nline 79 of the generated file\nline 80 of the generated file",
+        "file_path" : "/home/juniper/proj/generated.txt"
+      },
+      "tool_name" : "Write"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "notes",
+      "html" : "<b>🔐 Write</b>\n<pre>/home/juniper/proj/notes/</pre>\n<pre>+ </pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "content" : "",
+        "file_path" : "/home/juniper/proj/notes/"
+      },
+      "tool_name" : "Write"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "hosts",
+      "html" : "<b>🔐 Read</b>\n<pre>/etc/hosts</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "file_path" : "/etc/hosts"
+      },
+      "tool_name" : "Read"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "https://example.com/a?b=1&c=2",
+      "html" : "<b>🔐 WebFetch</b>\n<pre>https://example.com/a?b=1&amp;c=2</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "prompt" : "Summarize the page",
+        "url" : "https://example.com/a?b=1&c=2"
+      },
+      "tool_name" : "WebFetch"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "vibe jump",
+      "html" : "<b>🔐 mcp__notion__search</b>\n<pre>vibe jump</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "limit" : 5,
+        "query" : "vibe jump"
+      },
+      "tool_name" : "mcp__notion__search"
+    }
+  ],
+  "case" : "permission",
+  "choices" : [
+    {
+      "choice" : "no",
+      "label" : "Deny"
+    },
+    {
+      "choice" : "yes",
+      "label" : "Allow Once"
+    },
+    {
+      "choice" : "always",
+      "label" : "Always Allow"
+    },
+    {
+      "choice" : "auto",
+      "label" : "Auto Mode"
+    }
+  ]
+}

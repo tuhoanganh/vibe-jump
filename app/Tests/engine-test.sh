@@ -296,9 +296,21 @@ $RULE
 ❯
 $RULE"
 
-answer() {   # <screen> <choice> <request text> [screen after the key]
+LK=$VM/.config/vibe-jump/locks/pane-3.lock
+answer() {   # <screen> <choice> <request text> [screen after the key]: an answer with no recent key to the pane
+  [ -e $LK ] && : > $LK
+  answer_now "$@"
+}
+answer_now() {
   print -r -- "$1" > $T/pane; print -r -- "${4:-$IDLE}" > $T/after; : > $T/keys.log
   OUT="$(print -r -- "$3" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" 2>&1)"; RC=$?
+  KEYS="$(<$T/keys.log)"
+}
+direct() {   # <screen> <request text> <answer.py args...>: answer.py run on the VM as the bridge runs it
+  local req="$2"
+  print -r -- "$1" > $T/pane; print -r -- "$IDLE" > $T/after; : > $T/keys.log; [ -e $LK ] && : > $LK
+  shift 2
+  OUT="$(print -r -- "$req" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$VM "$PYREAL" -I $VM/.config/vibe-jump/answer.py %3 "$@" 2>&1)"; RC=$?
   KEYS="$(<$T/keys.log)"
 }
 sent() { [ "$OUT" = "{\"ok\": true, \"option\": $1, \"cleared\": true}" -a "$KEYS" = "-t %3 $1" -a $RC -eq 0 ]; }
@@ -328,9 +340,61 @@ check "answer rejects a bad pane id" [ "$OUT" = '{"ok":false,"error":"invalid pa
 OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer other@192.0.2.99 %3 yes </dev/null 2>&1)"
 check "answer rejects an unknown host" [ "$OUT" = '{"ok":false,"error":"unknown or invalid host"}' ]
 answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ "$OUT" = '{"ok":false,"error":"missing or oversized request text"}' -a -z "$KEYS" ]
+
+PUSH_DIALOG="${SHORT_DIALOG/$CMD/git push --force origin main}"
+answer "$PUSH_DIALOG" yes "git push"; check "answer refuses a command that is only the start of the dialog's command" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$PUSH_DIALOG" yes "--force origin main"; check "answer refuses a command that is only the end of the dialog's command" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$PUSH_DIALOG" yes "git push --force origin main"; check "answer matches the dialog's whole command" sent 1
+answer "$BASH_DIALOG" yes "$CMD"
+answer_now "$BASH_DIALOG" yes "$CMD"; check "answer refuses right after another key to the pane, which may have answered the dialog it was meant for" refused true "Another answer just ran, so nothing was sent."
+"$PYREAL" -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(30)' $LK $T/held &
+HOLD=$!
+for _ in {1..50}; do [ -e $T/held ] && break; sleep 0.1; done
+t0=$SECONDS
+answer "$BASH_DIALOG" yes "$CMD"; check "answer refuses at once while another answer holds the pane's lock" eval 'refused true "Another answer just ran, so nothing was sent." && (( SECONDS - t0 < 5 ))'
+kill $HOLD; wait $HOLD 2>/dev/null
+
+direct "$BASH_DIALOG" "$CMD" --check
+SCR="${${OUT#*\"screen\": \"}%\"\}}"
+check "answer.py --check names the dialog that shows the request by its screen id" [ "$OUT" = "{\"dialog\": true, \"screen\": \"$SCR\"}" -a ${#SCR} -eq 16 -a -z "$KEYS" ]
+direct "$BASH_DIALOG" 'python3 -c "print(9)"' --check; check "answer.py --check gives no screen id for another request" [ "$OUT" = '{"dialog": true, "screen": null}' ]
+direct "$IDLE" "$CMD" --check; check "answer.py --check reports no dialog" [ "$OUT" = '{"dialog": false, "screen": null}' ]
+direct "${BASH_DIALOG/Print the number 4201 with Python/Print it again}" "$CMD" yes --by telegram --screen $SCR
+check "answer.py sends nothing to a newer dialog for the same command" refused false "Claude's prompt changed, so nothing was sent."
+direct "$BASH_DIALOG" "$CMD" yes --by telegram --screen $SCR; check "answer.py answers the dialog its screen id names" sent 1
+direct "$BASH_DIALOG" "$CMD" yes --screen ZZ; check "answer.py rejects a malformed screen id" eval '[[ "$OUT" == "{\"ok\": false, \"error\": \"usage: "* && -z "$KEYS" ]]'
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
 B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
+check "answer runs the answer.py remote-setup installed, for the Mac" grep -qF 'vibe-jump/answer.py' $T/ssh.log
+check "answer.py is installed 0600" [ "$(stat -f %Lp $VM/.config/vibe-jump/answer.py 2>/dev/null || stat -c %a $VM/.config/vibe-jump/answer.py)" = 600 ]
+check "answer.py takes the pane's lock under locks/" [ -e $VM/.config/vibe-jump/locks/pane-3.lock ]
+
+mkdir -p $VM/.config/vibe-jump/bridge
+cp "${ENGINE:h}/app/Bridge/vj-bridge-ctl" $VM/.config/vibe-jump/bridge/vj-bridge-ctl
+chmod 700 $VM/.config/vibe-jump/bridge/vj-bridge-ctl
+ASP=$VM/.config/vibe-jump/bridge/spool.jsonl
+abody() { "$PYREAL" -I -c 'import json,sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+print(len(rows), json.dumps(rows[-1]["body"], separators=(",", ":"), sort_keys=True) if rows else "")' "$ASP" 2>/dev/null || print 0; }
+FP="$("$PYREAL" -I -c 'import hashlib,re,sys; print(hashlib.sha256(re.sub(r"\s+", "", sys.argv[1])[:160].encode()).hexdigest()[:16])' "$CMD")"
+answer "$BASH_DIALOG" always "$CMD"; check "answer with a bridge still prints the pinned line" sent 2
+check "a cleared Mac answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+answer "$BASH_DIALOG" yes 'python3 -c "print(9)"'
+check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"mac\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
+check "an answer whose dialog stays on screen sends no notice" [ "$(abody | cut -d' ' -f1)" = 1 ]
+check "the notice carries no request text" [ -z "$(grep -F 'print(4201)' $ASP)" ]
+rm -rf $VM/.config/vibe-jump/bridge
+
+mv $VM/.config/vibe-jump/answer.py $T/answer.py.kept
+answer "$BASH_DIALOG" yes "$CMD"
+check "answer on a host without answer.py asks to reconnect and sends no key" [ "$OUT" = '{"ok":false,"error":"VibeJump on that host is out of date. Reconnect it, then answer again."}' -a -z "$KEYS" -a $RC -eq 1 ]
+mv $T/answer.py.kept $VM/.config/vibe-jump/answer.py
 
 print "$pass passed, $fail failed"
 (( fail == 0 ))
