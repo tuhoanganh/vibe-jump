@@ -23,6 +23,7 @@ private final class AskTransport: TopicTransport, @unchecked Sendable {
     let store = SessionStore(engine: Engine(path: "/nonexistent"))
     let recorder = AskTransport()
     let log = TopicLogRecorder()
+    let replies = ForceReplyIds()
     let dir: URL
     let bridge: TelegramBridge
     let sid = "a5f2544e-fb61-4cc9-811d-6f6f217ab16b"
@@ -32,7 +33,7 @@ private final class AskTransport: TopicTransport, @unchecked Sendable {
     init(dir: URL, wired: Bool = true) {
         self.dir = dir
         let log = self.log
-        bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder,
+        bridge = TelegramBridge(store: store, supportDir: dir, forceReplies: replies, isEnabled: { true }, transport: recorder,
                                 log: { log.append($0) })
         bridge.start()
         if wired {
@@ -83,6 +84,10 @@ extension SelfTest {
         await checkAskStaleAndTerminal()
         await checkAskRestart()
         await checkAskPermissionLine()
+        checkAskQuestionText()
+        checkAskReplySender()
+        await checkAskQuestions()
+        await checkAskQuestionRaces()
     }
 
     private static func permissionLines(_ ops: [TopicOp]) -> Int {
@@ -108,12 +113,22 @@ extension SelfTest {
 
         let question = tool("AskUserQuestion", input: ask("Pick?"))
         let asked = await rig.ask(question)
-        check("line: a held question has no ask message of its own", rig.recorder.asks().isEmpty)
+        check("line: a held question posts its own message", rig.recorder.asks().count == 1)
         rig.apply(notify)
-        check("line: a permission_prompt while a question is held still posts the line",
-              permissionLines(rig.recorder.take()) == 1)
+        check("line: a permission_prompt while a question is held posts no line",
+              permissionLines(rig.recorder.take()) == 0)
         rig.apply(.postToolUse(question, response: .object([:])))
         _ = await asked.value
+        _ = rig.recorder.take()
+
+        let plan = tool("ExitPlanMode", input: .object(["plan": .string("Ship it.")]))
+        let planned = await rig.ask(plan)
+        check("line: a held plan has no ask message of its own", rig.recorder.asks().isEmpty)
+        rig.apply(notify)
+        check("line: a permission_prompt while a plan is held still posts the line",
+              permissionLines(rig.recorder.take()) == 1)
+        rig.apply(.postToolUse(plan, response: .object([:])))
+        _ = await planned.value
     }
 
     private static let suggestionsJSON = #"[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"python3 *"}],"behavior":"allow","destination":"localSettings"}]"#
@@ -402,5 +417,228 @@ extension SelfTest {
 
         rig.apply(.stop(lastAssistantMessage: "Done."))
         _ = await reply.value
+    }
+
+    private static func asked(_ text: String, _ labels: [String], multi: Bool = false) -> JSONValue {
+        .object(["question": .string(text), "header": .string("Q\(labels.count)"), "multiSelect": .bool(multi),
+                 "options": .array(labels.map { .object(["label": .string($0), "description": .string("About \($0).")]) })])
+    }
+
+    private static func questionTool(_ items: [JSONValue]) -> ToolCall {
+        tool("AskUserQuestion", input: .object(["questions": .array(items)]))
+    }
+
+    private static func payload(_ reply: HookReply?) -> Data? {
+        if case .json(let data)? = reply { data } else { nil }
+    }
+
+    /// What the panel's card prints for the same choices: its draft's choices through the panel's reply builder.
+    private static func panelPayload(_ tool: ToolCall, _ build: (inout QuestionDraft) -> Void) -> Data? {
+        guard let ask = QuestionAsk(tool: tool) else { return nil }
+        var draft = QuestionDraft(ask: ask)
+        build(&draft)
+        return payload(ask.reply(choices: draft.choices()))
+    }
+
+    private static func finishPosts(_ rig: AskRig, _ posts: [AskOp], _ ids: [Int]) -> [[[TelegramButton]]] {
+        zip(posts, ids).map { op, id in
+            rig.bridge.finish(.ask(op), .ok(TelegramReply(messageId: id)))
+            if case .post(_, _, _, _, let keyboard) = op { return keyboard }
+            return []
+        }
+    }
+
+    private static func press(_ rig: AskRig, _ keyboard: [[TelegramButton]], _ label: String) -> String? {
+        token(keyboard, label).map { rig.bridge.press(token: $0.0, index: $0.1) }
+    }
+
+    private static func closes(_ ops: [AskOp]) -> [Int: String] {
+        var texts: [Int: String] = [:]
+        for op in ops {
+            if case .close(_, let messageId, _, let text) = op, buttons(askFields(op)) == [] { texts[messageId] = text }
+        }
+        return texts
+    }
+
+    private static func checkAskQuestionText() {
+        let long = "Rebuild the whole cache layer from scratch before the next release"
+        let question = AskedQuestion(question: "How?", header: nil, options: [.init(label: long, description: nil),
+                                                                              .init(label: "Patch <it>", description: "Small & safe.")],
+                                     multiSelect: false)
+        let html = AskText.question(question, number: 1, of: 1)
+        check("question text: a header-less question reads Question, numbers each option as its button, and escapes",
+              html == "<b>❓ Question</b>\nHow?\n\n1. <b>\(long)</b>\n2. <b>Patch &lt;it&gt;</b>\nSmall &amp; safe.", html)
+        let label = AskText.button(0, long)
+        check("question text: a long option label is cut on its button to \(AskText.buttonLimit) characters with an ellipsis",
+              label == "1. " + long.prefix(AskText.buttonLimit - 1) + "…" && label.count == AskText.buttonLimit + 3, label)
+        check("question text: a short label is kept whole", AskText.button(1, "Patch <it>") == "2. Patch <it>")
+    }
+
+    private static func checkAskReplySender() {
+        let allowlist = TelegramAllowlist(parsing: "263847120")
+        func reply(from id: Int64, to replyTo: Int) -> TelegramInbound {
+            let update = TelegramUpdate(updateId: 2, message: TelegramMessage(
+                messageId: 30, messageThreadId: 55, text: "my own words", chat: TelegramChat(id: -100), from: TelegramUser(id: id),
+                replyToMessage: TelegramMessageRef(messageId: replyTo)), callbackQuery: nil)
+            return TelegramInboundParser.parse(update, chatId: -100, allowlist: allowlist, pins: [:], botUsername: "vj",
+                                               isForceReply: { $0 == 800 }).inbound
+        }
+        check("other reply: the owner's reply to a stored prompt id is a ForceReply answer",
+              reply(from: 263847120, to: 800) == .forceReply(threadId: 55, replyTo: 800, text: "my own words"))
+        check("other reply: a reply from someone off the allowlist never reaches the bridge", reply(from: 42, to: 800) == .drop(.sender))
+        check("other reply: a reply to another message id is a plain prompt, not an answer",
+              reply(from: 263847120, to: 801) == .prompt(threadId: 55, text: "my own words"))
+    }
+
+    private static func checkAskQuestions() async {
+        let dir = askDir("questions")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = AskRig(dir: dir)
+        let three = questionTool([asked("Pick a color.", ["Red", "Blue"]), asked("Which sizes?", ["A", "B", "C"], multi: true),
+                                  asked("Name it.", ["Keep the default name"])])
+        let held = await rig.ask(three)
+        let posts = rig.recorder.asks()
+        let fields = posts.map(askFields)
+        let texts = fields.compactMap { $0["text"] as? String }
+        check("questions: a held three-question ask posts one message per question, in order, into its topic",
+              posts.count == 3 && posts.allSatisfy { $0.threadId == 55 } && texts.count == 3
+                  && texts[0].contains("Pick a color.") && texts[0].contains("(1 of 3)") && texts[1].contains("Which sizes?")
+                  && texts[1].contains("Pick any, then Submit.") && texts[2].contains("(3 of 3)"), "\(texts)")
+        check("questions: a single-select question offers each option and Other…",
+              buttons(fields.first ?? [:]) == ["1. Red", "2. Blue", "Other…"], "\(fields)")
+        check("questions: a multiSelect question offers each option on its own row, then Other… and Submit",
+              buttons(fields.count > 1 ? fields[1] : [:]) == ["1. A", "2. B", "3. C", "Other…", "Submit"]
+                  && ((fields.count > 1 ? fields[1]["reply_markup"] as? [String: Any] : nil)?["inline_keyboard"] as? [Any])?.count == 4)
+        let keyboards = finishPosts(rig, posts, [700, 701, 702])
+        check("questions: every callback_data is ask:<token>:<index> under 64 bytes",
+              keyboards.joined().joined().allSatisfy { $0.data.utf8.count <= 64 && $0.data.hasPrefix("ask:") })
+        guard keyboards.count == 3 else { check("questions: three keyboards", false); return }
+        check("questions: every question's message ref is persisted",
+              [700, 701, 702].allSatisfy { rig.pendingFile.contains("\"messageId\":\($0)") }, rig.pendingFile)
+
+        let red = press(rig, keyboards[0], "1. Red")
+        let pickedRed = rig.recorder.asks()
+        check("questions: a single-select tap records the choice and edits the message to show it, buttons gone",
+              red == "Red" && pickedRed.count == 1 && (askFields(pickedRed.first)["text"] as? String)?.hasSuffix("Picked: Red") == true
+                  && askFields(pickedRed.first)["message_id"] as? Int == 700 && buttons(askFields(pickedRed.first)) == []
+                  && rig.store.held[rig.key] != nil, "\(String(describing: red)) \(pickedRed)")
+
+        let empty = press(rig, keyboards[1], "Submit")
+        check("questions: Submit with nothing toggled asks for a pick and records nothing",
+              empty == "Pick at least one first" && rig.recorder.asks().isEmpty)
+        let toggleA = press(rig, keyboards[1], "1. A")
+        guard case .keyboard(_, 701, let afterA)? = rig.recorder.asks().first else {
+            check("questions: a multiSelect tap edits the keyboard", false); return
+        }
+        check("questions: a multiSelect tap marks the option with a ✓ through a keyboard edit, under the same token",
+              toggleA == "" && afterA.joined().map(\.text) == ["✓ 1. A", "2. B", "3. C", "Other…", "Submit"]
+                  && token(afterA, "✓ 1. A")?.0 == token(keyboards[1], "1. A")?.0, "\(afterA)")
+        _ = press(rig, keyboards[1], "3. C")
+        guard case .keyboard(_, 701, let afterC)? = rig.recorder.asks().first else {
+            check("questions: a second toggle edits the keyboard", false); return
+        }
+        check("questions: a toggle tapped on the keyboard the edit replaced still counts",
+              afterC.joined().map(\.text) == ["✓ 1. A", "2. B", "✓ 3. C", "Other…", "Submit"], "\(afterC)")
+        let submitted = press(rig, afterC, "Submit")
+        let pickedAC = askFields(rig.recorder.asks().first)
+        check("questions: Submit records the set and shows it",
+              submitted == "Submitted" && (pickedAC["text"] as? String)?.hasSuffix("Picked: A, C") == true
+                  && rig.store.held[rig.key] != nil, "\(pickedAC)")
+
+        let other = press(rig, keyboards[2], "Other…")
+        let prompt = rig.recorder.asks().first
+        let promptFields = askFields(prompt)
+        check("questions: Other… sends a ForceReply prompt into the topic",
+              other == "Reply to the prompt with your answer" && promptFields["message_thread_id"] as? Int == 55
+                  && (promptFields["reply_markup"] as? [String: Any])?["force_reply"] as? Bool == true
+                  && (promptFields["text"] as? String)?.contains("question 3") == true, "\(promptFields)")
+        if let prompt { rig.bridge.finish(.ask(prompt), .ok(TelegramReply(messageId: 800))) }
+        check("questions: the prompt's message id is what the poller matches replies against",
+              rig.replies.contains(800) && !rig.replies.contains(801))
+        check("questions: a reply to any other message id answers nothing",
+              rig.bridge.reply(to: 801, text: "wrong") == "expired" && rig.recorder.asks().isEmpty && rig.store.held[rig.key] != nil)
+        check("questions: a blank reply asks for text and answers nothing",
+              rig.bridge.reply(to: 800, text: "  \n") == "Send your answer as text" && rig.store.held[rig.key] != nil)
+
+        let replied = rig.bridge.reply(to: 800, text: "  my own words ")
+        let printed = payload(await held.value)
+        let panel = panelPayload(three) { draft in
+            draft.pick("Red")
+            draft.pick("A")
+            draft.pick("C")
+            draft.next()
+            draft.setText("  my own words ")
+        }
+        check("questions: the last answer releases the hook with exactly the panel's payload for the same choices",
+              replied == "" && printed != nil && printed == panel,
+              "\(String(decoding: printed ?? Data(), as: UTF8.self)) vs \(String(decoding: panel ?? Data(), as: UTF8.self))")
+        let closed = closes(rig.recorder.asks())
+        check("questions: every message then reads Answered in Telegram with its own question's answer, buttons gone",
+              closed[700]?.hasSuffix("Answered in Telegram: Red") == true && closed[701]?.hasSuffix("Answered in Telegram: A, C") == true
+                  && closed[702]?.hasSuffix("Answered in Telegram: my own words") == true && closed[702]?.contains("Picked") == false,
+              "\(closed)")
+        check("questions: a double press on an answered question is already answered",
+              press(rig, keyboards[0], "1. Red") == "already answered" && press(rig, afterC, "Submit") == "already answered"
+                  && rig.recorder.asks().isEmpty)
+        check("questions: a second reply to the spent prompt is expired", rig.bridge.reply(to: 800, text: "again") == "expired")
+        check("questions: the log holds ids and counts, never question or answer text",
+              rig.log.all.contains("tg ask reply a5f2544e questions=3") && rig.log.all.contains("tg ask prompt a5f2544e thread=55 message=800")
+                  && !rig.log.all.joined().contains("own words") && !rig.log.all.joined().contains("color")
+                  && !rig.log.all.joined().contains("sizes"), "\(rig.log.all)")
+    }
+
+    private static func checkAskQuestionRaces() async {
+        let dir = askDir("question-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = AskRig(dir: dir)
+        let two = questionTool([asked("Pick a color.", ["Red", "Blue"]), asked("Which sizes?", ["A", "B", "C"], multi: true)])
+
+        let partial = await rig.ask(two)
+        let partialKeyboards = finishPosts(rig, rig.recorder.asks(), [710, 711])
+        guard partialKeyboards.count == 2 else { check("question race: two keyboards", false); return }
+        _ = press(rig, partialKeyboards[0], "1. Red")
+        _ = rig.recorder.take()
+        rig.store.answer(rig.key, choices: [.options(["Blue"]), .options(["B"])])
+        let panelClosed = closes(rig.recorder.asks())
+        let panelPrinted = payload(await partial.value)
+        check("question race: a panel answer closes every message of a partly answered ask with Answered on Mac",
+              panelClosed[710]?.hasSuffix("\n\nAnswered on Mac") == true && panelClosed[711]?.hasSuffix("\n\nAnswered on Mac") == true,
+              "\(panelClosed)")
+        check("question race: panel first, the hook prints the panel's choices, not the Telegram pick",
+              panelPrinted != nil && panelPrinted == panelPayload(two) { draft in
+                  draft.pick("Blue")
+                  draft.pick("B")
+              })
+        check("question race: panel first, a later toggle is expired and a spent pick is already answered",
+              press(rig, partialKeyboards[1], "1. A") == "expired" && press(rig, partialKeyboards[0], "2. Blue") == "already answered"
+                  && rig.recorder.asks().isEmpty)
+
+        let one = questionTool([asked("Pick a color.", ["Red", "Blue"])])
+        let single = await rig.ask(one)
+        let singleKeyboards = finishPosts(rig, rig.recorder.asks(), [720])
+        guard let singleKeyboard = singleKeyboards.first else { check("question race: one keyboard", false); return }
+        let blue = press(rig, singleKeyboard, "2. Blue")
+        let singlePrinted = payload(await single.value)
+        let singleOps = rig.recorder.asks()
+        let singleClosed = closes(singleOps)
+        check("question race: Telegram first, one tap answers a one-question ask with the panel's payload",
+              blue == "Blue" && singlePrinted != nil && singlePrinted == panelPayload(one) { $0.pick("Blue") })
+        check("question race: Telegram first, the message reads Answered in Telegram: Blue with no interim pick edit",
+              singleOps.count == 1 && singleClosed[720]?.hasSuffix("\n\nAnswered in Telegram: Blue") == true, "\(singleOps)")
+        rig.store.answer(rig.key, choices: [.options(["Red"])])
+        check("question race: Telegram first, a later panel answer changes nothing", rig.recorder.asks().isEmpty)
+
+        let terminal = await rig.ask(two)
+        let terminalKeyboards = finishPosts(rig, rig.recorder.asks(), [730, 731])
+        if let first = terminalKeyboards.first { _ = press(rig, first, "1. Red") }
+        _ = rig.recorder.take()
+        rig.apply(.postToolUse(two, response: .object([:])))
+        _ = await terminal.value
+        let terminalClosed = closes(rig.recorder.asks())
+        check("question race: an ask the terminal answers closes every message with Answered in the terminal",
+              terminalClosed[730]?.hasSuffix("Answered in the terminal") == true
+                  && terminalClosed[731]?.hasSuffix("Answered in the terminal") == true, "\(terminalClosed)")
+        check("question race: a stale press on the terminal-answered ask is expired",
+              terminalKeyboards.count == 2 && press(rig, terminalKeyboards[1], "2. B") == "expired")
     }
 }
