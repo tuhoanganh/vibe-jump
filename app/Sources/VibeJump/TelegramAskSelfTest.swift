@@ -389,8 +389,8 @@ extension SelfTest {
         relaunch.reconcile()
         let expire = recorder.asks()
         let fields = askFields(expire.first)
-        check("restart: the next launch edits the leftover to expired (app restarted) and removes its buttons",
-              expire.count == 1 && fields["text"] as? String == "expired (app restarted)" && buttons(fields) == []
+        check("restart: the next launch edits the leftover to the restart text and removes its buttons",
+              expire.count == 1 && fields["text"] as? String == "Expired: VibeJump restarted. Answer in the terminal." && buttons(fields) == []
                   && (fields["message_id"] as? Int) == 600, "\(expire) \(fields)")
         relaunch.reconcile()
         check("restart: the expiry is sent once", recorder.asks().isEmpty)

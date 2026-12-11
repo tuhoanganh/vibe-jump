@@ -110,7 +110,7 @@ enum AskPress: Equatable {
 
 /// Every permission message this launch posted, plus the refs an earlier launch left. Pure state: the bridge sends the ops.
 struct TelegramAsks {
-    static let expiredText = "expired (app restarted)"
+    static let expiredText = "Expired: VibeJump restarted. Answer in the terminal."
 
     private(set) var messages: [UUID: AskMessage] = [:]
     /// Posted asks not yet closed, persisted so the next launch can expire them.
