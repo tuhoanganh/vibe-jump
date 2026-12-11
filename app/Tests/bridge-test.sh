@@ -612,8 +612,11 @@ ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final $AMID)\" = $(as
 
 # A question set posts one message per question, and answer.py answers the stub's question dialog with a key
 # script: from Telegram presses, an Other… reply, or the Mac's `--answer-question`. The stub draws the dialog as
-# S0.5 measured it and ends it declined on an Enter on an empty `Type something.` row, as Claude does.
+# Claude 2.1.345 does, which stub-claude-check.sh holds to the real captures, and records any Enter on an empty
+# `Type something else` row.
+ck "stub-claude.sh draws each measured question screen as Claude 2.1.345 did" bash "$ROOT/app/Tests/stub-claude-check.sh"
 QUESTION6="$STUB/${PANE6#%}.question"; ANSWERED6="$STUB/${PANE6#%}.answered"; QKEYS6="$STUB/${PANE6#%}.qkeys"
+EMPTY6="$STUB/${PANE6#%}.empty"
 Q3='{"questions":[{"question":"Pick a color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Warm"},{"label":"Blue"}]},{"question":"Pick letters?","header":"Letters","multiSelect":true,"options":[{"label":"A"},{"label":"B"},{"label":"C"}]},{"question":"Type a word?","header":"Word","multiSelect":false,"options":[{"label":"Foo"},{"label":"Bar"}]}]}'
 Q2='{"questions":[{"question":"Pick a color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Warm"},{"label":"Blue"}]},{"question":"Pick letters?","header":"Letters","multiSelect":true,"options":[{"label":"A"},{"label":"B"},{"label":"C"}]}]}'
 Q1='{"questions":[{"question":"Which city?","header":"City","multiSelect":false,"options":[{"label":"Hanoi"},{"label":"Hue"}]}]}'
@@ -653,7 +656,7 @@ printf '%s\n' "$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d
 wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'to navigate'"
 : > "$QKEYS6"
 ck "a paste the row does not show stops the script before its Enter" [ "$(mac_question "$(wire "$Q1" '[{"text":"Hue town"}]')")" = "$PARTIAL" ]
-ck "so no Enter reached the empty Type something row and the question still waits" \
+ck "so no Enter reached the empty Type something else row and the question still waits" \
   eval '[ -z "$(grep -x Enter "$QKEYS6")" -a -e "$QUESTION6" ]'
 dismiss
 after_quiet
@@ -747,7 +750,7 @@ ck "a Mac answer runs the key script" [ "$(mac_question "$(wire "$Q1" '[{"option
 ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final ${QMIDS[0]})\" = $(q_len "$Q1" 0 vibejump) ]"
 press 5108 "${QMIDS[0]}" "$(button ${QMIDS[0]} 0)"
 ck "a later press on that message is expired" wait_for "has \"\$(Q answered)\" cb5108"
-ck "no question ever ended on an empty Type something row" [ -z "$(grep -F '"empty"' "$ANSWERED6")" ]
+ck "no Enter ever landed on an empty Type something else row" [ ! -e "$EMPTY6" ]
 ck "no question or answer text reaches the bridge log" \
   [ -z "$(grep -F -e 'Pick a color' -e 'Da Nang' -e 'Which city' -e 'VJP text' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-ask'

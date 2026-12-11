@@ -595,6 +595,7 @@ class Core:
     def _on_press(self, press: Press, now: float) -> None:
         result = self.asks.press(press.token, press.index) if press.kind == "ask" else asks.PressReply("expired")
         if isinstance(result, asks.PressReply):
+            self._log_unbound(result)
             self._pending_ops.append(AnswerPress(press.callback_id, result.text))
         elif isinstance(result, asks.PressQuestions):
             self._run_questions(result, press.callback_id, now)
@@ -602,6 +603,10 @@ class Core:
             self._log("tg ask press", ask=result.ask, answer=result.answer)
             self._jobs.append(AnswerJob(result.ask, result.pane, result.answer, result.expect, result.screen,
                                         press.callback_id, now + asks.PRESS_TTL_S))
+
+    def _log_unbound(self, result: asks.PressReply) -> None:
+        if result.unbound is not None:
+            self._log("tg ask press refused", ask=result.unbound, reason="unbound")
 
     def _run_questions(self, result: asks.PressQuestions, callback_id: str | None, now: float) -> None:
         self._log("tg ask press", ask=result.ask, answer="question")
@@ -623,6 +628,7 @@ class Core:
                 self._run_questions(result, None, now)
                 return
             if isinstance(result, asks.PressReply):
+                self._log_unbound(result)
                 self._log("tg ask reply", sid=_sid8(session_id))
                 if result.text:
                     self._add_note(str(session_id), asks.escape(result.text), True, Priority.NOTICE)

@@ -5,12 +5,14 @@
 # (N is the pane number) holds a command, appends every key it reads to <dir>/<N>.keys,
 # and a digit answers the dialog.
 # While <dir>/<N>.question holds AskUserQuestion's {"questions": [...]}, it draws Claude's question dialog as
-# S0.5 measured it: a tab per question plus Submit, Enter picks and moves on in a single
-# select and toggles in a multi select, text typed into `Type something.` fills that row, and
-# a set of several questions ends on `Review your answers`. Enter on an empty `Type something.`
-# row cancels every answer, as Claude does. Each key goes to <N>.qkeys, and the outcome, the
-# answers or {"declined": why}, is appended to <N>.answered. With "deaf": true the dialog
-# drops typed text.
+# Claude Code 2.1.345 does (app/Tests/fixtures/claude-2.1.345): `Ask · <header>` for one question, a tab bar
+# for a set, each option over its description, and a `Type something else` row. Enter picks and moves on in a
+# single select. In a multi select Enter toggles, text typed into `Type something else` fills and ticks that
+# row, and Enter on that row or on Submit (Next in a set) moves on. A set, or one question left with no answer,
+# ends on a review screen of `<header>: <answer>` lines. Enter on an empty `Type something else` row does
+# nothing in a single select and moves to Submit in a multi select, as 2.1.345 does, and is recorded in
+# <N>.empty. Each key goes to <N>.qkeys, and the outcome, the answers or {"declined": why}, is appended to
+# <N>.answered. With "deaf": true the dialog drops typed text.
 trap 'exit 0' TERM INT HUP
 box() {
   printf '\033[2J\033[H'
@@ -27,6 +29,7 @@ p = sys.argv[1]
 spec = json.load(open(p + ".question"))
 questions = spec["questions"]
 for q in questions:
+    q["notes"] = [(o.get("description") or o["label"]) if isinstance(o, dict) else o for o in q["options"]]
     q["options"] = [o["label"] if isinstance(o, dict) else o for o in q["options"]]
 deaf = spec.get("deaf", False)
 count = len(questions)
@@ -41,38 +44,56 @@ def out(text):
     sys.stdout.flush()
 
 
+def head():
+    if count == 1:
+        return "  Ask · " + questions[0]["header"]
+    marks = [q["header"] + (" ✔" if answers[i] is not None or ticked[i] else "") for i, q in enumerate(questions)]
+    return "  Ask " + " ".join(" %s " % mark for mark in marks + ["Submit"])
+
+
+def shown(i):
+    """An answer as the review lists it: a multi select writes a part holding a comma or a quote as JSON."""
+    a = answers[i]
+    if not a:
+        return "Not answered"
+    if not isinstance(a, list):
+        return a
+    return ", ".join(json.dumps(s, ensure_ascii=False) if "," in s or chr(34) in s else s for s in a)
+
+
+def row(i, text):
+    return ("  ❯ " if at == i else "    ") + text
+
+
 def draw():
-    lines = ["─" * 40]
+    lines = ["─" * 60, head(), ""]
     if review:
-        lines += [" Review your answers", ""]
-        for q, a in zip(questions, answers):
-            lines.append("  ● %s → %s" % (q["question"], ", ".join(a) if isinstance(a, list) else a))
-        lines += [""] + [(" ❯ " if at == i else "   ") + row for i, row in enumerate(["1. Submit answers", "2. Cancel"])]
-        lines += ["", " Enter to select · Esc to cancel"]
+        width = max(len(q["header"]) for q in questions) + 1
+        lines += ["  " + (q["header"] + ":").ljust(width) + "  " + shown(i) for i, q in enumerate(questions)]
+        lines += ["", row(0, "1. Submit answers"), row(1, "2. Cancel"), ""]
+        hints = ["←/→ to switch" if count > 1 else "← to go back", "enter to select"]
     else:
         q = questions[tab]
         multi = q.get("multiSelect", False)
-        if count > 1:
-            marks = "  ".join(("☒ " if answers[i] is not None else "☐ ") + item["header"] for i, item in enumerate(questions))
-            lines.append(" ←  %s  ✔ Submit  →" % marks)
-        else:
-            lines.append(" ☐ " + q["header"])
-        lines += ["", " " + q["question"], ""]
         n = len(q["options"])
+        lines.append("  " + q["question"])
         for i, option in enumerate(q["options"]):
             box = ("[✔] " if i in ticked[tab] else "[ ] ") if multi else ""
-            lines.append((" ❯ " if at == i else "   ") + "%d. %s%s" % (i + 1, box, option))
-            lines.append("      " + option + " explained")
-        other = typed[tab] or ("Type something" if multi else "Type something.")
+            lines.append(row(i, "%d. %s%s" % (i + 1, box, option)))
+            lines.append(" " * (11 if multi else 7) + q["notes"][i])
         box = ("[✔] " if n in ticked[tab] else "[ ] ") if multi else ""
-        lines.append((" ❯ " if at == n else "   ") + "%d. %s%s" % (n + 1, box, other))
+        lines.append(row(n, "%d. %s%s" % (n + 1, box, typed[tab] or "Type something else")))
         if multi:
-            lines.append((" ❯ " if at == n + 1 else "   ") + "Next")
+            lines.append(row(n + 1, "   " + ("Submit" if count == 1 else "Next")))
+        lines.append("")
+        if at == n:
+            hints = ["enter to confirm" if multi else "enter to submit", "ctrl+g to edit in Vim"]
+        elif at > n:
+            hints = ["enter to confirm"]
         else:
-            lines += [" " + "─" * 40, (" ❯ " if at == n + 1 else "   ") + "%d. Chat about this" % (n + 2)]
-        nav = "Tab/Arrow keys" if count > 1 else "↑/↓"
-        lines += ["", " Enter to select · %s to navigate · Esc to cancel" % nav]
-    out("\033[2J\033[H" + "\n".join(lines) + "\n")
+            hints = (["←/→ to switch"] if count > 1 else []) + ["space to toggle" if multi else "enter to select"]
+    lines.append("  " + " · ".join(["↑/↓ to navigate"] + hints + ["esc to cancel"]))
+    out("\033[2J\033[H" + "\n".join(line.rstrip() for line in lines) + "\n")
 
 
 def finish(result):
@@ -92,45 +113,51 @@ def advance():
     global tab, at, review
     if tab < count - 1:
         tab, at = tab + 1, 0
-    elif count > 1:
+    elif count > 1 or not answers[tab]:
         review, at = True, 0
     else:
         finish({"answers": answers})
 
 
 def enter():
-    global review
+    global at
     if review:
         finish({"answers": answers} if at == 0 else {"declined": "cancel"})
     q = questions[tab]
+    multi = q.get("multiSelect", False)
     n = len(q["options"])
     if at == n and not typed[tab]:
-        finish({"declined": "empty"})
-    if q.get("multiSelect", False):
-        if at <= n:
-            ticked[tab] ^= {at}
-            return
-        picks = [option for i, option in enumerate(q["options"]) if i in ticked[tab]]
-        answers[tab] = picks + ([typed[tab]] if n in ticked[tab] else [])
-        advance()
+        with open(p + ".empty", "a") as f:
+            f.write("Enter\n")
+        if multi:
+            at = n + 1
         return
-    if at == n + 1:
-        finish({"declined": "chat"})
-    answers[tab] = typed[tab] if at == n else q["options"][at]
+    if multi and at == n:
+        at = n + 1
+        return
+    if multi and at < n:
+        ticked[tab] ^= {at}
+        return
+    if multi:
+        answers[tab] = [o for i, o in enumerate(q["options"]) if i in ticked[tab]] + ([typed[tab]] if n in ticked[tab] else [])
+    else:
+        answers[tab] = typed[tab] if at == n else q["options"][at]
     advance()
 
 
 def last_row():
     if review:
         return 1
-    return len(questions[tab]["options"]) + 1
+    q = questions[tab]
+    return len(q["options"]) + (1 if q.get("multiSelect", False) else 0)
 
 
 def text(chars):
     if review or deaf or at != len(questions[tab]["options"]):
         return
     typed[tab] += chars
-
+    if questions[tab].get("multiSelect", False):
+        ticked[tab].add(at)
 
 out("\033[?2004h")
 draw()

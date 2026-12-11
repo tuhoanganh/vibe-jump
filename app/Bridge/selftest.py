@@ -2502,9 +2502,11 @@ def _check_core_ask_terminal(tmp: Path) -> None:
 
 
 def _check_core_ask_bind(tmp: Path) -> None:
-    core = _ask_core()
+    log = _CaptureLog()
+    core = _ask_core(log)
     post = _post_ask(core, seen=False)
     _eq(_press_replies(_press(core, "tok01", 1, 101)), [asks.NOT_SEEN])
+    _eq([fields for name, fields in log.events if name == "tg ask press refused"], [{"ask": post.ask, "reason": "unbound"}])
     _eq(_press(core, "tok01", 1, 102).jobs, ())
     _see(core, screen=None, present=False)
     _eq(core.handle([], 1000.4).jobs, ())
@@ -2628,9 +2630,12 @@ def _check_core_question_post(tmp: Path) -> None:
     _see(core, screen=None, present=False, expect=_questions_key(QUESTIONS))
     _eq(core.handle([], 1000.5).jobs, (model.ProbeJob(1, model.PaneId("%1"), _questions_key(QUESTIONS), True),))
     _eq(_press_replies(_press(core, "tok01", 0, 101)), ["Red"])
-    unseen = _ask_core()
+    unseen_log = _CaptureLog()
+    unseen = _ask_core(unseen_log)
     _raise_questions(unseen, tool_input=ONE_QUESTION, seen=False)
     _eq((_press_replies(_press(unseen, "tok01", 0, 101)), _press(unseen, "tok01", 0, 102).jobs), ([asks.NOT_SEEN], ()))
+    _eq([fields for name, fields in unseen_log.events if name == "tg ask press refused"],
+        [{"ask": 1, "reason": "unbound"}, {"ask": 1, "reason": "unbound"}])
     if any("Pick" in str(fields) for _, fields in log.events):
         raise AssertionError("question text reached the log")
 
