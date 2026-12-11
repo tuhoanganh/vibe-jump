@@ -98,7 +98,7 @@ struct SettingsSidebar: View {
         return Button { selection = pane } label: {
             HStack(spacing: SettingsMetrics.sidebarTileGap) {
                 SettingsIcon(symbol: pane.symbol, tint: pane.tint, size: SettingsMetrics.sidebarTile)
-                Text(pane.title).font(TypeRole.body.font(scale: 1).weight(.regular))
+                Text(pane.title).font(TypeRole.body.font(scale: 1).weight(.regular)).lineLimit(1).minimumScaleFactor(0.9)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(on && key ? Color.white : Ink.label)

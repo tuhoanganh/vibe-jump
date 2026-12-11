@@ -15,7 +15,7 @@ enum SettingsRender {
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
                      accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
                      connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil, telegramPins: [TelegramPin] = [],
-                     telegramSupport: URL? = nil, step: Duration = .milliseconds(150)) async -> Shot? {
+                     telegramSupport: URL? = nil, remote: RemoteRender = RemoteRender(), step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
         if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
@@ -24,10 +24,13 @@ enum SettingsRender {
         let telegram = TelegramSettings(defaults: defaults, secrets: telegramSecrets ?? EphemeralSecrets())
         if let telegramSupport { telegram.storePins(in: telegramSupport) }
         telegramPins.forEach(telegram.pin)
+        let remoteMachines = RemoteMachinesModel(store: remote.store, engine: engine, source: remote.source, refresh: {})
+        remoteMachines.seedKnown(remote.fixture?.known ?? [:])
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
-                         defaults: defaults, router: router, telegram: telegram,
-                         useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover, connectedHostsFixture: connectedHosts)
+                         defaults: defaults, router: router, telegram: telegram, remoteMachines: remoteMachines,
+                         useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover, connectedHostsFixture: connectedHosts,
+                         remoteFixture: remote.fixture)
                 // An offscreen window never becomes key, so draw what a key window shows.
                 .environment(\.controlActiveState, .key))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -90,8 +93,8 @@ extension SelfTest {
               SettingsPane.allCases.allSatisfy { !$0.title.isEmpty && NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil },
               "\(SettingsPane.allCases.map { "\($0.title)/\($0.symbol)" })")
         let expectedSymbols = ["gearshape.fill", "paintbrush.fill", "rectangle.stack.fill", "bell.badge.fill", "keyboard.fill",
-                               "terminal.fill", "paperplane.fill", "gauge.with.dots.needle.67percent", "info.circle.fill"]
-        check("the nine pane symbols are the filled forms and each resolves",
+                               "terminal.fill", "server.rack", "paperplane.fill", "gauge.with.dots.needle.67percent", "info.circle.fill"]
+        check("the ten pane symbols are the filled forms and each resolves",
               SettingsPane.allCases.map(\.symbol) == expectedSymbols
                   && expectedSymbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
               "\(SettingsPane.allCases.map(\.symbol))")
@@ -295,7 +298,8 @@ extension SelfTest {
             for dark in [false, true] {
                 guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark,
                                                            connectedHosts: isTelegram ? telegramHosts : nil,
-                                                           telegramSecrets: isTelegram ? telegramSecrets : nil),
+                                                           telegramSecrets: isTelegram ? telegramSecrets : nil,
+                                                           remote: pane == .remoteMachines ? .fixture() : RemoteRender()),
                       let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
                 let name = "render-settings-\(pane.rawValue)\(dark ? "-dark" : "").png"
                 try? data.write(to: dir.appendingPathComponent(name))
@@ -303,6 +307,8 @@ extension SelfTest {
                 print("wrote \(name) \(Int(size.width))x\(Int(size.height)), \(undrawnBottomRows(shot.content)) undrawn bottom rows")
             }
         }
+
+        await renderRemoteMachineVariants(into: dir, defaults: defaults, settingsFile: settingsFile)
 
         for dark in [false, true] {
             guard let shot = await SettingsRender.shotComponents(dark: dark, step: .milliseconds(60)),

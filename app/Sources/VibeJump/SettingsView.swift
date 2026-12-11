@@ -11,11 +11,13 @@ struct SettingsView: View {
     let defaults: UserDefaults
     @ObservedObject var router: RouterUsagePoller
     @ObservedObject var telegram: TelegramSettings
+    @ObservedObject var remoteMachines: RemoteMachinesModel
     let useNewPort: () -> Void
     let settingsFile: URL
     /// Shows the rename pencil on this account, as the pointer would. For renders.
     var accountHover: String?
     var connectedHostsFixture: [String]?
+    var remoteFixture: RemoteMachinesFixture?
     var previewSound: (SystemSound) -> Void = { _ in }
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
@@ -102,6 +104,7 @@ struct SettingsView: View {
         case .notifications: notificationsPane
         case .shortcuts: shortcutsPane
         case .claudeCode: claudeCodePane
+        case .remoteMachines: RemoteMachinesPane(model: remoteMachines, store: store, fixture: remoteFixture)
         case .telegram: telegramPane
         case .usage: usagePane
         case .about: aboutPane

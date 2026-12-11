@@ -25,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case notifications
     case shortcuts
     case claudeCode = "claude-code"
+    case remoteMachines = "remote-machines"
     case telegram
     case usage
     case about
@@ -39,6 +40,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: "Notifications"
         case .shortcuts: "Shortcuts"
         case .claudeCode: "Claude Code"
+        case .remoteMachines: "Remote Machines"
         case .telegram: "Telegram"
         case .usage: "Usage"
         case .about: "About"
@@ -53,6 +55,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: "bell.badge.fill"
         case .shortcuts: "keyboard.fill"
         case .claudeCode: "terminal.fill"
+        case .remoteMachines: "server.rack"
         case .telegram: "paperplane.fill"
         case .usage: "gauge.with.dots.needle.67percent"
         case .about: "info.circle.fill"
@@ -67,6 +70,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: .red
         case .shortcuts: .purple
         case .claudeCode: .indigo
+        case .remoteMachines: .mint
         case .telegram: .cyan
         case .usage: .orange
         case .about: .blue
@@ -76,7 +80,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var group: SettingsPaneGroup {
         switch self {
         case .general, .appearance, .sessions, .notifications: .main
-        case .shortcuts, .claudeCode, .telegram, .usage: .advanced
+        case .shortcuts, .claudeCode, .remoteMachines, .telegram, .usage: .advanced
         case .about: .app
         }
     }

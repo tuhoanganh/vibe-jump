@@ -25,6 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private lazy var routerPoller = RouterUsagePoller(defaults: defaults) { [weak self] report in
         self?.store.applyRouterReport(report)
     }
+    private lazy var remoteMachines = RemoteMachinesModel(
+        store: RemoteHostStore(), engine: engine,
+        source: Self.supportDirOverride == nil ? SystemVibeIslandSource() : nil,
+        refresh: { [weak self] in self?.store.refresh() })
     private lazy var telegramSettings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
     private var telegramRuntime: TelegramRuntime?
     private let sounds = SoundPlayer()
@@ -519,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if settingsWindow == nil {
             let window = SettingsView.makeWindow(
                 SettingsView(hotkey: hotkey, store: store, enginePath: engine.path, eventLog: eventLog, defaults: defaults, router: routerPoller,
-                             telegram: telegramSettings,
+                             telegram: telegramSettings, remoteMachines: remoteMachines,
                              useNewPort: { [weak self] in self?.useNewHookPort() },
                              settingsFile: HookInstaller.userSettingsFile,
                              previewSound: { [weak self] in self?.sounds.play($0, for: "preview") }))

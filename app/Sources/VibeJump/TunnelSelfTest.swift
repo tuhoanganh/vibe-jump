@@ -46,16 +46,17 @@ extension SelfTest {
         }
         func token(of line: String?) -> String { line?.split(separator: " ").last.map(String.init) ?? "" }
         func isUp(_ manager: TunnelManager, _ host: String, _ port: UInt16 = 40001) -> Bool {
-            manager.phases[host] == .up(remotePort: port)
+            if case .up(let remotePort, _)? = manager.phases[host] { return remotePort == port }
+            return false
         }
         func downReason(_ manager: TunnelManager, _ host: String) -> String? {
-            if case .down(let reason, _)? = manager.phases[host] { return reason }
+            if case .down(let reason, _, _)? = manager.phases[host] { return reason }
             return nil
         }
         // retryAt minus the moment the down phase was published, one entry per distinct down.
         func collectRetryDelays(_ manager: TunnelManager, host: String, into delays: Box<[TimeInterval]>) -> AnyCancellable {
             manager.$phases.sink { phases in
-                guard case .down(_, let retryAt)? = phases[host] else { return }
+                guard case .down(_, let retryAt, _)? = phases[host] else { return }
                 let delay = retryAt.timeIntervalSinceNow
                 if delays.value.isEmpty || abs(delays.lastRetryAt.timeIntervalSince(retryAt)) > 0.001 {
                     delays.lastRetryAt = retryAt
