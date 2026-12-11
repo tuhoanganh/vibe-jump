@@ -326,7 +326,11 @@ class Handler(BaseHTTPRequestHandler):
             entry["message_id"] = params["message_id"]
         markup = params.get("reply_markup")
         if isinstance(markup, dict):
-            entry["buttons"] = [b.get("callback_data") for row in markup.get("inline_keyboard") or [] for b in row]
+            keys = [b for row in markup.get("inline_keyboard") or [] for b in row]
+            entry["buttons"] = [b.get("callback_data") for b in keys]
+            entry["checked"] = [i for i, b in enumerate(keys) if str(b.get("text", "")).startswith("✓")]
+        if method == "answerCallbackQuery":
+            entry["callback"] = params.get("callback_query_id")
         if method == "createForumTopic" and isinstance(result, dict):
             entry["thread"] = (result.get("result") or {}).get("message_thread_id")
         if method == "setMyProfilePhoto":

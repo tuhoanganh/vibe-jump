@@ -730,7 +730,7 @@ extension SelfTest {
         let firstFields = first.op.calls.first.map(fields) ?? [:]
         check("status merge: the newest status replaces the queued edits",
               firstFields["text"] as? String == "starting\n10 open", "\(firstFields)")
-        box.recordCall(now: t0, statusTopic: first.op.statusTopic)
+        box.recordCall(now: t0, statusTopic: first.op.statusTopic, paced: first.op.paced)
         box.succeeded(first.op)
 
         let t1 = t0.addingTimeInterval(1)

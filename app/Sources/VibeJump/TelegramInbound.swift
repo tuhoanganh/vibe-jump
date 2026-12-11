@@ -351,7 +351,7 @@ final class TelegramPoller: @unchecked Sendable {
 
     static func pollOnce(client: TelegramClient, config: TelegramPollSettings, queue: TelegramBotQueue,
                          offsetURL: URL, botUsername: String, botId: Int64? = nil,
-                         log: @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
+                         log: @escaping @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
                          onPress: PressHandler = TelegramPoller.noAsks,
                          onReply: ReplyHandler = TelegramPoller.noReplies,
                          isForceReply: @Sendable (Int) -> Bool = { _ in false },
@@ -381,7 +381,7 @@ final class TelegramPoller: @unchecked Sendable {
 
     private static func apply(_ updates: [TelegramUpdate], config: TelegramPollSettings,
                               queue: TelegramBotQueue, offset: Int, offsetURL: URL, botId: Int64?,
-                              botUsername: String, log: @Sendable (String) -> Void,
+                              botUsername: String, log: @escaping @Sendable (String) -> Void,
                               onPin: @Sendable (TelegramPin) async -> Void, onPress: PressHandler,
                               onReply: ReplyHandler, isForceReply: @Sendable (Int) -> Bool,
                               drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
@@ -433,7 +433,9 @@ final class TelegramPoller: @unchecked Sendable {
                               queue: queue, drain: drain)
             case .press(let token, let index, let callbackId):
                 accepted += 1
-                await deliver(answer(callbackId, text: await onPress(token, index)), queue: queue, drain: drain)
+                let pressed = Date()
+                let reply = await onPress(token, index)
+                await deliver(answer(callbackId, text: reply, pressed: pressed, log: log), queue: queue, drain: drain)
             }
         }
         if drain { while await queue.step() == .more {} }
@@ -450,10 +452,15 @@ final class TelegramPoller: @unchecked Sendable {
         return TelegramOp(key: "notice:\(updateId)", priority: .notice, calls: [.json("sendMessage", fields)])
     }
 
-    private static func answer(_ callbackId: String, text: String) -> TelegramOp {
+    /// The client spins the pressed button until this answer lands, so its log line carries the wait since the press.
+    private static func answer(_ callbackId: String, text: String, pressed: Date,
+                               log: @escaping @Sendable (String) -> Void) -> TelegramOp {
         var fields: [String: Any] = ["callback_query_id": callbackId]
         if !text.isEmpty { fields["text"] = text }
-        return TelegramOp(key: "answer:\(callbackId)", priority: .ask, calls: [.json("answerCallbackQuery", fields)])
+        return TelegramOp(key: "answer:\(callbackId)", priority: .ask, calls: [.json("answerCallbackQuery", fields)],
+                          paced: false) { result in
+            log("tg ask answer \(result.logName) after=\(String(format: "%.1f", Date().timeIntervalSince(pressed)))s")
+        }
     }
 }
 

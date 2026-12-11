@@ -12,6 +12,18 @@ enum TelegramResult: Equatable, Sendable {
     case notModified
     case unreachable
     case failed(code: Int?, description: String)
+
+    /// The outcome for a log line: a status and an error code, never a description that could quote a message.
+    var logName: String {
+        switch self {
+        case .ok: "ok"
+        case .retryAfter(let seconds): "retry-after=\(seconds)"
+        case .threadGone: "gone"
+        case .notModified: "not-modified"
+        case .unreachable: "unreachable"
+        case .failed(let code, _): "failed=\(code.map(String.init) ?? "-")"
+        }
+    }
 }
 
 enum TelegramProbe {

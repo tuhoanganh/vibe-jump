@@ -312,7 +312,7 @@ extension SelfTest {
         for _ in 0..<3 {
             guard case .send(let entry) = box.next(now: at) else { break }
             order.append(entry.op.key)
-            for _ in entry.from..<entry.op.calls.count { box.recordCall(now: at, statusTopic: entry.op.statusTopic) }
+            for _ in entry.from..<entry.op.calls.count { box.recordCall(now: at, statusTopic: entry.op.statusTopic, paced: entry.op.paced) }
             box.succeeded(entry.op)
             at = at.addingTimeInterval(1.1)
         }

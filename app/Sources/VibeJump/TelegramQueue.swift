@@ -20,10 +20,13 @@ struct TelegramOp: Sendable {
     let sid8: String?
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
     let dedupe: Bool
+    /// A write to the chat keeps the 1 s gap. A callback answer writes nothing there, so it goes inside the gap
+    /// and the client stops the pressed button's spinner without waiting a gap behind the press's edit.
+    let paced: Bool
     let onResult: @Sendable (TelegramResult) -> Void
 
     init(key: String, priority: TelegramPriority, calls: [TelegramCall], statusTopic: Int? = nil,
-         sid8: String? = nil, dedupe: Bool = true,
+         sid8: String? = nil, dedupe: Bool = true, paced: Bool = true,
          onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
         self.key = key
         self.priority = priority
@@ -31,6 +34,7 @@ struct TelegramOp: Sendable {
         self.statusTopic = statusTopic
         self.sid8 = sid8
         self.dedupe = dedupe
+        self.paced = paced
         self.onResult = onResult
     }
 }
@@ -94,17 +98,20 @@ struct TelegramOutbox {
         while let first = sent.first, first <= horizon { sent.removeFirst() }
         if pending.isEmpty { return .idle }
         if let pausedUntil, pausedUntil > now { return .wait(until: pausedUntil) }
-        if let lastCall, lastCall.addingTimeInterval(Self.minimumGap) > now {
-            return .wait(until: lastCall.addingTimeInterval(Self.minimumGap))
-        }
+        let gapEnds = lastCall.map { $0.addingTimeInterval(Self.minimumGap) }
         var blockedUntil: Date?
         // An op waiting on backoff or budget holds the later ops of its tier, so a tier stays FIFO.
+        // The gap holds every paced op alike, so it holds no tier.
         var heldTiers: Set<TelegramPriority> = []
         for entry in pending.values.sorted(by: { ($0.op.priority, $0.seq) < ($1.op.priority, $1.seq) }) {
             if heldTiers.contains(entry.op.priority) { continue }
             if entry.notBefore > now {
                 blockedUntil = earlier(blockedUntil, entry.notBefore)
                 heldTiers.insert(entry.op.priority)
+                continue
+            }
+            if entry.op.paced, let gapEnds, gapEnds > now {
+                blockedUntil = earlier(blockedUntil, gapEnds)
                 continue
             }
             if let topic = entry.op.statusTopic, let last = statusSent[topic],
@@ -133,9 +140,9 @@ struct TelegramOutbox {
         pending.values.contains { $0.op.priority < priority && $0.notBefore <= now }
     }
 
-    mutating func recordCall(now: Date, statusTopic: Int?) {
+    mutating func recordCall(now: Date, statusTopic: Int?, paced: Bool) {
         sent.append(now)
-        lastCall = now
+        if paced { lastCall = now }
         if let statusTopic { statusSent[statusTopic] = now }
     }
 
@@ -259,7 +266,7 @@ actor TelegramBotQueue {
             switch sent.result {
             case .ok(let value):
                 if reply == nil { reply = value }
-                outbox.recordCall(now: clock(), statusTopic: op.statusTopic)
+                outbox.recordCall(now: clock(), statusTopic: op.statusTopic, paced: op.paced)
             case .retryAfter(let seconds):
                 let now = clock()
                 outbox.pause(until: now.addingTimeInterval(TimeInterval(seconds)))
@@ -280,7 +287,7 @@ actor TelegramBotQueue {
                 return
             case .threadGone:
                 if let misroute = sent.misroute {
-                    outbox.recordCall(now: clock(), statusTopic: op.statusTopic)
+                    outbox.recordCall(now: clock(), statusTopic: op.statusTopic, paced: op.paced)
                     deleteStray(misroute, chat: TelegramClient.requestedChat(call.body), sid8: op.sid8)
                 }
                 op.onResult(.threadGone)
