@@ -64,7 +64,7 @@ struct PermissionPrompt: Equatable {
     let title: String
     let code: String
     let isCommand: Bool
-    /// Text the VM dialog must show before a key is sent: the command, or a file's name, which the dialog shows relative.
+    /// Text the VM dialog must show before a key is sent: the whole command, or a file's name, which the dialog shows relative.
     let expect: String
     let suggestions: [JSONValue]
 
@@ -79,7 +79,11 @@ struct PermissionPrompt: Equatable {
         code = ToolPreview.line(for: ask.tool)
         isCommand = ask.tool.name == "Bash"
         let fileTools: Set = ["Edit", "Write", "NotebookEdit", "Read"]
-        expect = fileTools.contains(ask.tool.name) ? text("file_path").map { ($0 as NSString).lastPathComponent } ?? code : code
+        if isCommand, let command = text("command") {
+            expect = command.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        } else {
+            expect = fileTools.contains(ask.tool.name) ? text("file_path").map { ($0 as NSString).lastPathComponent } ?? code : code
+        }
         suggestions = ask.suggestions
     }
 

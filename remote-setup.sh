@@ -592,18 +592,23 @@ except Exception as e:
 VJ_SL_PY
 }
 
-# answer.py <pane> <yes|always|auto|no> [--by mac|telegram], request text on stdin: answers Claude's permission
-# dialog in that pane, for `vibe-jump --answer` over ssh and for the Telegram bridge on this host.
-# answer.py <pane> --check: prints whether that pane shows a permission dialog.
+# answer.py <pane> <yes|always|auto|no> [--by mac|telegram] [--screen <id>], request text on stdin: answers
+# Claude's permission dialog in that pane, for `vibe-jump --answer` over ssh and for the Telegram bridge on this host.
+# answer.py <pane> --check, request text on stdin: prints whether that pane shows a permission dialog, and the
+# dialog's screen id when it shows that request.
 vj_answer_py() {
 cat <<'VJ_ANSWER_PY'
 """Answers Claude's permission dialog in a tmux pane only when the pane shows one for the expected request and
 the dialog offers the choice. It prints one JSON line and never echoes the request or option text, which can hold
 the command. Question dialogs are a different screen and are not answered here.
 
-A per-pane lock in ~/.config/vibe-jump/locks covers the capture, the digit, and the clear poll, so a Mac answer and
-a Telegram answer to one dialog serialize and the second finds the dialog gone. After a cleared answer given
---by, the notice {pane, choice, by, request} goes to the bridge's spool when the bridge is installed.
+A command dialog matches only when the command fills whole lines, so `git push` never answers
+`git push --force`. --screen binds the answer to one dialog: the hash of its request text, which --check reports.
+
+A per-pane lock in ~/.config/vibe-jump/locks covers the capture, the digit, and the clear poll. An answer that
+finds the lock held, or that comes within QUIET_S of the pane's last key, sends nothing: it may have been meant
+for the dialog that key answered. After a cleared answer given --by, the notice {pane, choice, by, request} goes
+to the bridge's spool when the bridge is installed.
 """
 import fcntl, hashlib, json, os, re, subprocess, sys, time
 
@@ -617,9 +622,12 @@ CHOICES = {
     "auto": lambda text: text.startswith("Yes,") and "auto mode" in text,
     "no": lambda text: re.match(r"No\b", text) is not None,
 }
+COMMAND_DIALOG = "Bashcommand"
 CONFIG = os.path.join(os.path.expanduser("~"), ".config", "vibe-jump")
-LOCK_WAIT_S = 10
+QUIET_S = 2
+NOTIFY_TIMEOUT_S = 2
 MAX_REQUEST = 8000
+BUSY = "Another answer just ran, so nothing was sent."
 
 def tmux(*args):
     try:
@@ -637,8 +645,11 @@ def fingerprint(expect):
     """Names the request in a notice without its text. The bridge computes the same value for its ask."""
     return hashlib.sha256(request_key(expect).encode("utf-8")).hexdigest()[:16]
 
+def screen_id(request):
+    return hashlib.sha256(squash("".join(request)).encode("utf-8")).hexdigest()[:16]
+
 def dialog(screen):
-    """The permission dialog at the bottom of the screen, as (request text, [[digit, option text]]), or None."""
+    """The permission dialog at the bottom of the screen, as (request lines, [[digit, option text]]), or None."""
     lines = screen.splitlines()
     asks = [i for i, line in enumerate(lines) if QUESTION.match(line)]
     if not asks:
@@ -660,16 +671,32 @@ def dialog(screen):
     if len(options) < 2 or [n for n, _ in options] != list(range(1, len(options) + 1)) or options[0][1] != "Yes":
         return None
     top = max((j for j in range(q) if RULE.match(lines[j])), default=-1)
-    return " ".join(lines[top + 1:q + 1]), options
+    return tuple(lines[top + 1:q + 1]), options
 
 def shows(found, expect):
-    return found is not None and bool(expect.strip()) and request_key(expect) in squash(found[0])
+    if found is None or not expect.strip():
+        return False
+    lines = [squash(line) for line in found[0]]
+    if next((line for line in lines if line), "") != COMMAND_DIALOG:
+        return request_key(expect) in "".join(lines)
+    want = squash(expect)
+    for start in range(len(lines)):
+        run = ""
+        for line in lines[start:]:
+            run += line
+            if run == want:
+                return True
+            if len(run) > len(want):
+                break
+    return False
 
-def answer(pane, choice, expect):
+def answer(pane, choice, expect, screen):
     found = dialog(tmux("capture-pane", "-p", "-t", pane))
     if found is None:
         return {"ok": False, "dialog": False, "error": "Claude shows no permission prompt in that pane."}
     request, options = found
+    if screen is not None and screen_id(request) != screen:
+        return {"ok": False, "dialog": False, "error": "Claude's prompt changed, so nothing was sent."}
     if not shows(found, expect):
         return {"ok": False, "dialog": True, "error": "Claude's prompt is for another request, so nothing was sent."}
     digit = next((n for n, text in options if CHOICES[choice](text)), None)
@@ -684,20 +711,28 @@ def answer(pane, choice, expect):
     return {"ok": True, "option": digit, "cleared": False}
 
 def lock(pane):
-    """The pane's lock, held until this process exits. None when another answer holds it past LOCK_WAIT_S."""
+    """The pane's lock, held until this process exits. None when another answer holds it or sent its key less
+    than QUIET_S ago. The file holds the time of the pane's last key."""
     folder = os.path.join(CONFIG, "locks")
     os.makedirs(folder, mode=0o700, exist_ok=True)
     fd = os.open(os.path.join(folder, "pane-%s.lock" % pane[1:]), os.O_RDWR | os.O_CREAT, 0o600)
-    deadline = time.monotonic() + LOCK_WAIT_S
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fd
-        except OSError:
-            if time.monotonic() >= deadline:
-                os.close(fd)
-                return None
-            time.sleep(0.1)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    try:
+        last = float(os.pread(fd, 32, 0))
+    except ValueError:
+        last = 0.0
+    if 0 <= time.time() - last < QUIET_S:
+        os.close(fd)
+        return None
+    return fd
+
+def stamp(fd):
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, b"%.3f" % time.time(), 0)
 
 def notify(pane, choice, by, expect):
     ctl = os.path.join(CONFIG, "bridge", "vj-bridge-ctl")
@@ -706,7 +741,7 @@ def notify(pane, choice, by, expect):
     body = json.dumps({"pane": pane, "choice": choice, "by": by, "request": fingerprint(expect)})
     try:
         subprocess.run([ctl, "answer"], input=body.encode("utf-8"), stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10)
+                       stderr=subprocess.DEVNULL, timeout=NOTIFY_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -715,27 +750,32 @@ def fail(error):
     return 2
 
 def main(argv):
+    usage = "usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram] [--screen <id>] | <pane> --check"
     if len(argv) < 2 or re.fullmatch(r"%[0-9]+", argv[0]) is None:
-        return fail("usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram] | <pane> --check")
+        return fail(usage)
     pane = argv[0]
-    if argv[1:] == ["--check"]:
-        print(json.dumps({"dialog": dialog(tmux("capture-pane", "-p", "-t", pane)) is not None}))
-        return 0
     expect = sys.stdin.read(MAX_REQUEST + 1)
-    choice, by = argv[1], None
-    if argv[2:3] == ["--by"] and len(argv) == 4 and argv[3] in ("mac", "telegram"):
-        by = argv[3]
-    elif len(argv) != 2:
-        return fail("usage: answer.py <pane> <yes|always|auto|no> [--by mac|telegram]")
+    if argv[1:] == ["--check"]:
+        found = dialog(tmux("capture-pane", "-p", "-t", pane))
+        print(json.dumps({"dialog": found is not None, "screen": screen_id(found[0]) if shows(found, expect) else None}))
+        return 0
+    choice, flags = argv[1], argv[2:]
+    options = dict(zip(flags[::2], flags[1::2]))
+    by, screen = options.get("--by"), options.get("--screen")
+    if len(flags) % 2 or len(options) != len(flags) // 2 or not set(options) <= {"--by", "--screen"} \
+            or by not in (None, "mac", "telegram") or (screen is not None and re.fullmatch(r"[0-9a-f]{16}", screen) is None):
+        return fail(usage)
     if choice not in CHOICES:
         return fail("invalid choice")
     if not expect.strip() or len(expect) > MAX_REQUEST:
         return fail("missing or oversized request text")
-    if lock(pane) is None:
-        print(json.dumps({"ok": False, "dialog": True,
-                          "error": "Another answer to that pane is still running, so nothing was sent."}))
+    fd = lock(pane)
+    if fd is None:
+        print(json.dumps({"ok": False, "dialog": True, "error": BUSY}))
         return 0
-    result = answer(pane, choice, expect)
+    result = answer(pane, choice, expect, screen)
+    if result["ok"]:
+        stamp(fd)
     print(json.dumps(result), flush=True)
     if by is not None and result.get("cleared"):
         notify(pane, choice, by, expect)

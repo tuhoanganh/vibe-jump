@@ -296,9 +296,21 @@ $RULE
 ❯
 $RULE"
 
-answer() {   # <screen> <choice> <request text> [screen after the key]
+LK=$VM/.config/vibe-jump/locks/pane-3.lock
+answer() {   # <screen> <choice> <request text> [screen after the key]: an answer with no recent key to the pane
+  [ -e $LK ] && : > $LK
+  answer_now "$@"
+}
+answer_now() {
   print -r -- "$1" > $T/pane; print -r -- "${4:-$IDLE}" > $T/after; : > $T/keys.log
   OUT="$(print -r -- "$3" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" 2>&1)"; RC=$?
+  KEYS="$(<$T/keys.log)"
+}
+direct() {   # <screen> <request text> <answer.py args...>: answer.py run on the VM as the bridge runs it
+  local req="$2"
+  print -r -- "$1" > $T/pane; print -r -- "$IDLE" > $T/after; : > $T/keys.log; [ -e $LK ] && : > $LK
+  shift 2
+  OUT="$(print -r -- "$req" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$VM "$PYREAL" -I $VM/.config/vibe-jump/answer.py %3 "$@" 2>&1)"; RC=$?
   KEYS="$(<$T/keys.log)"
 }
 sent() { [ "$OUT" = "{\"ok\": true, \"option\": $1, \"cleared\": true}" -a "$KEYS" = "-t %3 $1" -a $RC -eq 0 ]; }
@@ -328,6 +340,33 @@ check "answer rejects a bad pane id" [ "$OUT" = '{"ok":false,"error":"invalid pa
 OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer other@192.0.2.99 %3 yes </dev/null 2>&1)"
 check "answer rejects an unknown host" [ "$OUT" = '{"ok":false,"error":"unknown or invalid host"}' ]
 answer "$BASH_DIALOG" yes "   "; check "answer rejects an empty request text" [ "$OUT" = '{"ok":false,"error":"missing or oversized request text"}' -a -z "$KEYS" ]
+
+PUSH_DIALOG="${SHORT_DIALOG/$CMD/git push --force origin main}"
+answer "$PUSH_DIALOG" yes "git push"; check "answer refuses a command that is only the start of the dialog's command" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$PUSH_DIALOG" yes "--force origin main"; check "answer refuses a command that is only the end of the dialog's command" refused true "Claude's prompt is for another request, so nothing was sent."
+answer "$PUSH_DIALOG" yes "git push --force origin main"; check "answer matches the dialog's whole command" sent 1
+answer "$BASH_DIALOG" yes "$CMD"
+answer_now "$BASH_DIALOG" yes "$CMD"; check "answer refuses right after another key to the pane, which may have answered the dialog it was meant for" refused true "Another answer just ran, so nothing was sent."
+"$PYREAL" -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(30)' $LK $T/held &
+HOLD=$!
+for _ in {1..50}; do [ -e $T/held ] && break; sleep 0.1; done
+t0=$SECONDS
+answer "$BASH_DIALOG" yes "$CMD"; check "answer refuses at once while another answer holds the pane's lock" eval 'refused true "Another answer just ran, so nothing was sent." && (( SECONDS - t0 < 5 ))'
+kill $HOLD; wait $HOLD 2>/dev/null
+
+direct "$BASH_DIALOG" "$CMD" --check
+SCR="${${OUT#*\"screen\": \"}%\"\}}"
+check "answer.py --check names the dialog that shows the request by its screen id" [ "$OUT" = "{\"dialog\": true, \"screen\": \"$SCR\"}" -a ${#SCR} -eq 16 -a -z "$KEYS" ]
+direct "$BASH_DIALOG" 'python3 -c "print(9)"' --check; check "answer.py --check gives no screen id for another request" [ "$OUT" = '{"dialog": true, "screen": null}' ]
+direct "$IDLE" "$CMD" --check; check "answer.py --check reports no dialog" [ "$OUT" = '{"dialog": false, "screen": null}' ]
+direct "${BASH_DIALOG/Print the number 4201 with Python/Print it again}" "$CMD" yes --by telegram --screen $SCR
+check "answer.py sends nothing to a newer dialog for the same command" refused false "Claude's prompt changed, so nothing was sent."
+direct "$BASH_DIALOG" "$CMD" yes --by telegram --screen $SCR; check "answer.py answers the dialog its screen id names" sent 1
+direct "$BASH_DIALOG" "$CMD" yes --screen ZZ; check "answer.py rejects a malformed screen id" eval '[[ "$OUT" == "{\"ok\": false, \"error\": \"usage: "* && -z "$KEYS" ]]'
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
 B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]

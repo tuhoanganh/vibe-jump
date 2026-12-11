@@ -4,6 +4,12 @@ Mirrors the Mac's TelegramAsks (TelegramAsk.swift) on a pane route, and app/Test
 text, the buttons, the confirm step, and the endings to the Swift output. A press spends its keyboard's token, so
 a repeat or stale tap never runs answer.py twice.
 
+A press keys only the dialog its ask was raised for. Probes look for that dialog from the moment the
+PermissionRequest arrives, and the first one that finds the ask's request on screen records the dialog's screen
+id, which answer.py checks before it sends the key. core applies a probe after the spool records read with it,
+so a newer PermissionRequest, a subagent's included, has already covered the ask and nothing is recorded: a
+dialog on screen was always requested before it was drawn. Until an ask has its screen id, a press sends nothing.
+
 An ask ends one of four ways: answer.py's notice names who answered ("Answered on Mac: Allow Once"), the
 bridge's own answer.py run reports a cleared dialog ("Answered in Telegram: Deny"), the dialog leaves with no
 notice inside NOTICE_GRACE_S or two probes miss it ("Answered in the terminal"), or its session or pane ends
@@ -17,8 +23,8 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from model import (AnswerRefused, AnswerSent, EditAsk, Ok, PaneAnswer, PaneId, PostAsk, ProbeJob, SessionId,
-                   ToolCall)
+from model import (AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, EditAsk, Ok, PaneAnswer, PaneId,
+                   PostAsk, ProbeJob, SessionId, ToolCall)
 
 LIMIT = 1000
 # A notice comes from answer.py within about a second of its key; a dialog that leaves without one waits this
@@ -26,6 +32,10 @@ LIMIT = 1000
 NOTICE_GRACE_S = 3.0
 PROBE_S = 15.0
 PROBE_MISSES = 2
+# Claude draws the dialog right after its PermissionRequest hook returns.
+SEEK_S = 0.5
+PRESS_TTL_S = 10.0
+EDIT_TRIES = 3
 
 ANSWERS = (PaneAnswer.DENY, PaneAnswer.ALLOW_ONCE, PaneAnswer.ALWAYS_ALLOW, PaneAnswer.AUTO_MODE)
 ANSWER_BUTTONS = tuple(("answer", answer) for answer in ANSWERS)
@@ -39,6 +49,8 @@ PRIMARY = {"Bash": "command", "Edit": "file_path", "Write": "file_path", "Read":
            "NotebookEdit": "file_path", "WebFetch": "url", "Grep": "pattern", "Glob": "pattern"}
 FILE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "Read"})
 STILL_SHOWN = "The key was sent, but Claude still shows the prompt."
+NOT_SEEN = "Claude's prompt isn't on screen yet, so nothing was sent."
+UNKNOWN = "No word from the answer. Check the terminal."
 
 TERMINAL = "Answered in the terminal"
 GONE = "No longer pending"
@@ -67,7 +79,12 @@ def tool_line(tool: ToolCall) -> str:
 
 
 def expect(tool: ToolCall) -> str:
-    """What answer.py must find in the dialog: the command, or a file's name, which the dialog shows relative."""
+    """What answer.py must find in the dialog: the whole command, or a file's name, which the dialog shows
+    relative."""
+    if tool.name == "Bash":
+        command = _text(tool, "command")
+        if command is not None:
+            return " ".join(command.split())
     path = _text(tool, "file_path") if tool.name in FILE_TOOLS else None
     return _last_component(path) if path is not None else tool_line(tool)
 
@@ -178,14 +195,23 @@ class Ask:
     html: str
     expect: str
     state: Open | Answering | Cleared | Ended
+    raised: float
     message_id: int | None = None
     posting: bool = False
     editing: bool = False
     dead: bool = False
     shown: tuple | None = None
+    edit_failures: int = 0
+    # The screen id of this ask's dialog, and whether a newer PermissionRequest came before it was recorded.
+    screen: str | None = None
+    covered: bool = False
     misses: int = 0
     next_probe: float = 0.0
     probing: bool = False
+
+    def seeking(self, now: float) -> bool:
+        """Still looking for its dialog, which may not be drawn yet, so a miss doesn't count."""
+        return self.screen is None and not self.covered and now < self.raised + PROBE_S
 
 
 @dataclass(frozen=True)
@@ -199,6 +225,7 @@ class PressRun:
     pane: PaneId
     answer: PaneAnswer
     expect: str
+    screen: str
 
 
 class Asks:
@@ -210,18 +237,28 @@ class Asks:
         # Sessions whose newest ask was answered, while the reducer may still say it waits (a deny leaves
         # the phase until the next prompt).
         self.answered_sessions: set[SessionId] = set()
+        # The ask for each session's newest PermissionRequest, absent when that request raised none.
+        self.newest: dict[SessionId, int] = {}
 
     def raise_ask(self, session_id: SessionId, pane: PaneId, tool: ToolCall, now: float) -> Ask:
         """A new dialog means any older one of the session was answered somewhere."""
         self.left(session_id, now)
         ask = Ask(self.next_id, session_id, pane, html(tool), expect(tool), Open(self._grant(ANSWER_BUTTONS)),
-                  next_probe=now + PROBE_S)
+                  raised=now, next_probe=now)
         self.asks[ask.id] = ask
+        self.newest[session_id] = ask.id
         self.next_id += 1
         return ask
 
+    def covered(self, session_id: SessionId) -> None:
+        """Any PermissionRequest, a subagent's, a question, or a plan too, may draw a dialog over the session's
+        asks, so none of them can record a screen id after it."""
+        self.newest.pop(session_id, None)
+        for ask in self._of(session_id):
+            ask.covered = True
+
     def requested(self, session_id: SessionId) -> None:
-        """Any new PermissionRequest, a question or a plan too, waits until something answers it."""
+        """The main thread's new PermissionRequest waits until something answers it."""
         self.answered_sessions.discard(session_id)
 
     def left(self, session_id: SessionId, now: float) -> None:
@@ -230,20 +267,26 @@ class Asks:
                 ask.state = Cleared(now)
 
     def gone(self, session_id: SessionId) -> None:
+        self.newest.pop(session_id, None)
         for ask in self._of(session_id):
             if not isinstance(ask.state, Ended):
                 ask.state = Ended(GONE)
 
-    def pending(self, session_id: SessionId) -> bool:
-        return any(not isinstance(ask.state, Ended) for ask in self._of(session_id))
+    def waiting(self, session_id: SessionId) -> bool:
+        """The session's newest dialog has an unended ask, whose message stands in for its waiting line."""
+        ask = self.asks.get(self.newest.get(session_id, 0))
+        return ask is not None and not isinstance(ask.state, Ended)
 
     def notice(self, pane: PaneId, answer: PaneAnswer, by: str, request: str) -> Ask | None:
-        """answer.py's notice ends the oldest unended ask on that pane whose request matches."""
-        for ask in sorted(self.asks.values(), key=lambda a: a.id):
-            if ask.pane == pane and not isinstance(ask.state, Ended) and fingerprint(ask.expect) == request:
-                self._end(ask, answered(by, answer))
-                return ask
-        return None
+        """answer.py's notice ends the newest ask on that pane whose request matches, preferring one whose
+        dialog the bridge still thinks is up over one already cleared."""
+        matches = [ask for ask in self.asks.values()
+                   if ask.pane == pane and not isinstance(ask.state, Ended) and fingerprint(ask.expect) == request]
+        if not matches:
+            return None
+        ask = min(matches, key=lambda a: (isinstance(a.state, Cleared), -a.id))
+        self._end(ask, answered(by, answer))
+        return ask
 
     def press(self, token: str, index: int) -> PressReply | PressRun:
         if token in self.spent:
@@ -252,52 +295,69 @@ class Asks:
         if ask is None or not 0 <= index < len(ask.state.grant.buttons):
             return PressReply("expired")
         kind, answer = ask.state.grant.buttons[index]
-        self.spent.add(token)
         if kind == "answer" and answer is PaneAnswer.AUTO_MODE:
+            self.spent.add(token)
             ask.state = Open(self._grant((("confirm", answer), ("back", None))))
             return PressReply(f"Tap Confirm to {LABELS[answer]}")
         if kind == "back":
+            self.spent.add(token)
             ask.state = Open(self._grant(ANSWER_BUTTONS))
             return PressReply("")
+        if ask.screen is None:
+            return PressReply(NOT_SEEN)
+        self.spent.add(token)
         ask.state = Answering(answer)
-        return PressRun(ask.id, ask.pane, answer, ask.expect)
+        return PressRun(ask.id, ask.pane, answer, ask.expect, ask.screen)
 
-    def answered(self, ask_id: int, answer: PaneAnswer, outcome: AnswerSent | AnswerRefused, now: float) -> str:
-        """Applies the bridge's own answer.py run and returns the press's callback text."""
+    def answered(self, ask_id: int, answer: PaneAnswer, outcome: AnswerOutcome, now: float) -> str:
+        """Applies the bridge's own answer.py run and returns the press's callback text. Only a run that
+        surely sent no key while the dialog stays up gives the ask fresh buttons."""
         ask = self.asks.get(ask_id)
         waiting = ask is not None and isinstance(ask.state, Answering)
         if isinstance(outcome, AnswerSent) and outcome.cleared:
             if ask is not None and not isinstance(ask.state, Ended):
                 self._end(ask, answered("telegram", answer))
             return LABELS[answer]
-        if isinstance(outcome, AnswerRefused) and not outcome.dialog:
+        if isinstance(outcome, AnswerUnknown) or (isinstance(outcome, AnswerRefused) and not outcome.dialog):
             if waiting:
                 ask.state = Cleared(now)
-            return outcome.error
+            return UNKNOWN if isinstance(outcome, AnswerUnknown) else outcome.error
         if waiting:
             ask.state = Open(self._grant(ANSWER_BUTTONS))
         return STILL_SHOWN if isinstance(outcome, AnswerSent) else outcome.error
 
     def probes(self, now: float) -> list[ProbeJob]:
+        """While an ask seeks its dialog it probes every SEEK_S, then every PROBE_S once posted."""
         jobs = []
         for ask in self.asks.values():
-            if isinstance(ask.state, Open) and ask.message_id is not None and not ask.probing \
-                    and ask.next_probe <= now:
-                ask.probing = True
-                ask.next_probe = now + PROBE_S
-                jobs.append(ProbeJob(ask.id, ask.pane))
+            if not isinstance(ask.state, Open) or ask.probing or ask.next_probe > now:
+                continue
+            seeking = ask.seeking(now)
+            if not seeking and ask.message_id is None:
+                continue
+            ask.probing = True
+            ask.next_probe = now + (SEEK_S if seeking else PROBE_S)
+            jobs.append(ProbeJob(ask.id, ask.pane, ask.expect))
         return jobs
 
-    def probed(self, ask_id: int, present: bool | None) -> None:
+    def probed(self, ask_id: int, present: bool | None, screen: str | None, now: float) -> bool:
+        """Applies a probe. True when it recorded the ask's screen id."""
         ask = self.asks.get(ask_id)
         if ask is None:
-            return
+            return False
         ask.probing = False
         if present is None or not isinstance(ask.state, Open):
-            return
+            return False
+        seen = screen is not None and ask.screen is None and not ask.covered
+        if seen:
+            ask.screen = screen
+            ask.next_probe = now + PROBE_S
+        if ask.seeking(now):
+            return seen
         ask.misses = 0 if present else ask.misses + 1
         if ask.misses >= PROBE_MISSES:
             self._end(ask, TERMINAL)
+        return seen
 
     def expire(self, now: float) -> None:
         for ask in self.asks.values():
@@ -351,6 +411,11 @@ class Asks:
                 ask.dead = True
             return
         ask.editing = False
+        if not (accepted or gone):
+            ask.edit_failures += 1
+            if ask.edit_failures < EDIT_TRIES:
+                return
+        ask.edit_failures = 0
         text = op.text if op.text is not None else (ask.shown[0] if ask.shown else ask.html)
         ask.shown = (text, op.keyboard)
 

@@ -24,6 +24,7 @@ import json
 import os
 import queue
 import tempfile
+import time
 from pathlib import Path
 
 import asks
@@ -2263,10 +2264,22 @@ def _labels(keyboard) -> list[list[str]]:
     return [[text for text, _ in row] for row in keyboard]
 
 
-def _post_ask(core, now: float = 1000.0, message_id: int = 600, **kwargs):
+SCREEN = "5c4e3d2b1a090807"
+
+
+def _see(core, ask: int = 1, screen: str | None = SCREEN, present: bool | None = True, now: float = 1000.0,
+         records=(), expect: str = BASH_ASK["command"], pane: str = "%1"):
+    """A probe result for the ask, taken from the inbox before the spool read that holds records."""
+    job = model.ProbeJob(ask, model.PaneId(pane), expect)
+    return core.handle([model.ProbeDone(job, present, screen), _batch(records)], now)
+
+
+def _post_ask(core, now: float = 1000.0, message_id: int = 600, seen: bool = True, **kwargs):
     posts = _raise_ask(core, now=now, **kwargs)
     _eq(len(posts), 1)
     core.handle([_accept(posts[0], message_id=message_id)], now)
+    if seen:
+        _see(core, ask=posts[0].ask, now=now)
     return posts[0]
 
 
@@ -2322,7 +2335,7 @@ def _check_core_ask_press(tmp: Path) -> None:
     _post_ask(core)
     effects = _press(core, "tok01", 1, 101)
     _eq(effects.jobs, (model.AnswerJob(1, model.PaneId("%1"), model.PaneAnswer.ALLOW_ONCE,
-                                       "python3 -c 'print(4201)'", "cb101"),))
+                                       "python3 -c 'print(4201)'", SCREEN, "cb101", 1000.0 + asks.PRESS_TTL_S),))
     _eq(_press_replies(effects), [])
     _eq(_press_replies(_press(core, "tok01", 0, 102)), ["already answered"])
     _eq(_press_replies(_press(core, "nope", 0, 103)), ["expired"])
@@ -2438,7 +2451,7 @@ def _check_core_ask_terminal(tmp: Path) -> None:
     _post_ask(probed)
     _eq(probed.handle([], 1014.0).jobs, ())
     jobs = probed.handle([], 1015.0).jobs
-    _eq(jobs, (model.ProbeJob(1, model.PaneId("%1")),))
+    _eq(jobs, (model.ProbeJob(1, model.PaneId("%1"), BASH_ASK["command"]),))
     _eq(probed.handle([], 1016.0).jobs, ())
     probed.handle([model.ProbeDone(jobs[0], True)], 1016.0)
     jobs = probed.handle([], 1030.0).jobs
@@ -2467,6 +2480,124 @@ def _check_core_ask_terminal(tmp: Path) -> None:
     _eq(unposted.asks.asks, {})
 
 
+def _check_core_ask_bind(tmp: Path) -> None:
+    core = _ask_core()
+    post = _post_ask(core, seen=False)
+    _eq(_press_replies(_press(core, "tok01", 1, 101)), [asks.NOT_SEEN])
+    _eq(_press(core, "tok01", 1, 102).jobs, ())
+    _see(core, screen=None, present=False)
+    _eq(core.handle([], 1000.4).jobs, ())
+    for now in (1000.5, 1001.0, 1001.5):
+        jobs = core.handle([], now).jobs
+        _eq(jobs, (model.ProbeJob(post.ask, model.PaneId("%1"), BASH_ASK["command"]),))
+        _see(core, screen=None, present=False, now=now)
+    _eq(_edits(core.handle([], 1004.0)), [])
+    _see(core, now=1002.0)
+    _eq([job.screen for job in _press(core, "tok01", 1, 103, now=1002.0).jobs], [SCREEN])
+
+    stale = _ask_core()
+    _post_ask(stale, seen=False)
+    newer = _hook("PermissionRequest", SID, pane="%1", tool_name="Bash", tool_input=BASH_ASK)
+    _see(stale, records=[newer])
+    _eq([ask.screen for ask in stale.asks.asks.values()], [None, None])
+    _eq(_press_replies(_press(stale, "tok01", 1, 101)), ["expired"])
+
+    behind = _ask_core()
+    _post_ask(behind, seen=False)
+    job = model.ProbeJob(1, model.PaneId("%1"), BASH_ASK["command"])
+    behind.handle([model.ProbeDone(job, True, SCREEN), model.SpoolBatch((), model.Cursor(1, 0), 0, False)], 1000.0)
+    _eq(behind.asks.asks[1].screen, None)
+
+    covered = _ask_core()
+    _post_ask(covered, seen=False)
+    _see(covered, records=[_hook("PermissionRequest", SID, pane="%1", agent_id="a1", agent_type="Explore",
+                                 tool_name="Bash", tool_input=BASH_ASK)])
+    _eq(_press_replies(_press(covered, "tok01", 1, 101)), [asks.NOT_SEEN])
+
+
+def _check_core_ask_subagent(tmp: Path) -> None:
+    core = _ask_core()
+    _post_ask(core)
+    effects = core.handle([_batch([_hook("PermissionRequest", SID, pane="%1", agent_id="a1", agent_type="Explore",
+                                         tool_name="Bash", tool_input={"command": "ls"})])], 1001.0)
+    _eq(([op for op in effects.ops if isinstance(op, model.PostAsk)], _edits(effects)), ([], []))
+    _eq(_edits(core.handle([], 1010.0)), [])
+    _eq(isinstance(core.asks.asks[1].state, asks.Open), True)
+    line = core.handle([_batch([_hook("Notification", SID, pane="%1", notification_type="permission_prompt",
+                                      message="needs permission")])], 1010.0)
+    _eq([m.post.parts for m in _messages(line)], [("🔐 Waiting for permission",)])
+    _eq(len(_press(core, "tok01", 1, 101, now=1010.0).jobs), 1)
+
+
+def _check_core_ask_endings(tmp: Path) -> None:
+    core = _ask_core()
+    _post_ask(core)
+    second = _raise_ask(core)
+    core.handle([_accept(second[0], message_id=601)], 1000.0)
+    body = {"pane": "%1", "choice": "yes", "by": "mac", "request": asks.fingerprint(BASH_ASK["command"])}
+    effects = core.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, body)])], 1000.5)
+    _eq([(edit.message_id, edit.text.endswith("Answered on Mac: Allow Once")) for edit in _edits(effects)],
+        [(601, True)])
+
+    unknown = _ask_core()
+    _post_ask(unknown)
+    job = _press(unknown, "tok01", 1, 101).jobs[0]
+    effects = unknown.handle([model.AnswerDone(job, model.AnswerUnknown())], 1001.0)
+    _eq((_press_replies(effects), _edits(effects)), ([asks.UNKNOWN], []))
+    _eq(_press_replies(_press(unknown, "tok01", 1, 102, now=1001.0)), ["already answered"])
+    _eq(_edits(unknown.handle([], 1004.0))[0].text.endswith("Answered in the terminal"), True)
+
+    refused = _ask_core()
+    _post_ask(refused)
+    edit = _edits(_press(refused, "tok01", 3, 101))[0]
+    for attempt in range(asks.EDIT_TRIES):
+        effects = refused.handle([model.OpResult(edit, model.Refused("Bad Request"), None)], 1000.0)
+        retry = _edits(effects)
+        if attempt < asks.EDIT_TRIES - 1:
+            _eq([(op.message_id, _labels(op.keyboard)) for op in retry], [(600, [["Confirm Auto Mode", "Back"]])])
+            edit = retry[0]
+        else:
+            _eq(retry, [])
+
+
+def _check_hands(tmp: Path) -> None:
+    script = tmp / "answer-fake.py"
+    seen = tmp / "answer-fake.argv"
+    script.write_text("import json, sys, time\n"
+                      f"open({str(seen)!r}, 'w').write(json.dumps([sys.argv[1:], sys.stdin.read()]))\n"
+                      "if sys.argv[2] == 'no':\n    time.sleep(5)\n"
+                      "sys.stdout.buffer.write(b'\\xff\\xfe\\n{\"ok\": true, \"option\": 1, \"cleared\": true}\\n')\n")
+    hands = tmux.Hands(queue.Queue(), queue.Queue(), path=script)
+
+    def job(answer: model.PaneAnswer, deadline: float) -> model.AnswerJob:
+        return model.AnswerJob(1, model.PaneId("%1"), answer, "ls -la ~/Tải xuống", SCREEN, "cb1", deadline)
+
+    _eq(hands.do(job(model.PaneAnswer.ALLOW_ONCE, time.time() + 60)).outcome, model.AnswerSent(True))
+    _eq(json.loads(seen.read_text(encoding="utf-8")),
+        [["%1", "yes", "--by", "telegram", "--screen", SCREEN], "ls -la ~/Tải xuống"])
+    seen.unlink()
+    _eq(hands.do(job(model.PaneAnswer.ALLOW_ONCE, time.time() - 1)).outcome, model.AnswerRefused(True, tmux.STALE))
+    _eq(seen.exists(), False)
+    kept = tmux.ANSWER_TIMEOUT_S
+    tmux.ANSWER_TIMEOUT_S = 0.5
+    try:
+        _eq(hands.do(job(model.PaneAnswer.DENY, time.time() + 60)).outcome, model.AnswerUnknown())
+    finally:
+        tmux.ANSWER_TIMEOUT_S = kept
+
+    class Broken(tmux.Hands):
+        def answer(self, job):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+
+        def probe(self, job):
+            raise RuntimeError("bad")
+
+    broken = Broken(queue.Queue(), queue.Queue(), path=script)
+    probe = model.ProbeJob(1, model.PaneId("%1"), "ls")
+    _eq((broken.do(job(model.PaneAnswer.ALLOW_ONCE, 0.0)).outcome, broken.do(probe)),
+        (model.AnswerUnknown(), model.ProbeDone(probe, None)))
+
+
 def _check_hands_parse() -> None:
     _eq(tmux.parse_answer('{"ok": true, "option": 1, "cleared": true}\n'), model.AnswerSent(True))
     _eq(tmux.parse_answer('{"ok": true, "option": 1, "cleared": false}'), model.AnswerSent(False))
@@ -2474,8 +2605,9 @@ def _check_hands_parse() -> None:
     _eq(tmux.parse_answer('{"ok": false, "error": "invalid choice"}'), model.AnswerRefused(True, "invalid choice"))
     _eq(tmux.parse_answer("Traceback"), model.AnswerRefused(True, tmux.NOT_RUN))
     _eq(tmux.parse_answer(""), model.AnswerRefused(True, tmux.NOT_RUN))
-    _eq([tmux.parse_probe(out) for out in ('{"dialog": true}', '{"dialog": false}', "", "x", '{"dialog": 1}')],
-        [True, False, None, None, None])
+    _eq([tmux.parse_probe(out) for out in ('{"dialog": true, "screen": "ab"}', '{"dialog": true, "screen": null}',
+                                           '{"dialog": false, "screen": "ab"}', "", "x", '{"dialog": 1}')],
+        [(True, "ab"), (True, None), (False, None), (None, None), (None, None), (None, None)])
 
 
 def _check_golden_asks(root: Path) -> tuple[int, int]:
@@ -2605,6 +2737,13 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_ask_notice(tmp)),
             ("a dialog gone with no notice reads Answered in the terminal, and an ended session closes last",
              lambda: _check_core_ask_terminal(tmp)),
+            ("a press keys only the dialog a probe saw for its ask, and a newer request stops the binding",
+             lambda: _check_core_ask_bind(tmp)),
+            ("a subagent's permission leaves the main ask open, posts no ask, and keeps its waiting line",
+             lambda: _check_core_ask_subagent(tmp)),
+            ("a notice ends the open ask, an unknown run reopens nothing, and a refused edit is retried",
+             lambda: _check_core_ask_endings(tmp)),
+            ("Hands passes the screen id, skips a stale press, and reports every job", lambda: _check_hands(tmp)),
             ("answer.py's output parses at the boundary", _check_hands_parse),
         ]
         for name, check in checks:

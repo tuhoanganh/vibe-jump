@@ -23,13 +23,13 @@ import reducer
 import store
 import subagents
 import topics
-from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, CloseReason, CloseTopic, Command,
-                   CreateTopic, Cursor, Done, Drop, DropReason, EditAgentList, EditAsk, EditOpening, EditStatus,
-                   Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen, NeedsPermission, NotModified, Ok,
-                   OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId, PanesSeen, Pinned,
-                   PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Press, Priority, ProbeDone,
-                   ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId, SpoolBatch,
-                   StatusMeta, Text, ThreadGone, TitleFacts, TopicOp, TopicRecord, TopicView, Update)
+from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, AnswerSent, AnswerUnknown,
+                   CloseReason, CloseTopic, Command, CreateTopic, Cursor, Done, Drop, DropReason, EditAgentList,
+                   EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen,
+                   NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
+                   PanesSeen, Pinned, PostAgentList, PostAsk, PostMessage, PostOpening, PostStatus, Press, Priority,
+                   ProbeDone, ProbeTopic, RecordKind, Refused, ReopenTopic, RenameTopic, SendNote, SessionId,
+                   SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp, TopicRecord, TopicView, Update)
 
 SPOOL_TICK_S = 0.25
 # The most subagent lists one session keeps live. Each costs at most one edit per refresh tick, so a
@@ -200,10 +200,13 @@ class Core:
         self.last_stats = Stats()
         self._pending_ops = []
         self._jobs = []
+        probes: list[ProbeDone] = []
+        caught_up = False
         for msg in msgs:
             if isinstance(msg, SpoolBatch):
                 before = self.cursor
                 self._merge_stats(self._apply_batch(msg, now))
+                caught_up = caught_up or msg.at_eof
                 if self.cursor != before:
                     changed = True
             elif isinstance(msg, Update):
@@ -223,7 +226,12 @@ class Core:
             elif isinstance(msg, AnswerDone):
                 self._on_answered(msg, now)
             elif isinstance(msg, ProbeDone):
-                self.asks.probed(msg.job.ask, msg.present)
+                probes.append(msg)
+        # The main loop reads the spool after it takes a probe from the inbox, so a dialog the probe saw has
+        # had its PermissionRequest applied above. Without a read to the end, a probe binds no screen.
+        for probe in probes:
+            if self.asks.probed(probe.job.ask, probe.present, probe.screen if caught_up else None, now):
+                self._log("tg ask seen", ask=probe.job.ask)
         self.asks.expire(now)
         self._jobs.extend(self.asks.probes(now))
         ops = list(self._pending_ops)
@@ -383,15 +391,20 @@ class Core:
             notice.idle_posted = True
         elif kind is EventKind.NOTIFICATION and event.notification_type == "permission_prompt":
             # The ask's own message already sounds for a pane permission.
-            if self.asks.pending(session_id):
+            if self.asks.waiting(session_id):
                 return
         for post in posts:
             self._hold(session_id, post)
 
     def _track_ask(self, session: Session, event, now: float) -> None:
         """A pane permission becomes an ask with buttons. A plan's dialog keys are unmeasured, so a plan
-        stays read-only, and questions arrive with S3.4. Leaving the permission phase clears the dialog."""
+        stays read-only, and questions arrive with S3.4. Leaving the permission phase clears the dialog.
+        A subagent's event carries the main thread's phase, so it raises and ends nothing."""
         phase = session.live.phase
+        if event.kind is EventKind.PERMISSION_REQUEST:
+            self.asks.covered(session.id)
+        if event.agent is not None:
+            return
         if event.kind is EventKind.PERMISSION_REQUEST:
             self.asks.requested(session.id)
         if isinstance(phase, Ended):
@@ -424,7 +437,7 @@ class Core:
         job = done.job
         reply = self.asks.answered(job.ask, job.answer, done.outcome, now)
         self._pending_ops.append(AnswerPress(job.callback_id, reply))
-        outcome = "refused" if isinstance(done.outcome, AnswerRefused) else "sent"
+        outcome = {AnswerSent: "sent", AnswerRefused: "refused", AnswerUnknown: "unknown"}[type(done.outcome)]
         self._log("tg ask answer", ask=job.ask, answer=job.answer, outcome=outcome)
 
     def _turn_notice(self, session_id: SessionId) -> TurnNotice:
@@ -557,17 +570,18 @@ class Core:
             self._on_inbound(item)
             return True
         if isinstance(item, Press):
-            self._on_press(item)
+            self._on_press(item, now)
             return True
         return True
 
-    def _on_press(self, press: Press) -> None:
+    def _on_press(self, press: Press, now: float) -> None:
         result = self.asks.press(press.token, press.index) if press.kind == "ask" else asks.PressReply("expired")
         if isinstance(result, asks.PressReply):
             self._pending_ops.append(AnswerPress(press.callback_id, result.text))
             return
         self._log("tg ask press", ask=result.ask, answer=result.answer)
-        self._jobs.append(AnswerJob(result.ask, result.pane, result.answer, result.expect, press.callback_id))
+        self._jobs.append(AnswerJob(result.ask, result.pane, result.answer, result.expect, result.screen,
+                                    press.callback_id, now + asks.PRESS_TTL_S))
 
     def _on_inbound(self, item) -> None:
         thread = item.thread

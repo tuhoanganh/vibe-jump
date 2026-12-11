@@ -55,6 +55,50 @@
       "endings" : [
         {
           "source" : "mac",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered on Mac: Allow Once"
+        },
+        {
+          "source" : "telegram",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in Telegram: Auto Mode"
+        },
+        {
+          "source" : "terminal",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nAnswered in the terminal"
+        },
+        {
+          "source" : "gone",
+          "text" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>\n\nNo longer pending"
+        }
+      ],
+      "expect" : "echo step-1 && echo step-2 && echo step-3 && echo step-4 && echo step-5 && echo step-6 && echo step-7 && echo step-8 && echo step-9 && echo step-10 && echo step-11 && echo step-12 && echo step-13 && echo step-14 && echo step-15 && echo step-16 && echo step-17 && echo step-18 && echo step-19 && echo step-20 && echo step-21 && echo step-22 && echo step-23 && echo step-24 && echo step-25 && echo step-26 && echo step-27 && echo step-28 && echo step-29 && echo step-30 && echo step-31 && echo step-32 && echo step-33 && echo step-34 && echo step-35 && echo step-36 && echo step-37 && echo step-38 && echo step-39 && echo step-40",
+      "html" : "<b>🔐 Run forty steps</b>\n<pre>echo step-1 &amp;&amp; echo step-2 &amp;&amp; echo step-3 &amp;&amp; echo step-4 &amp;&amp; echo step-5 &amp;&amp; echo step-6 &amp;&amp; echo step-7 &amp;&amp; echo step-8 &amp;&amp; echo step-9 &amp;&amp; echo step-10 &amp;&amp; echo step-11 &amp;&amp; echo step-12 &amp;&amp; echo step-13 &amp;&amp; echo step-14 &amp;&amp; echo step-15 &amp;&amp; echo step-16 &amp;&amp; echo step-17 &amp;&amp; echo step-18 &amp;&amp; echo step-19 &amp;&amp; echo step-20 &amp;&amp; echo step-21 &amp;&amp; echo step-22 &amp;&amp; echo step-23 &amp;&amp; echo step-24 &amp;&amp; echo step-25 &amp;&amp; echo step</pre>",
+      "rows" : [
+        [
+          "Deny",
+          "Allow Once"
+        ],
+        [
+          "Always Allow",
+          "Auto Mode"
+        ]
+      ],
+      "tool_input" : {
+        "command" : "echo step-1 &&\n  echo step-2 &&\n  echo step-3 &&\n  echo step-4 &&\n  echo step-5 &&\n  echo step-6 &&\n  echo step-7 &&\n  echo step-8 &&\n  echo step-9 &&\n  echo step-10 &&\n  echo step-11 &&\n  echo step-12 &&\n  echo step-13 &&\n  echo step-14 &&\n  echo step-15 &&\n  echo step-16 &&\n  echo step-17 &&\n  echo step-18 &&\n  echo step-19 &&\n  echo step-20 &&\n  echo step-21 &&\n  echo step-22 &&\n  echo step-23 &&\n  echo step-24 &&\n  echo step-25 &&\n  echo step-26 &&\n  echo step-27 &&\n  echo step-28 &&\n  echo step-29 &&\n  echo step-30 &&\n  echo step-31 &&\n  echo step-32 &&\n  echo step-33 &&\n  echo step-34 &&\n  echo step-35 &&\n  echo step-36 &&\n  echo step-37 &&\n  echo step-38 &&\n  echo step-39 &&\n  echo step-40",
+        "description" : "Run forty steps"
+      },
+      "tool_name" : "Bash"
+    },
+    {
+      "confirm_reply" : "Tap Confirm to Auto Mode",
+      "confirm_rows" : [
+        [
+          "Confirm Auto Mode",
+          "Back"
+        ]
+      ],
+      "endings" : [
+        {
+          "source" : "mac",
           "text" : "<b>🔐 Bash</b>\n<pre>grep -n '&lt;b&gt;' a.html &amp;&amp; echo \"x &gt; y\" | tee out.txt done</pre>\n\nAnswered on Mac: Allow Once"
         },
         {

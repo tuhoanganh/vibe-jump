@@ -188,6 +188,11 @@ elif op == "ask-final":
     mid = int(sys.argv[3])
     print(" ".join(str(r.get("text_len")) for r in rows if r.get("method") == "editMessageText" and r.get("ok")
                    and r.get("message_id") == mid and r.get("buttons") == []))
+elif op == "ask-keys":
+    mid = int(sys.argv[3])
+    edits = [r for r in rows if r.get("method") in ("editMessageReplyMarkup", "editMessageText") and r.get("ok")
+             and r.get("message_id") == mid and r.get("buttons")]
+    print(" ".join(edits[-1]["buttons"]) if edits else "")
 elif op == "answered":
     print(" ".join(str(r.get("callback")) for r in rows if r.get("method") == "answerCallbackQuery" and r.get("ok")))
 elif op == "timeline":
@@ -454,17 +459,32 @@ how = sys.argv[3]
 outcome = asks.TERMINAL if how == "terminal" else asks.answered(how.split(":")[0], model.PaneAnswer(how.split(":")[1]))
 print(len(asks.closing(asks.html(tool), outcome).encode()))' "$ROOT/app/Bridge" "$1" "$2"
 }
-raise_ask() {   # <n>: draws a dialog for print(n), sends its PermissionRequest, and sets AMID and ABTN0..ABTN3
-  local cmd before
-  cmd="$(ask_cmd "$1")"; before="$(Q ask-post $T6)"
-  printf '%s\n' "$cmd" > "$STUB/${PANE6#%}.dialog"
+DIALOG6="$STUB/${PANE6#%}.dialog"
+permission() {   # <command> [agent id]: the PermissionRequest hook for a Bash command, a subagent's when given an id
   hook "$PANE6" "$(python3 -I -c 'import json, sys
-print(json.dumps({"hook_event_name": "PermissionRequest", "session_id": sys.argv[1], "transcript_path": "/t6",
-                  "cwd": sys.argv[2], "tool_name": "Bash", "permission_suggestions": [],
-                  "tool_input": {"command": sys.argv[3], "description": "Print a number"}}))' "$SID6" "$SCRATCH6" "$cmd")"
+body = {"hook_event_name": "PermissionRequest", "session_id": sys.argv[1], "transcript_path": "/t6",
+        "cwd": sys.argv[2], "tool_name": "Bash", "permission_suggestions": [],
+        "tool_input": {"command": sys.argv[3], "description": "Print a number"}}
+if sys.argv[4:]:
+    body.update(agent_id=sys.argv[4], agent_type="Explore")
+print(json.dumps(body))' "$SID6" "$SCRATCH6" "$@")"
+}
+seen_count() { grep -c 'tg ask seen' "$D/bridge.log"; }
+raise_ask() {   # <n> [dialog line]: draws a dialog for print(n), sends its PermissionRequest, waits for the post
+                # and for a probe to see the dialog, and sets AMID and ABTN0..ABTN3
+  local cmd before seen
+  cmd="$(ask_cmd "$1")"; before="$(Q ask-post $T6)"; seen="$(seen_count)"
+  printf '%s\n' "$cmd" ${2:+"$2"} > "$DIALOG6"
+  permission "$cmd"
   wait_until "[ -n \"\$(Q ask-post $T6)\" -a \"\$(Q ask-post $T6)\" != \"$before\" ]" 200 || return 1
+  wait_until "[ \"\$(seen_count)\" -gt $seen ]" 200 || return 1
   read -r AMID ABTN0 ABTN1 ABTN2 ABTN3 <<< "$(Q ask-post $T6)"
 }
+terminal_key() {   # answers the dialog on screen in the pane, as the owner at the terminal would
+  tmux send-keys -t "$PANE6" 1
+  wait_until "[ ! -e \"$DIALOG6\" ]" 50
+}
+after_quiet() { sleep 2; }   # answer.py refuses for 2 s after its last key to the pane
 press() {   # <update id> <message id> <callback_data>
   printf '[{"update_id":%s,"callback_query":{"id":"cb%s","from":{"id":263847120,"username":"owner"},"message":{"message_id":%s,"chat":{"id":-1001234567890}},"data":"%s"}}]\n' \
     "$1" "$1" "$2" "$3" > "$T/updates.json"
@@ -491,6 +511,7 @@ ck "and sends no second key" [ "$(cat "$KEYS6")" = 1 ]
 
 : > "$KEYS6"
 ck "a second permission posts its message" raise_ask 4202
+after_quiet
 MOUT="$(mac_answer no "$(ask_cmd 4202)")"
 ck "a Mac answer prints the pinned line" [ "$MOUT" = '{"ok": true, "option": 4, "cleared": true}' ]
 ck "the Mac answer edits the message to Answered on Mac: Deny" \
@@ -498,38 +519,68 @@ ck "the Mac answer edits the message to Answered on Mac: Deny" \
 
 : > "$KEYS6"
 ck "a third permission posts its message" raise_ask 4203
+after_quiet
 LOCK6="$H/.config/vibe-jump/locks/pane-${PANE6#%}.lock"
-mkdir -p "${LOCK6%/*}"
+BUSY='{"ok": false, "dialog": true, "error": "Another answer just ran, so nothing was sent."}'
 exec 8>>"$LOCK6"; flock 8
-mac_answer yes "$(ask_cmd 4203)" > "$T/race.out" 8>&- &
-MACPID=$!
+ck "a Mac answer while another answer holds the pane's lock refuses at once" [ "$(mac_answer yes "$(ask_cmd 4203)")" = "$BUSY" ]
 press 5003 "$AMID" "$ABTN1"
-ck "the race's press reaches answer.py" wait_for "grep -q 'tg ask press ask=3 answer=yes' $D/bridge.log"
-sleep 1
+ck "so does a Telegram press" wait_for "grep -q 'tg ask answer ask=3 answer=yes outcome=refused' $D/bridge.log"
 exec 8>&-
-wait $MACPID
-ck "the race's Telegram answer finishes" wait_for "grep -q 'tg ask answer ask=3 answer=yes' $D/bridge.log"
-sleep 1
-ck "a Telegram press and a --by mac answer racing send exactly one key" [ "$(cat "$KEYS6")" = 1 ]
-if [ "$(cat "$T/race.out")" = '{"ok": true, "option": 1, "cleared": true}' ]; then
-  RACE_WINNER=mac
-  ck "the losing Telegram press found the dialog gone" grep -q 'tg ask answer ask=3 answer=yes outcome=refused' "$D/bridge.log"
-else
-  RACE_WINNER=telegram
-  if grep -qF '"dialog": false' "$T/race.out"; then P "the losing Mac answer found the dialog gone"
-  else F "the losing Mac answer found the dialog gone" "$(cat "$T/race.out")"; fi
-fi
-ck "the race's message names the winner ($RACE_WINNER), once" \
-  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4203)" $RACE_WINNER:yes) ]"
-ck "the race's press is answered" wait_for "has \"\$(Q answered)\" cb5003"
+ck "and the refused press is answered" wait_for "has \"\$(Q answered)\" cb5003"
+ck "the refused press gets fresh buttons" wait_for "[ -n \"\$(Q ask-keys $AMID)\" ]"
+ck "neither sent a key" [ ! -s "$KEYS6" ]
+read -r ABTN0 ABTN1 ABTN2 ABTN3 <<< "$(Q ask-keys $AMID)"
+press 5004 "$AMID" "$ABTN1"
+ck "a press once the lock is free sends the key" wait_for "[ \"\$(cat $KEYS6 2>/dev/null)\" = 1 ]"
+wait_until "[ ! -e \"$DIALOG6\" ]" 50
+printf '%s\n' "$(ask_cmd 9999)" > "$DIALOG6"
+ck "a Mac answer within 2 s of that key refuses, since it may be meant for the dialog the key answered" \
+  [ "$(mac_answer yes "$(ask_cmd 9999)")" = "$BUSY" ]
+ck "and the press's message names Telegram" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4203)" telegram:yes) ]"
+ck "the key went only to the dialog the press was for" [ "$(cat "$KEYS6")" = 1 ]
+terminal_key
 
 : > "$KEYS6"
 ck "a fourth permission posts its message" raise_ask 4204
-tmux send-keys -t "$PANE6" 1
+terminal_key
 hook "$PANE6" "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"$SID6\",\"transcript_path\":\"/t6\",\"cwd\":\"$SCRATCH6\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"x\"},\"tool_response\":{}}"
 ck "a dialog answered in the terminal ends Answered in the terminal" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4204)" terminal) ]"
-ck "no request text reaches the bridge log" [ -z "$(grep -F 'print(420' "$D/bridge.log")" ]
+
+: > "$KEYS6"
+ck "a fifth permission posts its message once a probe sees its dialog" raise_ask 4205 "first of two"
+terminal_key
+printf '%s\n%s\n' "$(ask_cmd 4205)" "second of two" > "$DIALOG6"
+ck "a second dialog for the same command is drawn before its request reaches the bridge" \
+  wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'second of two'"
+after_quiet
+press 5005 "$AMID" "$ABTN1"
+ck "a press for the first dialog finds it gone" \
+  wait_for "grep -q 'tg ask answer ask=5 answer=yes outcome=refused' $D/bridge.log"
+ck "and sends no key to the second dialog" [ "$(cat "$KEYS6")" = 1 ]
+ck "the first dialog's ask ends Answered in the terminal" \
+  wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4205)" terminal) ]"
+OTHER='{"ok": false, "dialog": true, "error": "Claude'"'"'s prompt is for another request, so nothing was sent."}'
+ck "a Mac answer for a command that only starts the dialog's command sends nothing" \
+  [ "$(mac_answer yes 'python3 -c')" = "$OTHER" ]
+ck "nor does one whose command runs into the dialog's next line" \
+  [ "$(mac_answer yes "$(ask_cmd 4205) second")" = "$OTHER" ]
+ck "and the second dialog got no key" [ "$(cat "$KEYS6")" = 1 ]
+terminal_key
+
+: > "$KEYS6"
+ck "a sixth permission posts its message" raise_ask 4206
+POSTS6="$(Q ask-post $T6)"; N_LINE="$(thread_sends $T6)"
+permission 'ls -la' a6
+hook "$PANE6" "{\"hook_event_name\":\"Notification\",\"session_id\":\"$SID6\",\"transcript_path\":\"/t6\",\"cwd\":\"$SCRATCH6\",\"notification_type\":\"permission_prompt\",\"message\":\"Claude needs your permission to use Bash\"}"
+ck "a subagent's permission posts its waiting line" wait_for "[ \"\$(thread_sends $T6)\" -gt $N_LINE ]"
+ck "and no second ask" [ "$(Q ask-post $T6)" = "$POSTS6" ]
+ck "and leaves the main ask open" [ -z "$(Q ask-final $AMID)" ]
+press 5006 "$AMID" "$ABTN1"
+ck "a press still answers the main ask" wait_for "[ \"\$(cat $KEYS6 2>/dev/null)\" = 1 ]"
+ck "no request text reaches the bridge log" [ -z "$(grep -F -e 'print(420' -e 'of two' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-ask'
 
 kill $BR $SRV 2>/dev/null

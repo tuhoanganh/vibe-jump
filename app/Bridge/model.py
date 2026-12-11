@@ -625,19 +625,23 @@ class PaneAnswer(enum.Enum):
 
 @dataclass(frozen=True)
 class AnswerJob:
-    """Run answer.py for a Telegram press. callback_id is answered once its outcome is known."""
+    """Run answer.py for a Telegram press, keyed only to the dialog whose screen id the ask recorded.
+    callback_id is answered once its outcome is known. Hands skips a job still queued at deadline."""
     ask: int
     pane: PaneId
     answer: PaneAnswer
     expect: str
+    screen: str
     callback_id: str
+    deadline: float
 
 
 @dataclass(frozen=True)
 class ProbeJob:
-    """Ask answer.py whether the ask's pane still shows a permission dialog."""
+    """Ask answer.py whether the ask's pane shows a permission dialog, and its screen id if it shows expect."""
     ask: int
     pane: PaneId
+    expect: str
 
 
 HandsJob = Union[AnswerJob, ProbeJob]
@@ -650,22 +654,31 @@ class AnswerSent:
 
 @dataclass(frozen=True)
 class AnswerRefused:
-    """No key was sent. dialog says whether the pane still shows a permission dialog."""
+    """No key was sent. dialog says whether the pane still shows the ask's dialog."""
     dialog: bool
     error: str
 
 
 @dataclass(frozen=True)
+class AnswerUnknown:
+    """answer.py did not report, so a key may have been sent."""
+
+
+AnswerOutcome = Union[AnswerSent, AnswerRefused, AnswerUnknown]
+
+
+@dataclass(frozen=True)
 class AnswerDone:
     job: AnswerJob
-    outcome: AnswerSent | AnswerRefused
+    outcome: AnswerOutcome
 
 
 @dataclass(frozen=True)
 class ProbeDone:
-    """present is None when the probe could not run."""
+    """present is None when the probe could not run. screen is the dialog's id when it shows the ask's request."""
     job: ProbeJob
     present: bool | None
+    screen: str | None = None
 
 
 @dataclass(frozen=True)

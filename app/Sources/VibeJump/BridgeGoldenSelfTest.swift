@@ -43,8 +43,10 @@ extension SelfTest {
     /// the pane-route buttons and their answer.py words, the Auto Mode confirm step, and each ending's text.
     private static func writeAsksGolden(to outDir: URL) async {
         let writeLines = (1...80).map { "line \($0) of the generated file" }.joined(separator: "\n")
+        let longCommand = (1...40).map { "echo step-\($0)" }.joined(separator: " &&\n  ")
         let inputs: [(name: String, input: [String: Any])] = [
             ("Bash", ["command": "python3 -c 'print(4201)'", "description": "Print the number 4201"]),
+            ("Bash", ["command": longCommand, "description": "Run forty steps"]),
             ("Bash", ["command": "grep -n '<b>' a.html && echo \"x > y\" | tee   out.txt\n\tdone"]),
             ("Bash", ["command": "ls -la ~/Tải xuống", "description": "  Liệt kê thư mục Tải xuống  "]),
             ("Edit", ["file_path": "/home/juniper/proj/app.py", "old_string": "a = 1\nb = <2>", "new_string": "a = 1\nb = 3 & 4"]),
