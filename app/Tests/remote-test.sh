@@ -218,6 +218,13 @@ assert "1 answer.py installed 0600" [ "$(fmode $A)" = 600 ]
 assert "1 answer.py compiles" "$PY" -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$A"
 assert "1 answer.py refuses a bad pane before reading stdin" [ "$(print -r -- x | "$PY" -I "$A" '%3;id' yes | "$PY" -I -c 'import json,sys; print(json.load(sys.stdin)["ok"])')" = False ]
 assert "1 answer.py --check with no tmux pane reports no dialog" [ "$(print -r -- 'ls' | PATH="$T/bin:$T/pybin:$PATH" TMUX_TMPDIR="$T/tmuxtmp" "$PY" -I "$A" %999 --check)" = '{"dialog": false, "screen": null}' ]
+captures() {   # <answer.py>: replays the real Claude 2.1.345 captures, printing only the ones that fail
+  local out
+  out="$("$PY" -I "$ROOT/app/Tests/answer-fixtures.py" "$1" "$ROOT/app/Tests/fixtures/claude-2.1.345")" && return 0
+  print -r -- "$out" | grep -v '^ok '
+  return 1
+}
+assert "1 answer.py reads every real Claude 2.1.345 capture: probe, cursor, ticks, typed text, review" captures "$A"
 assert "1 15 bridge groups, all exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 bp=$(fx bcmd $S PermissionRequest)
 assert "1 PermissionRequest bridge group times out at 5" [ "$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["timeout"])' "$bp")" = 5 ]

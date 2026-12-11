@@ -1,0 +1,60 @@
+  trip?", header "City", multiSelect false, options Hanoi, Hue, Saigon (each description equal to
+  its label). After I answer, reply with one line: PICKED: <the answers exactly as you received
+  them>. Do nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Which city for the trip? → Da Lat
+
+● PICKED: "Which city for the trip?"="Da Lat"
+
+✻ Worked for 4s · done 10:55 PM
+
+❯ Call AskUserQuestion exactly once with one question: question "Which snacks to pack?", header
+  "Snacks", multiSelect true, options Banh mi, Pho, Che, Xoi (each description equal to its label).
+  After I answer, reply with one line: PICKED: <the answers exactly as you received them>. Do
+  nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which snacks to pack? (Banh mi / Pho / Che / Xoi)
+
+❯ Call AskUserQuestion exactly once with 3 questions: (1) question "Pick a color?", header "Color",
+  multiSelect false, options Red, Blue; (2) question "Pick letters?", header "Letters",
+  multiSelect true, options A, B, C; (3) question "Type a word?", header "Word", multiSelect false,
+  options Foo, Bar. Each option description equals its label. After I answer, reply with one line:
+  PICKED: <the answers exactly as you received them>. Do nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Pick a color? → Red
+     · Pick letters? → A, C
+     · Type a word? → Quux
+
+● PICKED: "Pick a color?"="Red", "Pick letters?"="A, C", "Type a word?"="Quux"
+
+✻ Brewed for 4s · done 10:57 PM
+
+❯ Call AskUserQuestion exactly once with 3 questions: (1) question "Which of these fairly long
+  travel itinerary descriptions should we pick for the upcoming northern Vietnam trip next
+  spring?", header "Itinerary", multiSelect false, options "Ha Long Bay overnight cruise with
+  kayaking and cave visits included", "Sapa trekking through rice terraces with a homestay in a
+  local village"; (2) question "Pick letters?", header "Letters", multiSelect true, options A, B,
+  C; (3) question "Type a word?", header "Word", multiSelect false, options Foo, Bar. Use a long
+  one-sentence description for each option of question 1, and descriptions equal to labels
+  elsewhere. After I answer, reply with one line: PICKED: <the answers exactly as you received
+  them>. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Itinerary ✔   Letters ✔   Word ✔   Submit
+
+  Itinerary:  Sapa trekking through rice terraces with a homestay in a local village
+  Letters:    B, "A rather long free text answer that keeps going so that it has to wrap across
+              more than one line in this narrow one hundred column pane, to see how the row draws
+              it"
+  Word:       Foo
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
