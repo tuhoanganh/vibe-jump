@@ -1,0 +1,60 @@
+
+
+● Answered Claude's questions:
+  ⎿  · Which of these fairly long travel itinerary descriptions should we pick for the upcoming northern Vietnam trip next spring? → Sapa trekking through rice terraces with a homestay in a local village
+     · Pick letters? → B, "A rather long free text answer that keeps going so that it has to wrap across more than one line in this narrow one hundred column pane, to see how the row draws it"
+     · Type a word? → Foo
+
+● PICKED: "Which of these fairly long travel itinerary descriptions should we pick for the upcoming northern Vietnam trip next spring?"="Sapa trekking through rice terraces with a homestay in a local village", "Pick letters?"="B, "A rather
+  long free text answer that keeps going so that it has to wrap across more than one line in this narrow one hundred column pane, to see how the row draws it"", "Type a word?"="Foo"
+
+✻ Crunched for 5s · done 10:58 PM
+
+❯ Call AskUserQuestion exactly once with 2 questions: (1) question "Where to stop?", header "Stop", multiSelect false, options Hue, Hoi An; (2) question "Which seasonings?", header "Season", multiSelect true, options "Salt, pepper", "Fish
+  sauce", "Chili". Option descriptions equal their labels. After I answer, reply with one line: PICKED: <the answers exactly as you received them>. Do nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Where to stop? → Hue, then Hoi An
+     · Which seasonings? → "Salt, pepper", Chili, "lime, mint"
+
+● PICKED: "Where to stop?"="Hue, then Hoi An", "Which seasonings?"=""Salt, pepper", Chili, "lime, mint""
+
+✻ Worked for 3s · done 10:59 PM
+
+❯ Call AskUserQuestion exactly once with 2 questions: (1) question "Pick one?", header "One", multiSelect false, options X, Y; (2) question "Pick some?", header "Some", multiSelect true, options P, Q. Option descriptions equal their
+  labels. After I answer, reply with one line: PICKED: <the answers exactly as you received them>. Do nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Pick one? → X
+     · Pick some? → P, "say \"hi\", ok"
+
+● PICKED: "Pick one?"="X", "Pick some?"="P, "say \"hi\", ok""
+
+✻ Crunched for 3s · done 11:00 PM
+
+❯ Call AskUserQuestion exactly once with 2 questions: (1) question "Pick one?", header "One", multiSelect false, options X, Y; (2) question "Pick some?", header "Some", multiSelect true, options P, Q. Option descriptions equal their
+  labels. After I answer, reply with one line: PICKED: <the answers exactly as you received them>. Do nothing else.
+
+● Answered Claude's questions:
+  ⎿  · Pick one? → X
+     · Pick some? → P, "say \"hi\" \\ back"
+
+● PICKED: "Pick one?"="X", "Pick some?"="P, "say \"hi\" \\ back""
+
+✻ Cooked for 3s · done 11:01 PM
+
+❯ Call AskUserQuestion exactly once with 2 questions: (1) question "Pick one?", header "One", multiSelect false, options X, Y; (2) question "Pick some?", header "Some", multiSelect true, options P, Q. Option descriptions equal their
+  labels. After I answer, reply with one line: PICKED: <the answers exactly as you received them>. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  One ✔   Some ✔   Submit
+
+  One:   a "q", b
+  Some:  back\slash
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+

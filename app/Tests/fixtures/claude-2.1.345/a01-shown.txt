@@ -1,0 +1,60 @@
+
+ ▐▛███▛█   Claude Code v2.1.345
+▝▜██████▀  Sonnet 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/vjq-measure.SHUOWC
+
+
+❯ Call the AskUserQuestion tool exactly once with one question: question "Which city for the trip?", header "City", multiSelect false, options Hanoi, Hue, Saigon (each description equal to its label). After I answer, reply with one line:
+  PICKED: <the answers exactly as you received them>. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · City
+
+  Which city for the trip?
+  ❯ 1. Hanoi
+       Hanoi
+    2. Hue
+       Hue
+    3. Saigon
+       Saigon
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

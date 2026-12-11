@@ -376,6 +376,8 @@ class Ask:
 @dataclass(frozen=True)
 class PressReply:
     text: str
+    # The ask a press was refused for because no probe has bound its dialog's screen id yet.
+    unbound: int | None = None
 
 
 @dataclass(frozen=True)
@@ -501,7 +503,7 @@ class Asks:
             part.grant = self._grant(ANSWER_BUTTONS)
             return PressReply("")
         if ask.screen is None:
-            return PressReply(NOT_SEEN)
+            return PressReply(NOT_SEEN, unbound=ask.id)
         self.spent.add(token)
         ask.state = Answering(answer)
         return PressRun(ask.id, ask.pane, answer, ask.expect, ask.screen)
@@ -549,7 +551,7 @@ class Asks:
         """Records a question's choice. The last one runs the key script, so it needs the dialog's screen id."""
         last = all(other.choice is not None for other in ask.parts if other is not part)
         if last and ask.screen is None:
-            return PressReply(NOT_SEEN)
+            return PressReply(NOT_SEEN, unbound=ask.id)
         self.spent.add(part.grant.token)
         part.grant = None
         part.choice = choice

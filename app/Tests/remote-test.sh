@@ -208,16 +208,23 @@ backups() { local -a b; b=( $1/.claude/settings.json.vibejump-*.bak(N) ); REPLY=
 # 1. fresh HOME
 newhome; h=$REPLY
 run_setup $h
-assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=26 tmux=" "hooks=changed" "statusline=changed"
+assert "1 fresh install reports hooks=changed" has "$OUT" "VJ_SETUP_OK version=27 tmux=" "hooks=changed" "statusline=changed"
 S="$h/.claude/settings.json"
 assert "1 settings.json is 0600" [ "$(fmode $S)" = 600 ]
 assert "1 15 of our groups, all exact" [ "$(fx stats $S)" = "ours=15 current=15 exact=15 foreign=0" ]
-assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 26 ]
+assert "1 version file written" [ "$(<$h/.config/vibe-jump/version)" = 27 ]
 A="$h/.config/vibe-jump/answer.py"
 assert "1 answer.py installed 0600" [ "$(fmode $A)" = 600 ]
 assert "1 answer.py compiles" "$PY" -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$A"
 assert "1 answer.py refuses a bad pane before reading stdin" [ "$(print -r -- x | "$PY" -I "$A" '%3;id' yes | "$PY" -I -c 'import json,sys; print(json.load(sys.stdin)["ok"])')" = False ]
 assert "1 answer.py --check with no tmux pane reports no dialog" [ "$(print -r -- 'ls' | PATH="$T/bin:$T/pybin:$PATH" TMUX_TMPDIR="$T/tmuxtmp" "$PY" -I "$A" %999 --check)" = '{"dialog": false, "screen": null}' ]
+captures() {   # <answer.py>: replays the real Claude 2.1.345 captures, printing only the ones that fail
+  local out
+  out="$("$PY" -I "$ROOT/app/Tests/answer-fixtures.py" "$1" "$ROOT/app/Tests/fixtures/claude-2.1.345")" && return 0
+  print -r -- "$out" | grep -v '^ok '
+  return 1
+}
+assert "1 answer.py reads every real Claude 2.1.345 capture: probe, cursor, ticks, typed text, review" captures "$A"
 assert "1 15 bridge groups, all exact" [ "$(fx bstats $S)" = "bridge=15 current=15 exact=15" ]
 bp=$(fx bcmd $S PermissionRequest)
 assert "1 PermissionRequest bridge group times out at 5" [ "$("$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1])["hooks"][0]["timeout"])' "$bp")" = 5 ]
@@ -315,7 +322,7 @@ assert "8 statusline files removed" [ ! -e $h/.config/vibe-jump/statusline.sh -a
 assert "8 hook.curlrc removed" [ ! -e $h/.config/vibe-jump/hook.curlrc ]
 assert "8 .bashrc untouched" [ "$(sha $h/.bashrc)" = "$rc_sum" ]
 assert "8 .tmux.conf untouched" [ "$(sha $h/.tmux.conf)" = "$tm_sum" ]
-assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 26 ]
+assert "8 version file kept" [ "$(<$h/.config/vibe-jump/version)" = 27 ]
 assert "8 no hooks left" [ "$("$PY" -I -c 'import json,sys; print(json.load(open(sys.argv[1])))' $S)" = "{}" ]
 assert "8 no bridge groups left" [ "$(fx bstats $S)" = "bridge=0 current=0 exact=0" ]
 run_setup $h --uninstall-hooks
@@ -326,7 +333,7 @@ newhome; h=$REPLY
 mkdir -p $T/nopy
 for tool in awk grep cat cp tail mkdir rm tr cut; do ln -sf "$(command -v $tool)" $T/nopy/$tool; done
 OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP" 2>&1)"; RC=$?
-assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=26 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
+assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=27 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
 # 10. tunnel VM-side command
@@ -573,7 +580,7 @@ assert "19b an unsafe session_id writes nothing outside meta/" [ ! -e $d/bridge/
 # 20. a failing statusline step does not fail setup
 newhome; h=$REPLY; mkdir -p $h/.config/vibe-jump/statusline.next
 run_setup $h
-assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=26" "hooks=changed" "statusline=failed-"
+assert "20 setup still prints VJ_SETUP_OK" has "$OUT" "VJ_SETUP_OK version=27" "hooks=changed" "statusline=failed-"
 assert "20 and exits 0" [ $RC -eq 0 ]
 assert "20 reason is one token" [ "$(print -r -- "$OUT" | wc -l | tr -d ' ')" = 1 ]
 
@@ -648,7 +655,7 @@ VJ_BRIDGE_CHAT_ID=-1001234567890
 VJ_BRIDGE_ALLOW=263847120"
 run_setup $h
 unset BRIDGE_ENV_TEXT
-assert "26 setup reports bridge=systemd" has "$OUT" "VJ_SETUP_OK version=26" "bridge=systemd"
+assert "26 setup reports bridge=systemd" has "$OUT" "VJ_SETUP_OK version=27" "bridge=systemd"
 assert "26 bridge dir is 0700" [ "$(fmode $d/bridge)" = 700 ]
 assert "26 bridge.env is 0600" [ "$(fmode $d/bridge/bridge.env)" = 600 ]
 assert "26 pyz is 0600" [ "$(fmode $d/bridge/vj-bridge.pyz)" = 600 ]
@@ -681,7 +688,7 @@ VJ_BRIDGE_CHAT_ID=-1001234567890
 VJ_BRIDGE_ALLOW=263847120"
 run_setup $h
 unset BRIDGE_ENV_TEXT
-assert "28 setup installs the bridge" has "$OUT" "VJ_SETUP_OK version=26" "bridge=systemd"
+assert "28 setup installs the bridge" has "$OUT" "VJ_SETUP_OK version=27" "bridge=systemd"
 assert "28 setup leaves 15 panel and 15 bridge groups" eval '[[ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" && "$(fx bstats $h/.claude/settings.json)" = "bridge=15 current=15 exact=15" ]]'
 : > $T/systemctl.log; : > $T/loginctl.log
 run_setup $h --uninstall-bridge
@@ -691,7 +698,7 @@ assert "28 unit file removed" [ ! -e $u ]
 assert "28 logged disable --now and disable-linger" eval 'grep -qF "disable --now vj-bridge.service" $T/systemctl.log && grep -qF "disable-linger" $T/loginctl.log'
 assert "28 panel hooks stay exact" [ "$(fx stats $h/.claude/settings.json)" = "ours=15 current=15 exact=15 foreign=0" ]
 assert "28 bridge hooks gone" [ "$(fx bstats $h/.claude/settings.json)" = "bridge=0 current=0 exact=0" ]
-assert "28 statusLine wrapper and version stay" eval '[[ -f $d/statusline.sh && -f $d/statusline.py && "$(<$d/version)" = 26 ]]'
+assert "28 statusLine wrapper and version stay" eval '[[ -f $d/statusline.sh && -f $d/statusline.py && "$(<$d/version)" = 27 ]]'
 run_setup $h --uninstall-bridge
 assert "28 a second run is absent and unchanged" [ "$OUT" = "VJ_BRIDGE_UNINSTALL_OK service=absent hooks=unchanged" -a $RC -eq 0 ]
 

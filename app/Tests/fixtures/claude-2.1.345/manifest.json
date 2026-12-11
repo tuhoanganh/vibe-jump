@@ -1,0 +1,79 @@
+{
+  "measured": "Claude Code 2.1.345, tmux 3.4, juniper VM, 2026-12-11, `capture-pane -p` (and -e for the .ansi.txt copies) after each key, hooks disabled. 240x60 except f* at 100x60.",
+  "sets": {
+    "city": [{"question": "Which city for the trip?", "header": "City", "multiSelect": false, "options": ["Hanoi", "Hue", "Saigon"]}],
+    "snacks": [{"question": "Which snacks to pack?", "header": "Snacks", "multiSelect": true, "options": ["Banh mi", "Pho", "Che", "Xoi"]}],
+    "color3": [
+      {"question": "Pick a color?", "header": "Color", "multiSelect": false, "options": ["Red", "Blue"]},
+      {"question": "Pick letters?", "header": "Letters", "multiSelect": true, "options": ["A", "B", "C"]},
+      {"question": "Type a word?", "header": "Word", "multiSelect": false, "options": ["Foo", "Bar"]}
+    ],
+    "trip3": [
+      {"question": "Which of these fairly long travel itinerary descriptions should we pick for the upcoming northern Vietnam trip next spring?", "header": "Itinerary", "multiSelect": false,
+       "options": ["Ha Long Bay overnight cruise with kayaking and cave visits included", "Sapa trekking through rice terraces with a homestay in a local village"]},
+      {"question": "Pick letters?", "header": "Letters", "multiSelect": true, "options": ["A", "B", "C"]},
+      {"question": "Type a word?", "header": "Word", "multiSelect": false, "options": ["Foo", "Bar"]}
+    ],
+    "stop2": [
+      {"question": "Where to stop?", "header": "Stop", "multiSelect": false, "options": ["Hue", "Hoi An"]},
+      {"question": "Which seasonings?", "header": "Season", "multiSelect": true, "options": ["Salt, pepper", "Fish sauce", "Chili"]}
+    ],
+    "two": [
+      {"question": "Pick one?", "header": "One", "multiSelect": false, "options": ["X", "Y"]},
+      {"question": "Pick some?", "header": "Some", "multiSelect": true, "options": ["P", "Q"]}
+    ]
+  },
+  "screens": {
+    "a01-shown": {"set": "city", "question": 0, "cursor": 1, "ticked": [], "untouched": true},
+    "a02-down": {"set": "city", "question": 0, "cursor": 2, "ticked": [], "untouched": true},
+    "a04-down-free": {"set": "city", "question": 0, "cursor": 4, "ticked": [], "untouched": true},
+    "a05-down-past": {"set": "city", "question": 0, "cursor": 4, "ticked": [], "untouched": true},
+    "a07-up": {"set": "city", "question": 0, "cursor": 2, "ticked": [], "untouched": true},
+    "a09-after": {"set": "city", "none": true},
+    "b01-shown": {"set": "snacks", "question": 0, "cursor": 1, "ticked": [], "untouched": true},
+    "b02-enter1": {"set": "snacks", "question": 0, "cursor": 1, "ticked": [1], "untouched": false},
+    "b06-enter-che-off": {"set": "snacks", "question": 0, "cursor": 3, "ticked": [1], "untouched": false},
+    "b09-down-free": {"set": "snacks", "question": 0, "cursor": 5, "ticked": [1, 3], "untouched": false},
+    "b10-down-submit": {"set": "snacks", "question": 0, "cursor": "Submit", "ticked": [1, 3], "untouched": false},
+    "b13-after": {"set": "snacks", "none": true},
+    "c01-shown": {"set": "color3", "question": 0, "cursor": 1, "ticked": [], "untouched": true},
+    "c02-enter-red": {"set": "color3", "question": 1, "cursor": 1, "ticked": [], "untouched": false},
+    "c06-enter-c": {"set": "color3", "question": 1, "cursor": 3, "ticked": [1, 3], "untouched": false},
+    "c08-next": {"set": "color3", "question": 1, "cursor": "Next", "ticked": [1, 3], "untouched": false},
+    "c09-enter-next": {"set": "color3", "question": 2, "cursor": 1, "ticked": [], "untouched": false},
+    "c12-pasted": {"set": "color3", "question": 2, "cursor": 3, "ticked": [], "typed": "Quux", "untouched": false},
+    "c13-review": {"set": "color3", "review": [["Red"], ["A", "C"], ["Quux"]], "cursor": 1},
+    "c15-after": {"set": "color3", "none": true},
+    "d07-esc": {"set": "snacks", "none": true},
+    "d17-pasted": {"set": "snacks", "question": 0, "cursor": 5, "ticked": [1, 5], "typed": "Banh cuon", "untouched": false},
+    "d18-enter-free": {"set": "snacks", "question": 0, "cursor": "Submit", "ticked": [1, 5], "typed": "Banh cuon", "untouched": false},
+    "d20-after": {"set": "snacks", "none": true},
+    "e05-enter-empty": {"set": "city", "question": 0, "cursor": 4, "ticked": [], "untouched": true},
+    "e10-pasted": {"set": "city", "question": 0, "cursor": 4, "ticked": [], "typed": "Da Lat", "untouched": false},
+    "e12-after": {"set": "city", "none": true},
+    "e26-enter-empty-multi": {"set": "snacks", "question": 0, "cursor": "Submit", "ticked": [], "untouched": true},
+    "e29-after": {"set": "snacks", "review": null, "cursor": 1},
+    "e30-down-cancel": {"set": "snacks", "review": null, "cursor": 2},
+    "e32-after": {"set": "snacks", "none": true},
+    "f01-shown": {"set": "trip3", "question": 0, "cursor": 1, "ticked": [], "untouched": true},
+    "f02-down": {"set": "trip3", "question": 0, "cursor": 2, "ticked": [], "untouched": true},
+    "f05-enter-b": {"set": "trip3", "question": 1, "cursor": 2, "ticked": [2], "untouched": false},
+    "f08-pasted": {"set": "trip3", "question": 1, "cursor": 4, "ticked": [2, 4], "untouched": false,
+                   "typed": "A rather long free text answer that keeps going so that it has to wrap across more than one line in this narrow one hundred column pane, to see how the row draws it"},
+    "f09-next": {"set": "trip3", "question": 1, "cursor": "Next", "ticked": [2, 4], "untouched": false,
+                 "typed": "A rather long free text answer that keeps going so that it has to wrap across more than one line in this narrow one hundred column pane, to see how the row draws it"},
+    "f11-review": {"set": "trip3", "cursor": 1,
+                   "review": [["Sapa trekking through rice terraces with a homestay in a local village"],
+                              ["B", "A rather long free text answer that keeps going so that it has to wrap across more than one line in this narrow one hundred column pane, to see how the row draws it"],
+                              ["Foo"]]},
+    "f13-after": {"set": "trip3", "none": true},
+    "g04-pasted": {"set": "stop2", "question": 0, "cursor": 3, "ticked": [], "typed": "Hue, then Hoi An", "untouched": false},
+    "g11-pasted": {"set": "stop2", "question": 1, "cursor": 4, "ticked": [1, 3, 4], "typed": "lime, mint", "untouched": false},
+    "g13-review": {"set": "stop2", "review": [["Hue, then Hoi An"], ["Salt, pepper", "Chili", "lime, mint"]], "cursor": 1},
+    "h08-review": {"set": "two", "review": [["X"], ["P", "say \"hi\", ok"]], "cursor": 1},
+    "i08-review": {"set": "two", "review": [["X"], ["P", "say \"hi\" \\ back"]], "cursor": 1},
+    "j04-pasted": {"set": "two", "question": 0, "cursor": 3, "ticked": [], "typed": "a \"q\", b", "untouched": false},
+    "j10-review": {"set": "two", "review": [["a \"q\", b"], ["back\\slash"]], "cursor": 1},
+    "k01-shown": {"set": "city", "permission": "touch /tmp/vjq-measure.SHUOWC/made-by-bash.txt"}
+  }
+}

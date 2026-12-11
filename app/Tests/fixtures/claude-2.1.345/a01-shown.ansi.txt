@@ -1,0 +1,60 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.345[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mSonnet 5.5 · Claude API[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/vjq-measure.SHUOWC[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mCall the AskUserQuestion tool exactly once with one question: question "Which city for the trip?", header "City", multiSelect false, options Hanoi, Hue, Saigon (each description equal to its label). After I answer, reply with one line: [39m
+  [38;5;231mPICKED: <the answers exactly as you received them>. Do nothing else.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mCity
+
+  Which city for the trip?
+  [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mHanoi[39m
+       [38;5;246mHanoi[39m
+    [38;5;246m2.[39m Hue
+       [38;5;246mHue[39m
+    [38;5;246m3.[39m Saigon
+       [38;5;246mSaigon[39m
+    [38;5;246m4. Type something else[39m
+
+  [38;5;246m↑/↓ to navigate · enter to select · esc to cancel[39m
