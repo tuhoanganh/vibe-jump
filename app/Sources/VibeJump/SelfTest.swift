@@ -193,6 +193,16 @@ extension SelfTest {
             check("the import decodes \(label) into one host with its options and connect",
                   result.hosts == [expected] && result.skipped == 0, "\(result.hosts) skipped \(result.skipped)")
         }
+        check("a String preference passes through the snapshot reader",
+              SystemVibeIslandSource.preferenceText(fixture) == fixture)
+        for (label, bytes) in [("raw JSON bytes", Data(fixture.utf8)), ("base64 text bytes", Data(encoded.utf8))] {
+            let result = VibeIslandImport.hosts(pref: SystemVibeIslandSource.preferenceText(bytes), tunnelTargets: [])
+            check("a CFData preference of \(label) imports one host",
+                  result.hosts == [expected] && result.skipped == 0, "\(result.hosts) skipped \(result.skipped)")
+        }
+        check("a CFData preference that is not UTF-8 is ignored",
+              SystemVibeIslandSource.preferenceText(Data([0xFF, 0xFE])) == nil
+                  && SystemVibeIslandSource.preferenceText(nil) == nil)
 
         let skipped = VibeIslandImport.hosts(pref: json([record("juniper", "192.0.2.10", false),
                                                           record("bad user", "192.0.2.10", true),
@@ -230,9 +240,12 @@ extension SelfTest {
         let absent = RemoteHostStore(url: directory.appendingPathComponent("absent/remotes.json"))
         let source = CountingVibeIslandSource(preference: encoded, tunnelTargets: ["tunnel@203.0.113.5"])
         let log = directory.appendingPathComponent("import.log")
+        let previousLog = getenv("VIBE_JUMP_LOG").map { String(cString: $0) }
         setenv("VIBE_JUMP_LOG", log.path, 1)
+        defer {
+            if let previousLog { setenv("VIBE_JUMP_LOG", previousLog, 1) } else { unsetenv("VIBE_JUMP_LOG") }
+        }
         let imported = RemoteHosts.importIfNeeded(store: absent, source: source)
-        unsetenv("VIBE_JUMP_LOG")
         let logged = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         check("the launch import runs when remotes.json is absent",
               imported?.hosts.count == 2 && source.calls == 1 && absent.exists)

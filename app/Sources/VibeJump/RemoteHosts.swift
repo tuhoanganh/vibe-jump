@@ -194,8 +194,17 @@ protocol VibeIslandSource {
 }
 
 struct SystemVibeIslandSource: VibeIslandSource {
+    /// CFPreferences returns `sshRemoteHosts` as `__NSCFData`, not a string: Vibe Island writes raw
+    /// UTF-8 JSON bytes, or base64 text bytes. Convert here so `VibeIslandImport` stays a pure
+    /// String parser. The engine reads the same value through `plutil` and base64-decodes it.
+    static func preferenceText(_ value: Any?) -> String? {
+        if let text = value as? String { return text }
+        guard let data = value as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     func snapshot() -> VibeIslandSnapshot {
-        let preference = CFPreferencesCopyAppValue("sshRemoteHosts" as CFString, "app.vibeisland.macos" as CFString) as? String
+        let preference = Self.preferenceText(CFPreferencesCopyAppValue("sshRemoteHosts" as CFString, "app.vibeisland.macos" as CFString))
         let directory = NSString(string: "~/.vibe-island/ssh/tunnels").expandingTildeInPath
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
         let targets = names.filter { $0.hasSuffix(".json") }.compactMap { name -> String? in
