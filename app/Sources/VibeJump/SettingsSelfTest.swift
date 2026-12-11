@@ -147,7 +147,7 @@ extension SelfTest {
               "\(collisions)")
 
         let darkDefaults = SelfTestDefaults.make("settings.dark").defaults
-        for pane in [SettingsPane.general, .appearance, .sessions] {
+        for pane in [SettingsPane.general, .appearance, .sessions, .notifications, .shortcuts, .claudeCode, .about] {
             pane.store(in: darkDefaults)
             if let shot = await SettingsRender.shot(defaults: darkDefaults, settingsFile: settingsFile, dark: true, step: .milliseconds(60)) {
                 check("the \(pane.title) pane renders in dark mode", distinctColors(shot.content) >= 6)
