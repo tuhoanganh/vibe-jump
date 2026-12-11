@@ -165,7 +165,7 @@ struct SettingsView: View {
             Section {
                 HStack(spacing: Space.three) {
                     Spacer(minLength: 0)
-                    Text("Open panel").frame(width: SettingsMetrics.openPanelColumn, alignment: .leading)
+                    Text("Open panel").frame(width: SettingsMetrics.openPanelColumn, alignment: .center)
                     Text("Sound").frame(width: SettingsMetrics.soundColumn, alignment: .leading)
                 }
                 .font(TypeRole.secondary.font(scale: 1))
@@ -175,13 +175,15 @@ struct SettingsView: View {
                     LabeledContent(trigger.title) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.three) {
                             Toggle("Open panel", isOn: reactionBinding(trigger, \.opensPanel)).toggleStyle(.checkbox).labelsHidden()
-                                .frame(width: SettingsMetrics.openPanelColumn, alignment: .leading)
+                                .frame(width: SettingsMetrics.openPanelColumn, alignment: .center)
                             Picker("Sound", selection: soundBinding(trigger)) {
                                 Text("None").tag(SystemSound?.none)
                                 Divider()
                                 ForEach(SystemSound.all, id: \.self) { Text($0.name).tag(SystemSound?.some($0)) }
                             }
                             .labelsHidden()
+                            .frame(width: SettingsMetrics.soundColumn, alignment: .leading)
+                            .fixedSize()
                             .frame(width: SettingsMetrics.soundColumn, alignment: .leading)
                         }
                     }
@@ -466,10 +468,7 @@ struct SettingsView: View {
         switch eventLog.serverState {
         case .starting:
             LabeledContent("Hook server") {
-                HStack(spacing: Space.one) {
-                    ProgressView().controlSize(.small)
-                    StatusLine(.busy, "Starting…")
-                }
+                StatusLine(.busy, "Starting…")
             }
         case .listening(let port):
             LabeledContent("Hook server") { StatusLine(.ok, "127.0.0.1:\(port)") }

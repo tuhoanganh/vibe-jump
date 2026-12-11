@@ -205,9 +205,13 @@ struct StatusLine: View {
 
     var body: some View {
         HStack(spacing: Space.one) {
-            Image(systemName: status.symbol)
-                .font(.system(size: SettingsMetrics.statusSymbol, weight: .semibold))
-                .foregroundStyle(status.color)
+            if status == .busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: status.symbol)
+                    .font(.system(size: SettingsMetrics.statusSymbol, weight: .semibold))
+                    .foregroundStyle(status.color)
+            }
             Text(text)
                 .font(TypeRole.secondary.font(scale: 1))
                 .foregroundStyle(status.textColor)
