@@ -25,7 +25,7 @@ enum RouterUsageStatus: Equatable {
 
     var message: String {
         switch self {
-        case .notConfigured: "Not set up. Save an API key to show the plan limits for This Mac."
+        case .notConfigured: "Not set up. Save an API key to show the plan limits."
         case .checking: "Checking…"
         case .ok(let report): "Connected. \(Self.counts(report))"
         case .keyRejected: "OmniRoute rejected this key. Save a valid key."
