@@ -65,6 +65,12 @@ eval "host=\${$(($# - 1))}"; eval "cmd=\${$#}"
 printf '%s\n' "$*" >> "$VJ_T/ssh.log"
 case "$host" in
   down@*) echo "ssh: connect to host ${host#*@} port 22: Operation timed out" >&2; exit 255 ;;
+  auth@*) echo "${host}: Permission denied (publickey)." >&2; exit 255 ;;
+  hostkey@*) echo "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+Host key verification failed." >&2; exit 255 ;;
+  unreach@*) echo "ssh: connect to host ${host#*@} port 22: Connection refused" >&2; exit 255 ;;
   flaky@*) n=$(cat "$VJ_T/flaky.count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$VJ_T/flaky.count"
            [ "$n" -le 1 ] && { echo "ssh: connection reset by peer" >&2; exit 255; } ;;
 esac
@@ -552,6 +558,45 @@ mv $VM/.config/vibe-jump/answer.py $T/answer.py.kept
 answer "$BASH_DIALOG" yes "$CMD"
 check "answer on a host without answer.py asks to reconnect and sends no key" [ "$OUT" = '{"ok":false,"error":"VibeJump on that host is out of date. Reconnect it, then answer again."}' -a -z "$KEYS" -a $RC -eq 1 ]
 mv $T/answer.py.kept $VM/.config/vibe-jump/answer.py
+
+# --test-host and --setup: one fake ssh per verb, the result lines the app parses.
+SETUP_V="$(grep -m1 '^VJ_VERSION=' "${ENGINE:h}/remote-setup.sh" | cut -d= -f2)"
+test_host_run() { OUT="$(print -r -- "HOST=$1
+SSH_OPTIONS=$2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --test-host 2>&1)"; RC=$?; }
+setup_run() { OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --setup "$@" 2>&1)"; RC=$?; }
+HOSTS_BEFORE="$(<$T/home/.config/vibe-jump/hosts)"
+: > $T/ssh.log
+test_host_run user@192.0.2.10 ""
+check "test-host ok reads setup, tmux, python3, and no dropped options" [ "$OUT" = "VJ_TEST_OK setup=11 tmux=yes python3=yes dropped=0" -a $RC -eq 0 ]
+check "test-host uses ConnectTimeout=8 and no shared connection" grep -q -- "-o ConnectTimeout=8.*-o ControlMaster=no.*-o ControlPath=none.*user@192.0.2.10" $T/ssh.log
+check "test-host keeps StrictHostKeyChecking at ask" grep -q -- "-o StrictHostKeyChecking=ask" $T/ssh.log
+: > $T/ssh.log
+test_host_run user@192.0.2.10 "-p 2222 -o ProxyCommand=evil"
+check "test-host keeps a valid option and counts the dropped one" [ "$OUT" = "VJ_TEST_OK setup=11 tmux=yes python3=yes dropped=1" -a $RC -eq 0 ]
+check "test-host refuses ProxyCommand before ssh" [ -z "$(grep -F ProxyCommand $T/ssh.log)" ]
+check "test-host passes the kept port to ssh" grep -q -- "-p 2222" $T/ssh.log
+test_host_run auth@192.0.2.20 ""
+check "test-host reports auth" [ "$OUT" = "VJ_TEST_FAIL auth" -a $RC -eq 1 ]
+test_host_run hostkey@192.0.2.21 ""
+check "test-host reports hostkey" [ "$OUT" = "VJ_TEST_FAIL hostkey" -a $RC -eq 1 ]
+test_host_run unreach@192.0.2.22 ""
+check "test-host reports unreachable" [ "$OUT" = "VJ_TEST_FAIL unreachable" -a $RC -eq 1 ]
+test_host_run down@192.0.2.23 ""
+check "test-host reports a connect timeout" [ "$OUT" = "VJ_TEST_FAIL timeout" -a $RC -eq 1 ]
+: > $T/ssh.log
+test_host_run 'bad;host' ""
+check "test-host rejects a bad host before any ssh" [ "$OUT" = "VJ_TEST_FAIL bad-host" -a $RC -eq 2 -a ! -s $T/ssh.log ]
+check "test-host never writes the host list" [ "$(<$T/home/.config/vibe-jump/hosts)" = "$HOSTS_BEFORE" ]
+: > $T/ssh.log
+setup_run user@192.0.2.10
+check "setup prints the last VJ_SETUP_OK line" eval '[[ "$OUT" == "VJ_SETUP_OK version=$SETUP_V "* && $RC -eq 0 ]]'
+check "setup sends the setup script in batch mode" grep -q -- "-o BatchMode=yes .*user@192.0.2.10 sh -s" $T/ssh.log
+setup_run down@192.0.2.11
+check "setup reports an unreachable host" [ "$OUT" = "VJ_SETUP_FAIL unreachable" -a $RC -eq 1 ]
+setup_run other@192.0.2.99
+check "setup refuses an unknown host" eval '[[ $RC -eq 2 && "$OUT" == *"not a known host"* ]]'
+setup_run 'bad;host'
+check "setup refuses an invalid host" eval '[[ $RC -eq 2 && "$OUT" == *"invalid host"* ]]'
 
 print "$pass passed, $fail failed"
 (( fail == 0 ))

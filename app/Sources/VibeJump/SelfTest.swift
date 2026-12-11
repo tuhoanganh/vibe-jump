@@ -101,6 +101,7 @@ enum SelfTest {
         do { _ = try await Engine(path: "/nonexistent/engine").list(); check("engineMissing", false) }
         catch { check("engineMissing for absent path", (error as? EngineError) == .engineMissing(path: "/nonexistent/engine"), "\(error)") }
 
+        checkEngineResults()
         await checkNewSessionKinds(engine)
         checkForeignHome()
         let samplesDir = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("hook-samples")
@@ -179,6 +180,34 @@ extension SelfTest {
               foreignHome(env: ["HOME": real], realHome: real) == nil && foreignHome(env: ["HOME": real + "/"], realHome: real) == nil
                 && foreignHome(env: ["HOME": link], realHome: real) == nil)
         check("a sandbox HOME is foreign, so the UI refuses to start", foreignHome(env: ["HOME": real + "/sandbox"], realHome: real) == real + "/sandbox")
+    }
+
+    static func checkEngineResults() {
+        let setupOK = SetupResult.parse("""
+        installing...
+        VJ_SETUP_OK version=28 tmux=changed curl=changed hooks=changed statusline=changed bridge=systemd
+        """, status: 0)
+        check("setup ok parses the version and the line",
+              setupOK.ok && setupOK.version == 28 && setupOK.line.hasPrefix("VJ_SETUP_OK version=28 "), "\(setupOK)")
+        let setupFail = SetupResult.parse("VJ_SETUP_FAIL hooks: failed", status: 1)
+        check("setup failure parses its line", !setupFail.ok && setupFail.line == "VJ_SETUP_FAIL hooks: failed" && setupFail.version == nil, "\(setupFail)")
+        let unreachable = SetupResult.parse("VJ_SETUP_FAIL unreachable", status: 1)
+        check("setup unreachable parses", !unreachable.ok && unreachable.line == "VJ_SETUP_FAIL unreachable", "\(unreachable)")
+        let bare = SetupResult.parse("", status: 1)
+        check("setup with no result line names a failure", !bare.ok && bare.line == "VJ_SETUP_FAIL exit-1", "\(bare)")
+        let setupBad = SetupResult.parse("", status: 2)
+        check("setup exit 2 names a bad host", setupBad.line == "VJ_SETUP_FAIL bad-host", "\(setupBad)")
+
+        let ok = TestHostResult.parse("VJ_TEST_OK setup=11 tmux=yes python3=yes dropped=0", status: 0)
+        check("test ok parses every field", ok.ok && ok.setup == 11 && ok.tmux && ok.python3 && ok.dropped == 0 && ok.reason == nil, "\(ok)")
+        let none = TestHostResult.parse("VJ_TEST_OK setup=none tmux=no python3=no dropped=2", status: 0)
+        check("test ok parses no setup and dropped options", none.ok && none.setup == nil && !none.tmux && !none.python3 && none.dropped == 2, "\(none)")
+        for reason in ["auth", "hostkey", "unreachable", "timeout"] {
+            let result = TestHostResult.parse("VJ_TEST_FAIL \(reason)", status: 1)
+            check("test failure parses \(reason)", !result.ok && result.reason == reason, "\(result)")
+        }
+        let testBad = TestHostResult.parse("", status: 2)
+        check("test exit 2 names a bad host", !testBad.ok && testBad.reason == "bad-host", "\(testBad)")
     }
 
     static func checkRemoteHosts() {

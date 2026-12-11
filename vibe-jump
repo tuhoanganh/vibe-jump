@@ -7,6 +7,8 @@
 #   vibe-jump --hosts                      print resolved host list with ssh options (debug)
 #   vibe-jump --tunnel <host> <localPort>  exec a reverse-tunnel ssh to a resolved host (used by the VibeJump app; the app then writes "<vmPort> <token>" on stdin)
 #   vibe-jump --sync [--force] [user@host] ensure remote-setup.sh has been applied on the VMs
+#   vibe-jump --setup <user@host>  set one known host up now (VibeJump app Remote Machines)
+#   vibe-jump --test-host          one ssh to the HOST=/SSH_OPTIONS= lines on stdin (app Test connection)
 #   vibe-jump --uninstall-remote [user@host]  run remote-setup.sh --uninstall on the VMs (used by uninstall.sh)
 #   vibe-jump --bridge-setup <host>           write the VM bridge secrets on ssh stdin and install its service
 #   vibe-jump --bridge-notify <host>          rename / archive / unarchive a VM session (JSON on ssh stdin)
@@ -455,6 +457,77 @@ if [[ "${1:-}" == --uninstall-remote ]]; then
   exit $?
 fi
 
+# --setup <user@host>: run remote-setup.sh on one known host now, under the sync lock.
+# Prints the last VJ_SETUP_OK/VJ_SETUP_FAIL line. Exit 0 ok, 1 failed, 2 bad or unknown host.
+do_setup() {
+  local target="${1-}" rc
+  local -a ok fail
+  if ! vj_key_ok "$target"; then print -u2 "VibeJump: invalid host"; return 2; fi
+  resolve_hosts
+  if [[ -z "${hseen[$target]-}" ]]; then print -u2 -r -- "VibeJump: $target is not a known host"; return 2; fi
+  if [[ -z "$VJ_VERSION" ]]; then print -r -- "VJ_SETUP_FAIL setup"; return 1; fi
+  take_sync_lock 60 || { print -r -- "VJ_SETUP_FAIL lock-timeout"; return 1; }
+  sync_one "$target" 1 1; rc=$?
+  ok=( ${(M)${(f)VJ_SETUP_OUT}:#VJ_SETUP_OK *} )
+  fail=( ${(M)${(f)VJ_SETUP_OUT}:#VJ_SETUP_FAIL *} )
+  if (( rc == 0 )) && (( ${#ok} )); then print -r -- "${ok[-1]}"; return 0; fi
+  if (( ${#fail} )); then print -r -- "${fail[-1]}"; return 1; fi
+  if [[ -z "$VJ_SETUP_OUT" ]]; then print -r -- "VJ_SETUP_FAIL unreachable"; return 1; fi
+  print -r -- "VJ_SETUP_FAIL setup"; return 1
+}
+
+# --test-host: HOST= and SSH_OPTIONS= lines on stdin. One BatchMode ssh, no list write, no claude
+# check (claude is on the VM's PATH only in interactive shells). Prints
+# VJ_TEST_OK setup=<n|none> tmux=<yes|no> python3=<yes|no> dropped=<n>, or
+# VJ_TEST_FAIL <bad-host|auth|hostkey|unreachable|timeout>. Exit 0 ok, 1 failed, 2 bad host.
+do_test_host() {
+  local line key="" opts="" out err rc setup tmux py lower
+  local -a sa
+  if [[ -t 0 ]]; then print -r -- "VJ_TEST_FAIL bad-host"; return 2; fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      HOST=*) key="${line#HOST=}" ;;
+      SSH_OPTIONS=*) opts="${line#SSH_OPTIONS=}" ;;
+    esac
+  done
+  if ! vj_key_ok "$key"; then print -r -- "VJ_TEST_FAIL bad-host"; return 2; fi
+  vj_parse_opts "$opts"
+  # StrictHostKeyChecking comes first so a saved option cannot turn an unknown or changed key
+  # into a silent accept: ssh keeps the first value, and BatchMode turns "ask" into a failure.
+  sa=(-o BatchMode=yes -o StrictHostKeyChecking=ask -o ConnectTimeout=8 -o ControlMaster=no
+      -o ControlPath=none "${reply[@]}")
+  ensure_tmpd || { print -r -- "VJ_TEST_FAIL unreachable"; return 1; }
+  local rcmd='v=$(cat "$HOME/.config/vibe-jump/version" 2>/dev/null | head -n1 | tr -cd "0-9"); printf "VJ_TEST_SETUP=%s\n" "$v"; '
+  rcmd+='if command -v tmux >/dev/null 2>&1; then echo VJ_TEST_TMUX=yes; else echo VJ_TEST_TMUX=no; fi; '
+  rcmd+='if command -v python3 >/dev/null 2>&1; then echo VJ_TEST_PY=yes; else echo VJ_TEST_PY=no; fi'
+  out="$(ssh -n "${sa[@]}" "$key" "$rcmd" 2>"$tmpd/test-host.err")"; rc=$?
+  err="$(<$tmpd/test-host.err)"
+  lower="${(L)err}"
+  if (( rc == 0 )); then
+    setup=""; tmux=no; py=no
+    for line in ${(f)out}; do
+      case "$line" in
+        VJ_TEST_SETUP=*) setup="${line#VJ_TEST_SETUP=}" ;;
+        VJ_TEST_TMUX=yes) tmux=yes ;;
+        VJ_TEST_PY=yes) py=yes ;;
+      esac
+    done
+    [[ "$setup" =~ '^[0-9]+$' ]] || setup=none
+    print -r -- "VJ_TEST_OK setup=$setup tmux=$tmux python3=$py dropped=${#OPTS_DROPPED}"
+    return 0
+  fi
+  if [[ "$lower" == *"host key verification failed"* || "$lower" == *"remote host identification has changed"* ]]; then
+    print -r -- "VJ_TEST_FAIL hostkey"
+  elif [[ "$lower" == *"permission denied"* ]]; then
+    print -r -- "VJ_TEST_FAIL auth"
+  elif [[ "$lower" == *"timed out"* ]]; then
+    print -r -- "VJ_TEST_FAIL timeout"
+  else
+    print -r -- "VJ_TEST_FAIL unreachable"
+  fi
+  return 1
+}
+
 # --bridge-setup <host>: KEY=VALUE env on stdin; the token rides ssh stdin only.
 vj_bridge_fail() {
   log "bridge-setup: REJECT $1"
@@ -764,6 +837,19 @@ vj_shell_label() {
 # vj_host_ok <host>: same character rules as host resolution, and the host must be a known one
 vj_host_ok() {
   [[ "$1" =~ '^[A-Za-z0-9_.@-]+$' && "$1" != -* && -n "${hseen[$1]-}" ]]
+}
+
+# vj_key_ok <user@host or bare host>: the RemoteHosts.swift user/host shape rules without a list
+# lookup, so --test-host can check a host before it is saved.
+vj_key_ok() {
+  local k="$1" u h
+  [[ "$k" =~ '^[A-Za-z0-9_.@-]+$' && "$k" != -* ]] || return 1
+  if [[ "$k" == *@* ]]; then
+    u="${k%%@*}"; h="${k#*@}"
+    [[ "$u" =~ '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' && "$h" =~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$' ]]
+  else
+    [[ "$k" =~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$' ]]
+  fi
 }
 
 # new_tab_run <command string> <label>: new iTerm2 tab running the command directly; both passed as argv
@@ -1716,6 +1802,8 @@ do_answer_question() {   # <host> <pane>   ({"questions": [...], "answers": [...
 
 case "${1:-}" in
   --list) if [[ "${2:-}" == --json ]]; then do_list_json; else do_list; fi; exit 0 ;;
+  --setup) shift; do_setup "$@"; exit $? ;;
+  --test-host) do_test_host; exit $? ;;
   --pick) do_pick; exit 0 ;;
   --attach) shift; do_attach_cli "$@"; exit $? ;;
   --new) shift; do_new "$@"; exit $? ;;

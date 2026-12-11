@@ -31,6 +31,73 @@ struct BridgeResult: Equatable {
     let word: String
 }
 
+struct SetupResult: Equatable {
+    let ok: Bool
+    /// The engine's last `VJ_SETUP_OK`/`VJ_SETUP_FAIL` line, or one the parser names for a bare exit.
+    let line: String
+    let version: Int?
+
+    /// Pure. Setup streams the whole remote-setup.sh output, so the last result line wins.
+    static func parse(_ text: String, status: Int32) -> SetupResult {
+        let lines = text.split(whereSeparator: \.isNewline)
+        if status == 0, let ok = lines.last(where: { $0.hasPrefix("VJ_SETUP_OK ") }) {
+            let version = ok.split(separator: " ").first { $0.hasPrefix("version=") }
+                .flatMap { Int($0.dropFirst("version=".count)) }
+            return SetupResult(ok: true, line: String(ok), version: version)
+        }
+        if let fail = lines.last(where: { $0.hasPrefix("VJ_SETUP_FAIL ") }) {
+            return SetupResult(ok: false, line: String(fail), version: nil)
+        }
+        // A bad or unknown host exits 2 with its message on stderr and no result line.
+        let reason: String
+        switch status {
+        case 0: reason = "setup"
+        case 2: reason = "bad-host"
+        default: reason = "exit-\(status)"
+        }
+        return SetupResult(ok: false, line: "VJ_SETUP_FAIL \(reason)", version: nil)
+    }
+}
+
+struct TestHostResult: Equatable {
+    let ok: Bool
+    let setup: Int?
+    let tmux: Bool
+    let python3: Bool
+    let dropped: Int
+    /// `bad-host`, `auth`, `hostkey`, `unreachable`, `timeout`, or `exit-<status>`.
+    let reason: String?
+
+    static func failure(_ reason: String) -> TestHostResult {
+        TestHostResult(ok: false, setup: nil, tmux: false, python3: false, dropped: 0, reason: reason)
+    }
+
+    /// Pure. The engine prints exactly one result line.
+    static func parse(_ text: String, status: Int32) -> TestHostResult {
+        let lines = text.split(whereSeparator: \.isNewline)
+        if let fail = lines.last(where: { $0.hasPrefix("VJ_TEST_FAIL ") }) {
+            return .failure(String(fail.dropFirst("VJ_TEST_FAIL ".count)))
+        }
+        guard let ok = lines.last(where: { $0.hasPrefix("VJ_TEST_OK ") }) else {
+            return .failure(status == 2 ? "bad-host" : "exit-\(status)")
+        }
+        var setup: Int?
+        var tmux = false, python3 = false, dropped = 0
+        for field in ok.split(separator: " ") {
+            let pair = field.split(separator: "=", maxSplits: 1)
+            guard pair.count == 2 else { continue }
+            switch pair[0] {
+            case "setup": setup = Int(pair[1])
+            case "tmux": tmux = pair[1] == "yes"
+            case "python3": python3 = pair[1] == "yes"
+            case "dropped": dropped = Int(pair[1]) ?? 0
+            default: break
+            }
+        }
+        return TestHostResult(ok: true, setup: setup, tmux: tmux, python3: python3, dropped: dropped, reason: nil)
+    }
+}
+
 struct LocalAgent: Decodable, Equatable {
     let sessionId: String
     let kind: String
@@ -226,6 +293,50 @@ struct Engine {
             return BridgeResult(ok: false, word: "no-engine")
         } catch {
             return BridgeResult(ok: false, word: "engine")
+        }
+    }
+
+    /// Runs setup on one known host. Setup waits for the sync lock and runs the whole
+    /// remote-setup.sh, so it gets a longer deadline than a quick engine read.
+    func setup(host: String) async -> SetupResult {
+        var engine = self
+        engine.timeout = 180
+        do {
+            let out = try await engine.run(["--setup", host], requireSuccess: false)
+            return SetupResult.parse(String(decoding: out.stdout, as: UTF8.self), status: out.status)
+        } catch EngineError.engineMissing {
+            return SetupResult(ok: false, line: "VJ_SETUP_FAIL no-engine", version: nil)
+        } catch EngineError.timedOut {
+            return SetupResult(ok: false, line: "VJ_SETUP_FAIL timeout", version: nil)
+        } catch {
+            return SetupResult(ok: false, line: "VJ_SETUP_FAIL engine", version: nil)
+        }
+    }
+
+    /// Tests a host before it is saved. The raw options go on stdin so the engine can report
+    /// how many it dropped; the engine validates them before they reach ssh.
+    func testHost(_ remote: RemoteHost) async -> TestHostResult {
+        await testHost(user: remote.user, host: remote.host, sshOptions: remote.sshOptions)
+    }
+
+    func testHost(user: String, host: String, sshOptions: String) async -> TestHostResult {
+        guard case .success(let remote) = RemoteHost.validated(user: user, host: host) else {
+            return .failure("bad-host")
+        }
+        // A line break would turn an option into a second HOST= line.
+        let safeOptions = sshOptions.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        let stdin = Data("HOST=\(remote.key)\nSSH_OPTIONS=\(safeOptions)\n".utf8)
+        var engine = self
+        engine.timeout = 30
+        do {
+            let out = try await engine.run(["--test-host"], stdin: stdin, requireSuccess: false)
+            return TestHostResult.parse(String(decoding: out.stdout, as: UTF8.self), status: out.status)
+        } catch EngineError.engineMissing {
+            return .failure("no-engine")
+        } catch EngineError.timedOut {
+            return .failure("timeout")
+        } catch {
+            return .failure("engine")
         }
     }
 
