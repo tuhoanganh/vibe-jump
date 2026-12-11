@@ -125,6 +125,8 @@ private struct OptionRow: View {
 
 struct QuestionPrompt: View {
     let ask: QuestionAsk
+    /// The answer is on its way to a VM pane, so the card takes no second one.
+    let sending: Bool
     let onTyping: (Bool) -> Void
     let onSubmit: ([QuestionChoice]) -> Void
 
@@ -134,8 +136,9 @@ struct QuestionPrompt: View {
     @Environment(\.questionDraftSeed) private var seed
     @Environment(\.panelTheme) private var theme
 
-    init(ask: QuestionAsk, onTyping: @escaping (Bool) -> Void, onSubmit: @escaping ([QuestionChoice]) -> Void) {
+    init(ask: QuestionAsk, sending: Bool = false, onTyping: @escaping (Bool) -> Void, onSubmit: @escaping ([QuestionChoice]) -> Void) {
         self.ask = ask
+        self.sending = sending
         self.onTyping = onTyping
         self.onSubmit = onSubmit
         _draft = State(initialValue: QuestionDraft(ask: ask))
@@ -164,6 +167,7 @@ struct QuestionPrompt: View {
             field
             if !instant { buttons }
         }
+        .disabled(sending)
         .controlSize(.small)
         .background(WindowReader(box: box))
         .onAppear {

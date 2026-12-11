@@ -150,8 +150,19 @@ struct Engine {
 
     /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer. The request text goes on stdin so it never reaches a `ps` argument vector.
     func answer(host: String, pane: String, _ answer: PermissionAnswer, expect: String) async throws -> PaneAnswer {
+        try await paneAnswer(run(["--answer", host, pane, answer.paneChoice], stdin: Data(expect.utf8), requireSuccess: false))
+    }
+
+    /// Answers Claude's question dialog in a VM pane with answer.py's key script. The questions and the answers, typed text
+    /// included, go on stdin. The host keys only a dialog that shows these questions untouched.
+    func answerQuestion(host: String, pane: String, request: Data) async throws -> PaneAnswer {
+        var engine = self
+        engine.timeout = 120
+        return try await paneAnswer(engine.run(["--answer-question", host, pane], stdin: request, requireSuccess: false))
+    }
+
+    private func paneAnswer(_ out: Output) throws -> PaneAnswer {
         struct Reply: Decodable { let ok: Bool; let error: String?; let dialog: Bool?; let cleared: Bool? }
-        let out = try await run(["--answer", host, pane, answer.paneChoice], stdin: Data(expect.utf8), requireSuccess: false)
         if let reply = try? JSONDecoder().decode(Reply.self, from: out.stdout) {
             return reply.ok ? .sent(cleared: reply.cleared ?? false) : .refused(reply.error ?? "The host refused the answer.", dialogShown: reply.dialog ?? true)
         }

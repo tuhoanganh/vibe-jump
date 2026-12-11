@@ -1,10 +1,11 @@
 """Hands: the one thread that sends keys, so a press or a dialog probe never blocks core.
 
 Every key the bridge sends goes through ~/.config/vibe-jump/answer.py, which remote-setup.sh installs and
-`vibe-jump --answer` also runs. answer.py takes the pane's lock in ~/.config/vibe-jump/locks around its capture,
-its key, and its clear poll, and refuses when another answer holds it, so a Telegram answer and a Mac answer to
-one dialog send one key between them. A press runs with the screen id its ask recorded, so it keys only that
-dialog. The request text goes on stdin, never in an argument vector, and no output text reaches the log.
+`vibe-jump --answer` and `--answer-question` also run. answer.py takes the pane's lock in ~/.config/vibe-jump/locks
+around its capture, its keys, and its clear poll, and refuses when another answer holds it, so a Telegram answer
+and a Mac answer to one dialog never both send keys. A press runs with the screen id its ask recorded, so it keys
+only that dialog. The request text and a question's answers go on stdin, never in an argument vector, and no
+output text reaches the log.
 """
 from __future__ import annotations
 
@@ -17,11 +18,13 @@ from pathlib import Path
 
 import store
 from model import (AnswerDone, AnswerJob, AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, ProbeDone,
-                   ProbeJob)
+                   ProbeJob, QuestionJob)
 
 ANSWER_PY = store.BRIDGE_DIR.parent / "answer.py"
 # answer.py polls 2 s for the dialog to clear and gives its notice 2 s.
 ANSWER_TIMEOUT_S = 15
+# A question's key script waits up to 3 s for each screen it expects.
+QUESTION_TIMEOUT_S = 90
 PROBE_TIMEOUT_S = 10
 NOT_RUN = "Couldn't run the answer on this host."
 STALE = "That press waited too long, so nothing was sent."
@@ -64,30 +67,40 @@ class Hands:
         while True:
             self._inbox.put(self.do(self._jobs.get()))
 
-    def do(self, job: AnswerJob | ProbeJob) -> AnswerDone | ProbeDone:
+    def do(self, job: AnswerJob | QuestionJob | ProbeJob) -> AnswerDone | ProbeDone:
         """Every job gets its result, so no ask waits on a press forever."""
         try:
             if isinstance(job, AnswerJob):
                 return AnswerDone(job, self.answer(job))
+            if isinstance(job, QuestionJob):
+                return AnswerDone(job, self.question(job))
             return ProbeDone(job, *self.probe(job))
         except Exception:
             self._event("hands failed")
-            return AnswerDone(job, AnswerUnknown()) if isinstance(job, AnswerJob) else ProbeDone(job, None)
+            return ProbeDone(job, None) if isinstance(job, ProbeJob) else AnswerDone(job, AnswerUnknown())
 
     def answer(self, job: AnswerJob) -> AnswerOutcome:
-        if time.time() > job.deadline:
+        return self._answer(job.deadline, [job.pane.value, job.answer.value, "--screen", job.screen], job.expect,
+                            ANSWER_TIMEOUT_S)
+
+    def question(self, job: QuestionJob) -> AnswerOutcome:
+        return self._answer(job.deadline, [job.pane.value, "question", "--screen", job.screen], job.request,
+                            QUESTION_TIMEOUT_S)
+
+    def _answer(self, deadline: float, args: list[str], stdin: str, timeout: float) -> AnswerOutcome:
+        if time.time() > deadline:
             return AnswerRefused(True, STALE)
-        args = [job.pane.value, job.answer.value, "--screen", job.screen]
         try:
-            out = self._run(args, job.expect, ANSWER_TIMEOUT_S)
+            out = self._run(args, stdin, timeout)
         except subprocess.TimeoutExpired:
             self._event("hands answer timeout")
             return AnswerUnknown()
         return AnswerRefused(True, NOT_RUN) if out is None else parse_answer(out)
 
     def probe(self, job: ProbeJob) -> tuple[bool | None, str | None]:
+        args = [job.pane.value, "question", "--check"] if job.question else [job.pane.value, "--check"]
         try:
-            out = self._run([job.pane.value, "--check"], job.expect, PROBE_TIMEOUT_S)
+            out = self._run(args, job.expect, PROBE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return None, None
         return (None, None) if out is None else parse_probe(out)

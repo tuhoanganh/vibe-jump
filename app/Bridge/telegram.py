@@ -39,6 +39,7 @@ from model import (
     Pinned,
     PostAgentList,
     PostAsk,
+    PostAskPrompt,
     PostMessage,
     PostOpening,
     PostStatus,
@@ -391,15 +392,14 @@ class Outbox:
             return None, 0.0
         if self.paused_until > now:
             return None, self.paused_until - now
-        if self.last_call is not None and self.last_call + MIN_GAP_S > now:
-            return None, self.last_call + MIN_GAP_S - now
-        blocked: float | None = None
+        gap = self.last_call + MIN_GAP_S if self.last_call is not None and self.last_call + MIN_GAP_S > now else None
+        blocked: float | None = gap
         # An op waiting on backoff or budget holds the later ops of its tier, so a tier stays FIFO.
         held_tiers: set[Priority] = set()
         ordered = sorted(self.pending.items(), key=lambda item: (topics.priority(item[1].op), item[1].seq))
         for key, entry in ordered:
             tier = topics.priority(entry.op)
-            if tier in held_tiers:
+            if tier in held_tiers or (gap is not None and topics.paced(entry.op)):
                 continue
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
@@ -426,9 +426,10 @@ class Outbox:
             return None, max(0.0, blocked - now)
         return None, 0.0
 
-    def record_call(self, now: float, status_topic: int | None) -> None:
+    def record_call(self, now: float, status_topic: int | None, paced: bool = True) -> None:
         self.sent_at.append(now)
-        self.last_call = now
+        if paced:
+            self.last_call = now
         if status_topic is not None:
             self.status_at[status_topic] = now
 
@@ -539,6 +540,10 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
                                                 "reply_markup": _markup(op.keyboard)}),)
         return (("editMessageText", {"chat_id": chat_id, "message_id": op.message_id, "text": op.text,
                                      "parse_mode": "HTML", "reply_markup": _markup(op.keyboard)}),)
+    if isinstance(op, PostAskPrompt):
+        return (("sendMessage", {"chat_id": chat_id, "message_thread_id": op.thread, "text": op.text,
+                                 "parse_mode": "HTML",
+                                 "reply_markup": {"force_reply": True, "input_field_placeholder": "Your answer"}}),)
     raise TypeError("unknown topic op")
 
 
@@ -600,7 +605,7 @@ class Sender:
             result, _ = self._api.call(method, params, SEND_TIMEOUT_S)
             now = time.time()
             if isinstance(result, Ok):
-                self._outbox.record_call(now, status_topic)
+                self._outbox.record_call(now, status_topic, topics.paced(op))
                 entry.reply = _merge_reply(entry.reply, result)
                 entry.from_index += 1
                 continue

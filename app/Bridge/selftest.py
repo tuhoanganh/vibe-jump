@@ -1521,6 +1521,26 @@ def _check_sender_stray(tmp: Path) -> None:
     _eq("tg stray delete failed 41503308 reason=refused" in _names(refused), True)
 
 
+def _check_outbox_unpaced_answer() -> None:
+    sid = model.SessionId(SID)
+    box = telegram.Outbox()
+    edit = model.EditAsk(sid, 600, 1, None, ())
+    box.put(edit, 0.0)
+    entry, _ = box.next_due(0.0)
+    box.record_call(0.0, None, topics.paced(entry.op))
+    box.succeeded(entry)
+    box.put(model.EditAsk(sid, 600, 1, None, (), 1), 0.2)
+    box.put(model.AnswerPress("cb1", ""), 0.2)
+    entry, _ = box.next_due(0.2)
+    _eq(entry.op, model.AnswerPress("cb1", ""))
+    box.record_call(0.2, None, topics.paced(entry.op))
+    box.succeeded(entry)
+    entry, wait = box.next_due(0.3)
+    _eq((entry, round(wait, 3)), (None, 0.7))
+    _eq(box.next_due(1.0)[0].op, model.EditAsk(sid, 600, 1, None, (), 1))
+    _eq(len(box.sent_at), 2)
+
+
 def _check_outbox_tier_order() -> None:
     sid = model.SessionId(SID)
     echo = model.PostMessage(sid, 42, 1, model.MessagePost(("echo",), True, False, model.Priority.REPLY))
@@ -2562,6 +2582,190 @@ def _check_core_ask_endings(tmp: Path) -> None:
             _eq(retry, [])
 
 
+QUESTIONS = {"questions": [
+    {"question": "Pick a color?", "header": "Color", "multiSelect": False,
+     "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue"}]},
+    {"question": "Pick letters?", "header": "Letters", "multiSelect": True,
+     "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}]},
+]}
+ONE_QUESTION = {"questions": [{"question": "Which city?", "header": "City",
+                               "options": [{"label": "Hanoi"}, {"label": "Hue"}]}]}
+
+
+def _questions_key(tool_input) -> str:
+    return asks.questions_key(asks.asked_questions(model.ToolCall("AskUserQuestion", None, tool_input)))
+
+
+def _raise_questions(core, tool_input=None, now: float = 1000.0, seen: bool = True, message_id: int = 600):
+    """Posts the question set's messages, accepts them as message_id, message_id + 1, ..., and lets a probe see it."""
+    tool_input = tool_input or QUESTIONS
+    effects = core.handle([_batch([_hook("PermissionRequest", SID, pane="%1", tool_name="AskUserQuestion",
+                                         tool_input=tool_input)])], now)
+    posts = [op for op in effects.ops if isinstance(op, model.PostAsk)]
+    core.handle([_accept(post, message_id=message_id + post.part) for post in posts], now)
+    if seen:
+        _see(core, ask=posts[0].ask, now=now, expect=_questions_key(tool_input))
+    return posts
+
+
+def _notes(effects) -> list[str]:
+    return [op.html for op in effects.ops if isinstance(op, model.SendNote)]
+
+
+def _reply(core, reply_to: int, text: str, update_id: int, now: float = 1000.0):
+    return core.handle([Update(update_id, Text(42, 900 + update_id, reply_to, text))], now)
+
+
+def _check_core_question_post(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = _ask_core(log)
+    posts = _raise_questions(core, seen=False)
+    _eq([(post.part, post.thread) for post in posts], [(0, 42), (1, 42)])
+    _eq(posts[0].text, "<b>❓ Color</b> (1 of 2)\nPick a color?\n\n1. <b>Red</b>\nWarm\n2. <b>Blue</b>")
+    _eq(_labels(posts[0].keyboard), [["1. Red"], ["2. Blue"], ["Other…"]])
+    _eq(_labels(posts[1].keyboard), [["1. A"], ["2. B"], ["3. C"], ["Other…", "Submit"]])
+    _eq([data for row in posts[1].keyboard for _, data in row], [f"ask:tok02:{i}" for i in range(5)])
+    _see(core, screen=None, present=False, expect=_questions_key(QUESTIONS))
+    _eq(core.handle([], 1000.5).jobs, (model.ProbeJob(1, model.PaneId("%1"), _questions_key(QUESTIONS), True),))
+    _eq(_press_replies(_press(core, "tok01", 0, 101)), ["Red"])
+    unseen = _ask_core()
+    _raise_questions(unseen, tool_input=ONE_QUESTION, seen=False)
+    _eq((_press_replies(_press(unseen, "tok01", 0, 101)), _press(unseen, "tok01", 0, 102).jobs), ([asks.NOT_SEEN], ()))
+    if any("Pick" in str(fields) for _, fields in log.events):
+        raise AssertionError("question text reached the log")
+
+
+def _check_core_question_press(tmp: Path) -> None:
+    core = _ask_core()
+    _raise_questions(core)
+    pick = _press(core, "tok01", 1, 101)
+    _eq((_press_replies(pick), pick.jobs), (["Blue"], ()))
+    edit = _edits(pick)[0]
+    _eq((edit.message_id, edit.part, edit.keyboard, edit.text.endswith("\n\nPicked: Blue")), (600, 0, (), True))
+    core.handle([_accept(edit)], 1000.0)
+    _eq(_press_replies(_press(core, "tok01", 0, 102)), ["already answered"])
+    _eq(_press_replies(_press(core, "tok02", 4, 103)), [asks.PICK_ONE])
+    toggle = _press(core, "tok02", 0, 104)
+    _eq((_press_replies(toggle), [(e.text, _labels(e.keyboard)[0]) for e in _edits(toggle)]), ([""], [(None, ["✓ 1. A"])]))
+    core.handle([_accept(_edits(toggle)[0])], 1000.0)
+    core.handle([_accept(op) for op in _edits(_press(core, "tok02", 2, 105))], 1000.0)
+    submit = _press(core, "tok02", 4, 106)
+    _eq(_press_replies(submit), [])
+    job = submit.jobs[0]
+    _eq((type(job), job.pane, job.screen, job.callback_id, job.reply, job.deadline),
+        (model.QuestionJob, model.PaneId("%1"), SCREEN, "cb106", asks.SUBMITTED, 1000.0 + asks.PRESS_TTL_S))
+    _eq(json.loads(job.request)["answers"], [{"options": [1]}, {"options": [0, 2]}])
+    _eq(json.loads(job.request)["questions"][1], {"question": "Pick letters?", "header": "Letters",
+                                                  "options": ["A", "B", "C"], "multiSelect": True})
+    _eq(_press_replies(_press(core, "tok02", 0, 107)), ["already answered"])
+    done = core.handle([model.AnswerDone(job, model.AnswerSent(True))], 1001.0)
+    _eq(_press_replies(done), [asks.SUBMITTED])
+    _eq(sorted((e.message_id, e.keyboard, e.text.rsplit("\n\n", 1)[1]) for e in _edits(done)),
+        [(600, (), "Answered in Telegram: Blue"), (601, (), "Answered in Telegram: A, C")])
+
+    refused = _ask_core()
+    _raise_questions(refused)
+    refused.handle([_accept(op) for op in _edits(_press(refused, "tok01", 0, 101))], 1000.0)
+    toggle = _press(refused, "tok02", 1, 102)
+    _eq(toggle.jobs, ())
+    refused.handle([_accept(op) for op in _edits(toggle)], 1000.0)
+    job = _press(refused, "tok02", 4, 103).jobs[0]
+    effects = refused.handle([model.AnswerDone(job, model.AnswerRefused(True, "Another answer just ran, so nothing "
+                                                                             "was sent."))], 1000.0)
+    _eq(_press_replies(effects), ["Another answer just ran, so nothing was sent."])
+    _eq(sorted((e.part, _labels(e.keyboard)[0][0]) for e in _edits(effects)), [(0, "1. Red"), (1, "1. A")])
+    _eq([[data for row in e.keyboard for _, data in row][0] for e in sorted(_edits(effects), key=lambda e: e.part)],
+        ["ask:tok03:0", "ask:tok04:0"])
+
+    partial = _ask_core()
+    _raise_questions(partial, tool_input=ONE_QUESTION)
+    job = _press(partial, "tok01", 0, 101).jobs[0]
+    effects = partial.handle([model.AnswerDone(job, model.AnswerRefused(False, "Finish it in the terminal."))], 1000.0)
+    _eq((_press_replies(effects), _edits(effects)), (["Finish it in the terminal."], []))
+    edit = _edits(partial.handle([], 1003.0))[0]
+    _eq(edit.text.endswith("\n\nAnswered in Terminal (Remote Machine)"), True)
+
+
+def _check_core_question_other(tmp: Path) -> None:
+    core = _ask_core()
+    _raise_questions(core)
+    effects = _press(core, "tok01", 2, 101)
+    _eq(_press_replies(effects), [asks.REPLY_PROMPT])
+    prompt = next(op for op in effects.ops if isinstance(op, model.PostAskPrompt))
+    _eq((prompt.thread, prompt.part, prompt.text),
+        (42, 0, "✏️ Reply to this message with your answer to question 1.\n<i>Pick a color?</i>"))
+    call = telegram.calls_for(prompt, CHAT)[0]
+    _eq((call[0], call[1]["reply_markup"]), ("sendMessage", {"force_reply": True, "input_field_placeholder": "Your answer"}))
+    _eq(topics.priority(prompt), model.Priority.ASK)
+    core.handle([_accept(prompt, message_id=700)], 1000.0)
+    _eq(_notes(_reply(core, 699, "just a message", 102)), ["Not yet"])
+    _eq(_notes(_reply(core, 700, "  ", 103)), [asks.AS_TEXT])
+    _eq(_notes(_reply(core, 700, "/compact", 104)), [asks.NO_COMMAND])
+    _eq(_notes(_reply(core, 700, "x" * 501, 105)), [asks.TOO_LONG])
+    effects = _reply(core, 700, " Da\nNang\u200b ", 106)
+    _eq((_notes(effects), effects.jobs), ([], ()))
+    edit = _edits(effects)[0]
+    _eq((edit.part, edit.text.endswith("\n\nPicked: Da Nang")), (0, True))
+    _eq(_notes(_reply(core, 700, "Hue", 107)), ["already answered"])
+
+    single = _ask_core()
+    _raise_questions(single, tool_input=ONE_QUESTION)
+    single.handle([_accept(op, message_id=700) for op in _press(single, "tok01", 2, 101).ops
+                   if isinstance(op, model.PostAskPrompt)], 1000.0)
+    effects = _reply(single, 700, "Da Nang", 102)
+    job = effects.jobs[0]
+    _eq((job.callback_id, json.loads(job.request)["answers"]), (None, [{"text": "Da Nang"}]))
+    done = single.handle([model.AnswerDone(job, model.AnswerRefused(True, "Claude's question is another one, so "
+                                                                         "nothing was sent."))], 1000.0)
+    _eq(_notes(done), ["Claude's question is another one, so nothing was sent."])
+    _eq(len(_reply(single, 700, "Da Nang", 103).jobs), 1)
+
+
+def _check_core_question_endings(tmp: Path) -> None:
+    core = _ask_core()
+    _raise_questions(core)
+    core.handle([_accept(op) for op in _edits(_press(core, "tok01", 0, 101))], 1000.0)
+    request = asks.fingerprint(_questions_key(QUESTIONS))
+    notice = {"pane": "%1", "choice": "question", "by": "vibejump", "request": request}
+    _eq(_edits(core.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None,
+                                                 dict(notice, choice="yes"))])], 1000.0)), [])
+    effects = core.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, notice)])], 1000.0)
+    _eq(sorted((e.part, e.text.rsplit("\n\n", 1)[1]) for e in _edits(effects)),
+        [(0, "Answered in VibeJump"), (1, "Answered in VibeJump")])
+    _eq(_press_replies(_press(core, "tok02", 0, 102)), ["expired"])
+
+    telegram_notice = _ask_core()
+    _raise_questions(telegram_notice, tool_input=ONE_QUESTION)
+    job = _press(telegram_notice, "tok01", 1, 101).jobs[0]
+    body = {"pane": "%1", "choice": "question", "by": "telegram", "request": asks.fingerprint(_questions_key(ONE_QUESTION))}
+    effects = telegram_notice.handle([_batch([model.Record(0, model.RecordKind.ANSWER, None, body)])], 1000.0)
+    _eq([e.text.rsplit("\n\n", 1)[1] for e in _edits(effects)], ["Answered in Telegram: Hue"])
+    later = telegram_notice.handle([model.AnswerDone(job, model.AnswerSent(True))], 1000.0)
+    _eq((_press_replies(later), _edits(later)), (["Hue"], []))
+
+    terminal = _ask_core()
+    _raise_questions(terminal)
+    terminal.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="AskUserQuestion", tool_input=QUESTIONS,
+                                   tool_response={})])], 1001.0)
+    effects = terminal.handle([], 1004.0)
+    _eq(sorted(e.text.rsplit("\n\n", 1)[1] for e in _edits(effects)), [asks.TERMINAL, asks.TERMINAL])
+
+    permission = _ask_core()
+    _raise_questions(permission)
+    effects = permission.handle([_batch([_hook("PermissionRequest", SID, pane="%1", tool_name="Bash",
+                                               tool_input=BASH_ASK)])], 1001.0)
+    _eq(len([op for op in effects.ops if isinstance(op, model.PostAsk)]), 1)
+    effects = permission.handle([], 1004.0)
+    _eq(sorted(e.text.rsplit("\n\n", 1)[1] for e in _edits(effects)), [asks.TERMINAL, asks.TERMINAL])
+
+
+def _check_question_text() -> None:
+    _eq([asks.free_text(raw) for raw in ("  Da\nNang ", "a\u200bb\tc", "/x", " !x", "\x1b[201~x", " ", "x" * 501,
+                                         "a\ud800b")],
+        ["Da Nang", "a b c", None, None, "[201~x", None, None, "a b"])
+
+
+
 def _check_hands(tmp: Path) -> None:
     script = tmp / "answer-fake.py"
     seen = tmp / "answer-fake.argv"
@@ -2599,6 +2803,14 @@ def _check_hands(tmp: Path) -> None:
     _eq((broken.do(job(model.PaneAnswer.ALLOW_ONCE, 0.0)).outcome, broken.do(probe)),
         (model.AnswerUnknown(), model.ProbeDone(probe, None)))
 
+    request = json.dumps({"questions": [], "answers": [{"text": "Đà Nẵng"}]}, ensure_ascii=False)
+    question = model.QuestionJob(1, model.SessionId(SID), model.PaneId("%1"), request, SCREEN, "cb1", "Hue",
+                                 time.time() + 60)
+    _eq(hands.do(question).outcome, model.AnswerSent(True))
+    _eq(json.loads(seen.read_text(encoding="utf-8")), [["%1", "question", "--screen", SCREEN], request])
+    hands.do(model.ProbeJob(1, model.PaneId("%1"), "{}", True))
+    _eq(json.loads(seen.read_text(encoding="utf-8")), [["%1", "question", "--check"], "{}"])
+
 
 def _check_answer_labels() -> None:
     _eq([model.answer_label(source, machine) for source in model.AnswerSource for machine in model.Machine],
@@ -2619,11 +2831,53 @@ def _check_hands_parse() -> None:
         [(True, "ab"), (True, None), (False, None), (None, None), (None, None), (None, None)])
 
 
+def _replay_questions(document: dict) -> None:
+    """Replays the Mac's question messages through a question ask on this bridge, then the panel's request."""
+    for rule in document["text_rules"]:
+        _eq(asks.free_text(rule["raw"]), rule["text"])
+    for case in document["asks"]:
+        tokens = iter(f"t{n}" for n in range(100))
+        table = asks.Asks(token=lambda: next(tokens))
+        ask = table.raise_questions(model.SessionId(SID), model.PaneId("%1"),
+                                    model.ToolCall("AskUserQuestion", None, case["tool_input"]), 0.0)
+        _eq(len(ask.parts), len(case["messages"]))
+        choices = []
+        for number, (part, message, choice) in enumerate(zip(ask.parts, case["messages"], case["choices"]), 1):
+            _eq(table._view(ask, part), (message["html"], part.grant.keyboard()))
+            _eq(_labels(part.grant.keyboard()), message["rows"])
+            _eq(asks.prompt_html(part.asked, number, len(ask.parts)), message["prompt"])
+            if "empty_submit" in message:
+                _eq(table.press(part.grant.token, len(part.grant.buttons) - 1), asks.PressReply(message["empty_submit"]))
+                table.press(part.grant.token, 0)
+                _eq(_labels(part.grant.keyboard()), message["toggled_rows"])
+            wire = {"text": asks.free_text(choice["text"])} if "text" in choice \
+                else {"options": sorted(part.asked.labels.index(label) for label in choice["options"])}
+            choices.append(wire)
+            part.grant, part.choice = None, wire
+            _eq(table._view(ask, part), (message["picked"], ()))
+        endings = {"vibejump": asks.Ended(asks.answered_in(model.AnswerSource.VIBEJUMP)),
+                   "telegram": asks.Ended(asks.answered_in(model.AnswerSource.TELEGRAM), picked=True),
+                   "terminal": asks.Ended(asks.TERMINAL), "gone": asks.Ended(asks.GONE)}
+        for index, (part, message) in enumerate(zip(ask.parts, case["messages"])):
+            for ending in message["endings"]:
+                ask.state = endings[ending["source"]]
+                _eq(table._view(ask, part), (ending["text"], ()))
+        request = json.loads(case["request"])
+        _eq(json.loads(asks.question_request(ask.questions, choices)), request)
+        indexes = [index for answer in request["answers"] for index in answer.get("options", [])]
+        _eq(all(type(index) is int for index in indexes), True)
+
+
 def _check_golden_asks(root: Path) -> tuple[int, int]:
     passed = failed = 0
     for path in sorted((root / "asks").glob("*.json")):
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
+            if document["case"] == "question":
+                _replay_questions(document)
+                passed += 1
+                print(f"PASS golden asks {path.stem} ({len(document['asks'])} asks)")
+                continue
             _eq([(choice["label"], choice["choice"]) for choice in document["choices"]],
                 [(asks.LABELS[answer], answer.value) for answer in asks.ANSWERS])
             for case in document["asks"]:
@@ -2632,11 +2886,11 @@ def _check_golden_asks(root: Path) -> tuple[int, int]:
                 _eq(asks.expect(tool), case["expect"])
                 table = asks.Asks(token=lambda: "t")
                 ask = table.raise_ask(model.SessionId(SID), model.PaneId("%1"), tool, 0.0)
-                _eq(_labels(ask.state.grant.keyboard()), case["rows"])
-                auto = next(i for i, (_, answer) in enumerate(ask.state.grant.buttons)
+                _eq(_labels(ask.parts[0].grant.keyboard()), case["rows"])
+                auto = next(i for i, (_, answer) in enumerate(ask.parts[0].grant.buttons)
                             if answer is model.PaneAnswer.AUTO_MODE)
                 _eq(table.press("t", auto), asks.PressReply(case["confirm_reply"]))
-                _eq(_labels(ask.state.grant.keyboard()), case["confirm_rows"])
+                _eq(_labels(ask.parts[0].grant.keyboard()), case["confirm_rows"])
                 outcomes = {"vibejump": asks.answered(model.AnswerSource.VIBEJUMP, model.PaneAnswer.ALLOW_ONCE),
                             "telegram": asks.answered(model.AnswerSource.TELEGRAM, model.PaneAnswer.AUTO_MODE),
                             "terminal": asks.TERMINAL, "gone": asks.GONE}
@@ -2733,6 +2987,7 @@ def main(argv: list[str]) -> int:
             ("a 429 pauses and retries only the unaccepted call", _check_outbox_rate_limit),
             ("an unreachable call retries with backoff", _check_outbox_backoff),
             ("notModified settles the op as success", _check_outbox_not_modified),
+            ("a callback answer goes inside the 1 s gap and does not restart it", _check_outbox_unpaced_answer),
             ("a subagent row formats time and tokens like the Mac", lambda: _check_subagent_formatting(tmp)),
             ("one subagent list is posted per turn and edited per stop", lambda: _check_core_subagent_list(tmp)),
             ("a running row ticks, an older turn's list stays live, and six lists cap at five",
@@ -2752,6 +3007,15 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_ask_subagent(tmp)),
             ("a notice ends the open ask, an unknown run reopens nothing, and a refused edit is retried",
              lambda: _check_core_ask_endings(tmp)),
+            ("a question set posts one message per question with the Mac's buttons, and waits for its dialog",
+             lambda: _check_core_question_post(tmp)),
+            ("a pick, toggles, and Submit run one key script for the set, and a refusal starts the set over",
+             lambda: _check_core_question_press(tmp)),
+            ("Other… posts a ForceReply, and only a clean reply to it becomes the typed answer",
+             lambda: _check_core_question_other(tmp)),
+            ("a question notice names who answered, and a dialog gone or replaced reads Answered in Terminal",
+             lambda: _check_core_question_endings(tmp)),
+            ("a typed answer is pasted as one clean line, never a command", _check_question_text),
             ("Hands passes the screen id, skips a stale press, and reports every job", lambda: _check_hands(tmp)),
             ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
              _check_answer_labels),

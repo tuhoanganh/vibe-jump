@@ -1,0 +1,372 @@
+{
+  "asks" : [
+    {
+      "choices" : [
+        {
+          "options" : [
+            "Blue"
+          ]
+        },
+        {
+          "options" : [
+            "C <c> & d",
+            "A"
+          ]
+        },
+        {
+          "text" : "VJP text here"
+        }
+      ],
+      "messages" : [
+        {
+          "endings" : [
+            {
+              "source" : "vibejump",
+              "text" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool\n\nAnswered in VibeJump"
+            },
+            {
+              "source" : "telegram",
+              "text" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool\n\nAnswered in Telegram: Blue"
+            },
+            {
+              "source" : "terminal",
+              "text" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool\n\nAnswered in Terminal (Remote Machine)"
+            },
+            {
+              "source" : "gone",
+              "text" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool\n\nNo longer pending"
+            }
+          ],
+          "html" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool",
+          "picked" : "<b>❓ Color</b> (1 of 3)\nPick a color?\n\n1. <b>Red</b>\nWarm &lt;hot&gt; &amp; bright\n2. <b>Blue</b>\nCool\n\nPicked: Blue",
+          "prompt" : "✏️ Reply to this message with your answer to question 1.\n<i>Pick a color?</i>",
+          "rows" : [
+            [
+              "1. Red"
+            ],
+            [
+              "2. Blue"
+            ],
+            [
+              "Other…"
+            ]
+          ]
+        },
+        {
+          "empty_submit" : "Pick at least one first",
+          "endings" : [
+            {
+              "source" : "vibejump",
+              "text" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.\n\nAnswered in VibeJump"
+            },
+            {
+              "source" : "telegram",
+              "text" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.\n\nAnswered in Telegram: A, C &lt;c&gt; &amp; d"
+            },
+            {
+              "source" : "terminal",
+              "text" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.\n\nAnswered in Terminal (Remote Machine)"
+            },
+            {
+              "source" : "gone",
+              "text" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.\n\nNo longer pending"
+            }
+          ],
+          "html" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.",
+          "picked" : "<b>❓ Letters</b> (2 of 3)\nPick letters?\n\n1. <b>A</b>\n2. <b>B</b>\n3. <b>C &lt;c&gt; &amp; d</b>\n\nPick any, then Submit.\n\nPicked: A, C &lt;c&gt; &amp; d",
+          "prompt" : "✏️ Reply to this message with your answer to question 2.\n<i>Pick letters?</i>",
+          "rows" : [
+            [
+              "1. A"
+            ],
+            [
+              "2. B"
+            ],
+            [
+              "3. C <c> & d"
+            ],
+            [
+              "Other…",
+              "Submit"
+            ]
+          ],
+          "toggled_rows" : [
+            [
+              "✓ 1. A"
+            ],
+            [
+              "2. B"
+            ],
+            [
+              "3. C <c> & d"
+            ],
+            [
+              "Other…",
+              "Submit"
+            ]
+          ]
+        },
+        {
+          "endings" : [
+            {
+              "source" : "vibejump",
+              "text" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>\n\nAnswered in VibeJump"
+            },
+            {
+              "source" : "telegram",
+              "text" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>\n\nAnswered in Telegram: VJP text here"
+            },
+            {
+              "source" : "terminal",
+              "text" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>\n\nAnswered in Terminal (Remote Machine)"
+            },
+            {
+              "source" : "gone",
+              "text" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>\n\nNo longer pending"
+            }
+          ],
+          "html" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>",
+          "picked" : "<b>❓ Word</b> (3 of 3)\nType a word?\n\n1. <b>Foo</b>\n2. <b>Bar</b>\n\nPicked: VJP text here",
+          "prompt" : "✏️ Reply to this message with your answer to question 3.\n<i>Type a word?</i>",
+          "rows" : [
+            [
+              "1. Foo"
+            ],
+            [
+              "2. Bar"
+            ],
+            [
+              "Other…"
+            ]
+          ]
+        }
+      ],
+      "request" : "{\"answers\":[{\"options\":[1]},{\"options\":[0,2]},{\"text\":\"VJP text here\"}],\"questions\":[{\"header\":\"Color\",\"multiSelect\":false,\"options\":[\"Red\",\"Blue\"],\"question\":\"Pick a color?\"},{\"header\":\"Letters\",\"multiSelect\":true,\"options\":[\"A\",\"B\",\"C <c> & d\"],\"question\":\"Pick letters?\"},{\"header\":\"Word\",\"multiSelect\":false,\"options\":[\"Foo\",\"Bar\"],\"question\":\"Type a word?\"}]}",
+      "tool_input" : {
+        "questions" : [
+          {
+            "header" : "Color",
+            "multiSelect" : false,
+            "options" : [
+              {
+                "description" : "Warm <hot> & bright",
+                "label" : "Red"
+              },
+              {
+                "description" : "Cool",
+                "label" : "Blue"
+              }
+            ],
+            "question" : "Pick a color?"
+          },
+          {
+            "header" : "Letters",
+            "multiSelect" : true,
+            "options" : [
+              {
+                "label" : "A"
+              },
+              {
+                "label" : "B"
+              },
+              {
+                "label" : "C <c> & d"
+              }
+            ],
+            "question" : "Pick letters?"
+          },
+          {
+            "header" : "Word",
+            "multiSelect" : false,
+            "options" : [
+              {
+                "label" : "Foo"
+              },
+              {
+                "label" : "Bar"
+              }
+            ],
+            "question" : "Type a word?"
+          }
+        ]
+      }
+    },
+    {
+      "choices" : [
+        {
+          "text" : "Đà Nẵng"
+        }
+      ],
+      "messages" : [
+        {
+          "endings" : [
+            {
+              "source" : "vibejump",
+              "text" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô\n\nAnswered in VibeJump"
+            },
+            {
+              "source" : "telegram",
+              "text" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô\n\nAnswered in Telegram: Đà Nẵng"
+            },
+            {
+              "source" : "terminal",
+              "text" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô\n\nAnswered in Terminal (Remote Machine)"
+            },
+            {
+              "source" : "gone",
+              "text" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô\n\nNo longer pending"
+            }
+          ],
+          "html" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô",
+          "picked" : "<b>❓ Question</b>\nWhich city should the trip start in, given the weather this week and the train times between them?\n\n1. <b>Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City </b>\n2. <b>Huế</b>\nCố đô\n\nPicked: Đà Nẵng",
+          "prompt" : "✏️ Reply to this message with your answer.\n<i>Which city should the trip start in, given the weather this week and the train times between them?</i>",
+          "rows" : [
+            [
+              "1. Ho Chi Minh City Ho Chi Minh Ci…"
+            ],
+            [
+              "2. Huế"
+            ],
+            [
+              "Other…"
+            ]
+          ]
+        }
+      ],
+      "request" : "{\"answers\":[{\"text\":\"Đà Nẵng\"}],\"questions\":[{\"header\":\"\",\"multiSelect\":false,\"options\":[\"Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City \",\"Huế\"],\"question\":\"Which city should the trip start in, given the weather this week and the train times between them?\"}]}",
+      "tool_input" : {
+        "questions" : [
+          {
+            "options" : [
+              {
+                "label" : "Ho Chi Minh City Ho Chi Minh City Ho Chi Minh City "
+              },
+              {
+                "description" : "Cố đô",
+                "label" : "Huế"
+              }
+            ],
+            "question" : "Which city should the trip start in, given the weather this week and the train times between them?"
+          }
+        ]
+      }
+    },
+    {
+      "choices" : [
+        {
+          "options" : [
+            "Olives"
+          ]
+        }
+      ],
+      "messages" : [
+        {
+          "empty_submit" : "Pick at least one first",
+          "endings" : [
+            {
+              "source" : "vibejump",
+              "text" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.\n\nAnswered in VibeJump"
+            },
+            {
+              "source" : "telegram",
+              "text" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.\n\nAnswered in Telegram: Olives"
+            },
+            {
+              "source" : "terminal",
+              "text" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.\n\nAnswered in Terminal (Remote Machine)"
+            },
+            {
+              "source" : "gone",
+              "text" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.\n\nNo longer pending"
+            }
+          ],
+          "html" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.",
+          "picked" : "<b>❓ Toppings</b>\nWhich toppings?\n\n1. <b>Cheese</b>\n2. <b>Olives</b>\n3. <b>Ham</b>\n\nPick any, then Submit.\n\nPicked: Olives",
+          "prompt" : "✏️ Reply to this message with your answer.\n<i>Which toppings?</i>",
+          "rows" : [
+            [
+              "1. Cheese"
+            ],
+            [
+              "2. Olives"
+            ],
+            [
+              "3. Ham"
+            ],
+            [
+              "Other…",
+              "Submit"
+            ]
+          ],
+          "toggled_rows" : [
+            [
+              "✓ 1. Cheese"
+            ],
+            [
+              "2. Olives"
+            ],
+            [
+              "3. Ham"
+            ],
+            [
+              "Other…",
+              "Submit"
+            ]
+          ]
+        }
+      ],
+      "request" : "{\"answers\":[{\"options\":[1]}],\"questions\":[{\"header\":\"Toppings\",\"multiSelect\":true,\"options\":[\"Cheese\",\"Olives\",\"Ham\"],\"question\":\"Which toppings?\"}]}",
+      "tool_input" : {
+        "questions" : [
+          {
+            "header" : "Toppings",
+            "multiSelect" : true,
+            "options" : [
+              {
+                "label" : "Cheese"
+              },
+              {
+                "label" : "Olives"
+              },
+              {
+                "label" : "Ham"
+              }
+            ],
+            "question" : "Which toppings?"
+          }
+        ]
+      }
+    }
+  ],
+  "case" : "question",
+  "text_rules" : [
+    {
+      "raw" : "  Da\nNang ",
+      "text" : "Da Nang"
+    },
+    {
+      "raw" : "a​b\tc d",
+      "text" : "a b c d"
+    },
+    {
+      "raw" : "/compact",
+      "text" : null
+    },
+    {
+      "raw" : "  !ls",
+      "text" : null
+    },
+    {
+      "raw" : "\u001b[201~x",
+      "text" : "[201~x"
+    },
+    {
+      "raw" : "\n\t ",
+      "text" : null
+    },
+    {
+      "raw" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text" : null
+    }
+  ]
+}

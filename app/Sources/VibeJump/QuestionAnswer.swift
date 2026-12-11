@@ -43,6 +43,49 @@ extension QuestionAsk {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? encoder.encode(body)).map(HookReply.json)
     }
+
+    static let paneTextLimit = 500
+    static let paneTextRule = "A typed answer can't start with / or ! and must fit in \(paneTextLimit) characters."
+
+    /// What answer.py takes on stdin to answer this set in a VM pane: the questions as the dialog shows them and each
+    /// answer as option indexes or one line of text. Nil when a choice does not fit, or a typed answer is one answer.py
+    /// refuses to paste. The VM bridge builds the same request (bridge-golden/asks/question.json).
+    func paneRequest(choices: [QuestionChoice]) -> Data? {
+        guard choices.count == questions.count else { return nil }
+        var answers: [JSONValue] = []
+        for (question, choice) in zip(questions, choices) {
+            switch choice {
+            case .text(let raw):
+                guard let text = Self.paneText(raw) else { return nil }
+                answers.append(.object(["text": .string(text)]))
+            case .options(let picked):
+                let labels = question.options.map(\.label)
+                let indexes = labels.indices.filter { picked.contains(labels[$0]) }
+                guard question.answer(choice) != nil, !indexes.isEmpty else { return nil }
+                answers.append(.object(["options": .array(indexes.map { .number(Double($0)) })]))
+            }
+        }
+        let wire: [JSONValue] = questions.map { question in
+            .object(["question": .string(question.question), "header": .string(question.header ?? ""),
+                     "options": .array(question.options.map { .string($0.label) }), "multiSelect": .bool(question.multiSelect)])
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try? encoder.encode(JSONValue.object(["questions": .array(wire), "answers": .array(answers)]))
+    }
+
+    /// answer.py's free_text: control and format characters become spaces and runs of whitespace one space.
+    static func paneText(_ raw: String) -> String? {
+        let blanked = String(String.UnicodeScalarView(raw.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: " "
+            default: scalar
+            }
+        }))
+        let text = blanked.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard let first = text.first, text.unicodeScalars.count <= paneTextLimit, first != "/", first != "!" else { return nil }
+        return text
+    }
 }
 
 struct QuestionDraft: Equatable {

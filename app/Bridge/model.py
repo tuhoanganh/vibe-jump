@@ -592,27 +592,41 @@ class AnswerPress:
 
 @dataclass(frozen=True)
 class PostAsk:
-    """A pane permission's message. keyboard rows hold (label, callback_data) pairs."""
+    """One message of a pane ask: a permission's only one, or one question of a question set. keyboard rows
+    hold (label, callback_data) pairs."""
     session_id: SessionId
     thread: int
     ask: int
     text: str
     keyboard: tuple
+    part: int = 0
 
 
 @dataclass(frozen=True)
 class EditAsk:
-    """A posted ask's new buttons, or with text, its final text and buttons."""
+    """A posted ask message's new buttons, or with text, its new text and buttons."""
     session_id: SessionId
     message_id: int
     ask: int
     text: str | None
     keyboard: tuple
+    part: int = 0
+
+
+@dataclass(frozen=True)
+class PostAskPrompt:
+    """Other…'s ForceReply prompt for one question. A reply to it becomes that question's typed answer."""
+    session_id: SessionId
+    thread: int
+    ask: int
+    part: int
+    text: str
+    sequence: int
 
 
 TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
                 CloseTopic, ReopenTopic, SendNote, PostMessage, PostAgentList, EditAgentList, DeleteStray,
-                AnswerPress, PostAsk, EditAsk]
+                AnswerPress, PostAsk, EditAsk, PostAskPrompt]
 
 
 class PaneAnswer(enum.Enum):
@@ -668,14 +682,31 @@ class AnswerJob:
 
 
 @dataclass(frozen=True)
+class QuestionJob:
+    """Run answer.py's key script for a question set, keyed only to the dialog whose screen id the ask
+    recorded. request is answer.py's stdin: the questions and the chosen answers. callback_id is the press
+    that completed the set, or None for an Other… reply; session_id takes a reply's notice."""
+    ask: int
+    session_id: SessionId
+    pane: PaneId
+    request: str
+    screen: str
+    callback_id: str | None
+    reply: str
+    deadline: float
+
+
+@dataclass(frozen=True)
 class ProbeJob:
-    """Ask answer.py whether the ask's pane shows a permission dialog, and its screen id if it shows expect."""
+    """Ask answer.py whether the ask's pane shows a permission dialog, or with question a question dialog,
+    and its screen id if it shows expect."""
     ask: int
     pane: PaneId
     expect: str
+    question: bool = False
 
 
-HandsJob = Union[AnswerJob, ProbeJob]
+HandsJob = Union[AnswerJob, QuestionJob, ProbeJob]
 
 
 @dataclass(frozen=True)
@@ -700,7 +731,7 @@ AnswerOutcome = Union[AnswerSent, AnswerRefused, AnswerUnknown]
 
 @dataclass(frozen=True)
 class AnswerDone:
-    job: AnswerJob
+    job: AnswerJob | QuestionJob
     outcome: AnswerOutcome
 
 

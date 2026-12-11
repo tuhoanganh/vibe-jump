@@ -17,8 +17,17 @@ enum HeldPrompt: Equatable {
 
 private enum AskChannel {
     case hook(CheckedContinuation<HookReply, Never>)
-    /// The hook already returned, so nothing waits on VibeJump. A click sends the dialog's digit to this pane.
+    /// The hook already returned, so nothing waits on VibeJump. A click sends the dialog's digit, or a question's
+    /// key script, to this pane.
     case pane(host: String, pane: String)
+}
+
+/// An answer on its way to a pane. The ask's controls stay disabled until the host replies.
+enum PaneSend: Equatable {
+    case answer(PermissionAnswer)
+    case choices
+
+    var answer: PermissionAnswer? { if case .answer(let answer) = self { answer } else { nil } }
 }
 
 struct HeldAsk {
@@ -27,8 +36,7 @@ struct HeldAsk {
     let prompt: HeldPrompt
     let at: Date
     fileprivate let channel: AskChannel
-    /// The answer on its way to a pane. Its buttons stay disabled until the host replies.
-    fileprivate(set) var sending: PermissionAnswer?
+    fileprivate(set) var sending: PaneSend?
 
     var route: AnswerRoute { if case .pane = channel { .pane } else { .hook } }
     var card: CardAsk { CardAsk(id: id, prompt: prompt, route: route, sending: sending) }
@@ -64,7 +72,7 @@ struct CardAsk: Equatable {
     let id: UUID
     let prompt: HeldPrompt
     let route: AnswerRoute
-    let sending: PermissionAnswer?
+    let sending: PaneSend?
 }
 
 /// The hook payload a conversation message needs. The text lives only in memory: it is never logged or persisted.
@@ -338,14 +346,15 @@ final class SessionStore: ObservableObject {
         AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
     }
 
-    /// A permission or plan from a VM tmux pane returns at once with no decision, so Vibe Island and the terminal answer
-    /// as if VibeJump were absent. Questions keep the held hook, because only a hook can carry the chosen answers.
+    /// A permission, plan, or question from a VM tmux pane returns at once with no decision, so Vibe Island and the
+    /// terminal answer as if VibeJump were absent. The panel answers it with keys in the pane, as the VM's Telegram bot
+    /// does, so both take the pane's lock and one answer lands (D8).
     func reply(to request: HookRequest) async -> HookReply {
         guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
         let key = SessionKey(request)
         guard let prompt = live.records[key]?.phase.prompt(for: tool) else { return .empty }
         let id = UUID()
-        if !prompt.isQuestion, case .pane(let host, let pane)? = SessionPlace(source: request.source) {
+        if case .pane(let host, let pane)? = SessionPlace(source: request.source) {
             hold(key, HeldAsk(id: id, tool: tool, prompt: prompt, at: request.receivedAt, channel: .pane(host: host, pane: pane)))
             return .empty
         }
@@ -375,23 +384,25 @@ final class SessionStore: ObservableObject {
             release(key, reply, reason: "answered \(answer.rawValue)", outcome: answer.outcome(on: .hook),
                     end: .answered(by: source, label: answer.label(on: .hook)))
         case .pane(let host, let pane):
-            held[key]?.sending = answer
+            held[key]?.sending = .answer(answer)
             AppLog.write("ask send \(key.host) \(key.sessionId.prefix(8)) \(ask.tool.name) \(answer.rawValue) to \(pane)")
-            Task { await send(answer, to: host, pane: pane, for: key, ask: ask.id, expect: prompt.expect, by: source) }
+            Task {
+                let result: Result<PaneAnswer, Error>
+                do { result = .success(try await engine.answer(host: host, pane: pane, answer, expect: prompt.expect)) } catch { result = .failure(error) }
+                sent(result, for: key, ask: ask.id, headline: "Couldn't answer \(answer.label(on: .pane)) on \(names.host(host) ?? host)",
+                     logged: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane),
+                     end: .answered(by: source, label: answer.label(on: .pane)))
+            }
         }
     }
 
-    private func send(_ answer: PermissionAnswer, to host: String, pane: String, for key: SessionKey, ask id: UUID, expect: String,
-                      by source: AnswerSource) async {
-        let result: Result<PaneAnswer, Error>
-        do { result = .success(try await engine.answer(host: host, pane: pane, answer, expect: expect)) } catch { result = .failure(error) }
+    private func sent(_ result: Result<PaneAnswer, Error>, for key: SessionKey, ask id: UUID, headline: String, logged: String,
+                      outcome: AskOutcome, end: AskEnd) {
         guard held[key]?.id == id else { return }
-        let headline = "Couldn't answer \(answer.label(on: .pane)) on \(names.host(host) ?? host)"
         switch result {
         case .success(.sent(cleared: true)):
             answeredAt[key] = Date()
-            release(key, reason: "answered \(answer.rawValue) on the pane", outcome: answer.outcome(on: .pane),
-                    end: .answered(by: source, label: answer.label(on: .pane)))
+            release(key, reason: logged, outcome: outcome, end: end)
         case .success(.sent(cleared: false)):
             held[key]?.sending = nil
             report(headline, EngineError.rejected("The key was sent, but Claude still shows the prompt."))
@@ -416,11 +427,30 @@ final class SessionStore: ObservableObject {
                 end: .answered(by: .vibejump, label: nil))
     }
 
-    /// The end carries no label: each Telegram question message writes its own question's answer.
+    /// The end carries no label: each Telegram question message writes its own question's answer. On a VM pane the
+    /// choices go to answer.py's key script, which keys only a dialog that shows these questions untouched.
     func answer(_ key: SessionKey, choices: [QuestionChoice], by source: AnswerSource = .vibejump) {
-        guard case .question(let ask)? = held[key]?.prompt, let reply = ask.reply(choices: choices) else { return }
+        guard let pending = held[key], case .question(let ask) = pending.prompt, pending.sending == nil,
+              let reply = ask.reply(choices: choices) else { return }
+        guard case .pane(let host, let pane) = pending.channel else {
+            answeredAt[key] = Date()
+            release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: source, label: nil))
+            return
+        }
+        let headline = "Couldn't answer the question on \(names.host(host) ?? host)"
+        guard let request = ask.paneRequest(choices: choices) else {
+            report(headline, EngineError.rejected(QuestionAsk.paneTextRule))
+            return
+        }
         answeredAt[key] = Date()
-        release(key, reply, reason: "answered question", outcome: .allowed, end: .answered(by: source, label: nil))
+        held[key]?.sending = .choices
+        AppLog.write("ask send \(key.host) \(key.sessionId.prefix(8)) questions=\(choices.count) to \(pane)")
+        Task {
+            let result: Result<PaneAnswer, Error>
+            do { result = .success(try await engine.answerQuestion(host: host, pane: pane, request: request)) } catch { result = .failure(error) }
+            sent(result, for: key, ask: pending.id, headline: headline, logged: "answered question on the pane", outcome: .allowed,
+                 end: .answered(by: source, label: nil))
+        }
     }
 
     private func release(_ key: SessionKey, id: UUID? = nil, _ reply: HookReply = .empty, reason: String, outcome: AskOutcome? = nil,
