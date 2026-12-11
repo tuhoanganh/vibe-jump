@@ -1022,8 +1022,8 @@ wait_for "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" && 
 ask_stop
 until_exit $ASK_CURL2
 ask_serve || fail "the ask instance restarts"
-until_q "23 0" ask-close ${ASK_MID2:-0} && pass "a restart edits the leftover ask to expired (app restarted) and removes its buttons" \
-  || fail "a restart edits the leftover ask to expired (app restarted) and removes its buttons" "$(Q ask-close ${ASK_MID2:-0})"
+until_q "52 0" ask-close ${ASK_MID2:-0} && pass "a restart edits the leftover ask to the restart text and removes its buttons" \
+  || fail "a restart edits the leftover ask to the restart text and removes its buttons" "$(Q ask-close ${ASK_MID2:-0})"
 wait_for "tg ask expire ${SID:0:8} message=${ASK_MID2:-0}" "$LOG_ASK" && pass "the expiry is logged by message id" || fail "the expiry is logged by message id"
 for (( i=0; i<240; i++ )); do grep -q "\"messageId\":${ASK_MID2:-0}" "$SUPPORT_ASK/telegram-pending.json" || break; sleep 0.05; done
 hasnt "the expired ref leaves the pending file" "$SUPPORT_ASK/telegram-pending.json" "\"messageId\":${ASK_MID2:-0}"
