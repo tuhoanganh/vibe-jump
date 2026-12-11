@@ -416,11 +416,11 @@ class Outbox:
     """Keyed priority queue with one rate budget, a 1 s gap, and a per-topic status floor.
 
     A newer op with the same key replaces a queued one. Ordering is (priority, seq), except that a topic's
-    posts keep their queue order. A sliding 61 s window holds at most 20 accepted calls; an op at ASK
-    priority may use all 20, any other
-    op only 19 so an ask always has a slot. A 429 pauses the whole outbox and requeues the
-    failing op from the failed call. A network failure requeues from the failed call after a
-    backoff. notModified, threadGone, and a refusal all end the op.
+    posts keep their queue order. A sliding 61 s window holds at most 20 accepted chat writes; an op at ASK
+    priority may use all 20, any other op only 19 so an ask always has a slot. A callback answer is unpaced
+    (topics.paced): it skips the gap, the window, and a held tier. A 429 on any call pauses the whole outbox
+    for retry_after and requeues the failing op from the failed call. A network failure requeues from the
+    failed call after a backoff. notModified, threadGone, and a refusal all end the op.
 
     There is no lastSent dedupe: core updates its record from the OpResult, so it never re-emits
     a settled op. A repeat could only come from core, not from this queue.
@@ -460,7 +460,8 @@ class Outbox:
         ordered = sorted(self.pending.items(), key=lambda item: (topics.priority(item[1].op), item[1].seq))
         for key, entry in ordered:
             tier = topics.priority(entry.op)
-            if tier in held_tiers or (gap is not None and topics.paced(entry.op)):
+            paced = topics.paced(entry.op)
+            if paced and (tier in held_tiers or gap is not None):
                 continue
             thread = topics.post_thread(entry.op)
             if thread is not None and heads[thread] != entry.seq:
@@ -468,7 +469,7 @@ class Outbox:
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
                 # A callback answer orders nothing, so its backoff holds nothing.
-                if not isinstance(entry.op, AnswerPress):
+                if paced:
                     held_tiers.add(tier)
                 continue
             topic = topics.status_topic(entry.op)
@@ -480,7 +481,7 @@ class Outbox:
                     continue
             calls = topics.cost(entry.op)
             cap = self.budget if tier == Priority.ASK else self.budget - ASK_RESERVE
-            if len(self.sent_at) + calls > cap:
+            if paced and len(self.sent_at) + calls > cap:
                 needed = len(self.sent_at) + calls - cap
                 if needed > 0 and len(self.sent_at) >= needed:
                     blocked = _earlier(blocked, self.sent_at[needed - 1] + BUDGET_WINDOW_S)
@@ -493,8 +494,8 @@ class Outbox:
         return None, 0.0
 
     def record_call(self, now: float, status_topic: int | None, paced: bool = True) -> None:
-        self.sent_at.append(now)
         if paced:
+            self.sent_at.append(now)
             self.last_call = now
         if status_topic is not None:
             self.status_at[status_topic] = now

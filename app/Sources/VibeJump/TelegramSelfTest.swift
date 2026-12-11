@@ -811,15 +811,33 @@ extension SelfTest {
             check("an answer does not restart the gap", false)
         }
 
-        var answers = TelegramOutbox()
+        var full = TelegramOutbox()
         for i in 0..<TelegramOutbox.budget {
-            answers.recordCall(now: now.addingTimeInterval(Double(i) - 30), statusTopic: nil, paced: false)
+            full.recordCall(now: now.addingTimeInterval(Double(i) - 30), statusTopic: nil, paced: true)
         }
-        answers.put(op("answer:3", .ask, ["answerCallbackQuery"], paced: false), now: now)
-        if case .wait(let until) = answers.next(now: now) {
-            check("callback answers count against the budget", until == now.addingTimeInterval(31))
+        full.put(op("askedit:9", .ask, ["editMessageText"], text: "Answered"), now: now)
+        full.put(op("answer:3", .ask, ["answerCallbackQuery"], paced: false), now: now)
+        if case .send(let entry) = full.next(now: now) {
+            check("a callback answer passes an edit the full window holds", entry.op.key == "answer:3", entry.op.key)
+            recordCalls(entry, in: &full, at: now)
         } else {
-            check("callback answers count against the budget", false)
+            check("a callback answer passes an edit the full window holds", false)
+        }
+        if case .wait(let until) = full.next(now: now) {
+            check("the edit still waits for the window", until == now.addingTimeInterval(31))
+        } else {
+            check("the edit still waits for the window", false)
+        }
+
+        var answers = TelegramOutbox()
+        for i in 0..<(2 * TelegramOutbox.budget) {
+            answers.recordCall(now: now.addingTimeInterval(Double(i) * 0.1 - 5), statusTopic: nil, paced: false)
+        }
+        answers.put(op("notice-1", .notice, ["sendMessage"]), now: now)
+        if case .send(let entry) = answers.next(now: now) {
+            check("callback answers spend no budget", entry.op.key == "notice-1", entry.op.key)
+        } else {
+            check("callback answers spend no budget", false)
         }
     }
 
@@ -1124,6 +1142,42 @@ extension SelfTest {
         check("both ops report success after the pause",
               limitResults.take("reply-1") == [.ok(TelegramReply(messageId: 6))]
                 && limitResults.take("reply-2") == [.ok(TelegramReply(messageId: 6))])
+
+        let answerLimitClock = TelegramClock(TelegramFixture.start)
+        let answerLimitWire = TelegramWire()
+        answerLimitWire.reply = { _, index in
+            if index == 0 { return (429, Data(#"{"ok":false,"error_code":429,"parameters":{"retry_after":3}}"#.utf8)) }
+            return (200, Data(#"{"ok":true,"result":true}"#.utf8))
+        }
+        let answerLimitQueue = makeQueue(answerLimitWire, answerLimitClock)
+        await answerLimitQueue.stageForTest(op("answer:1", .ask, ["answerCallbackQuery"], paced: false))
+        await answerLimitQueue.stageForTest(op("reply-1", .reply, ["sendMessage"]))
+        var answerLimitSteps = 0
+        while answerLimitSteps < 20, await answerLimitQueue.step() == .more { answerLimitSteps += 1 }
+        check("a 429 on a callback answer holds the queue for retry_after and no longer",
+              answerLimitWire.seen == ["answerCallbackQuery", "answerCallbackQuery", "sendMessage"]
+                && answerLimitClock.now().timeIntervalSince(TelegramFixture.start) == 3,
+              "\(answerLimitWire.seen) \(answerLimitClock.now().timeIntervalSince(TelegramFixture.start))")
+
+        let fullClock = TelegramClock(TelegramFixture.start)
+        let fullWire = TelegramWire()
+        fullWire.reply = { _, _ in (200, TelegramFixture.okMessage) }
+        let fullQueue = makeQueue(fullWire, fullClock)
+        for i in 0..<TelegramOutbox.budget { await fullQueue.stageForTest(op("ask:\(i)", .ask, ["sendMessage"])) }
+        var fullSteps = 0
+        while fullSteps < 60, await fullQueue.step() == .more { fullSteps += 1 }
+        let filled = fullClock.now()
+        await fullQueue.stageForTest(op("askedit:1", .ask, ["editMessageText"], text: "Answered"))
+        await fullQueue.stageForTest(op("answer:2", .ask, ["answerCallbackQuery"], paced: false))
+        _ = await fullQueue.step()
+        check("a callback answer is not delayed by a full budget",
+              fullWire.seen.last == "answerCallbackQuery" && fullClock.now() == filled,
+              "\(fullWire.seen.suffix(2)) \(fullClock.now().timeIntervalSince(filled))")
+        while fullSteps < 120, await fullQueue.step() == .more { fullSteps += 1 }
+        check("the edit behind it still waits for the 61 s window",
+              fullWire.seen.last == "editMessageText"
+                && fullClock.now() == TelegramFixture.start.addingTimeInterval(TelegramOutbox.window),
+              "\(fullClock.now().timeIntervalSince(TelegramFixture.start))")
 
         let downClock = TelegramClock(TelegramFixture.start)
         let downWire = TelegramWire()

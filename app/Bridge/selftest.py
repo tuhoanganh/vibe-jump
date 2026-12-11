@@ -1659,7 +1659,51 @@ def _check_outbox_unpaced_answer() -> None:
     entry, wait = box.next_due(0.3)
     _eq((entry, round(wait, 3)), (None, 0.7))
     _eq(box.next_due(1.0)[0].op, model.EditAsk(sid, 600, 1, None, (), 1))
-    _eq(len(box.sent_at), 2)
+    _eq(len(box.sent_at), 1)
+
+
+def _check_outbox_answer_unbudgeted() -> None:
+    sid = model.SessionId(SID)
+    box = telegram.Outbox()
+    for index in range(telegram.BUDGET_OPS):
+        box.record_call(float(index), None)
+    edit = model.EditAsk(sid, 600, 7, "Answered", ())
+    box.put(edit, 30.0)
+    box.put(model.AnswerPress("cb7", ""), 30.0)
+    entry, _ = box.next_due(30.0)
+    _eq(entry.op, model.AnswerPress("cb7", ""))
+    box.record_call(30.0, None, topics.paced(entry.op))
+    box.succeeded(entry)
+    _eq(box.next_due(30.0), (None, telegram.BUDGET_WINDOW_S - 30.0))
+
+    # Answers alone never fill the window, so a chat write still goes after any number of them.
+    box = telegram.Outbox()
+    for index in range(2 * telegram.BUDGET_OPS):
+        box.record_call(index * 0.1, None, paced=False)
+    box.put(_outbox_note(1), 5.0)
+    _eq(type(box.next_due(5.0)[0].op), model.SendNote)
+
+
+def _check_sender_answer_retry_after() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.RetryAfter(3.0), None), (model.Ok(), None), (model.Ok(None, 501), None)])
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), queue.Queue())
+        answer = model.AnswerPress("cb7", "Hanoi")
+        note = _outbox_note(1)
+        sender._outbox.put(answer, 0.0)
+        sender._outbox.put(note, 0.0)
+        _eq(sender._deliver(sender._outbox.next_due(0.0)[0]), None)
+        _eq(sender._outbox.next_due(1.0), (None, 2.0))
+        clock.now = 3.0
+        first = sender._deliver(sender._outbox.next_due(3.0)[0])
+        second = sender._deliver(sender._outbox.next_due(3.0)[0])
+        _eq((first.op, type(first.result), second.op, type(second.result)), (answer, model.Ok, note, model.Ok))
+        _eq([method for method, _ in api.calls], ["answerCallbackQuery", "answerCallbackQuery", "sendMessage"])
+    finally:
+        telegram.time = saved
 
 
 def _drain(box: telegram.Outbox, at: float) -> list:
@@ -3214,6 +3258,10 @@ def main(argv: list[str]) -> int:
             ("an unreachable call retries with backoff", _check_outbox_backoff),
             ("notModified settles the op as success", _check_outbox_not_modified),
             ("a callback answer goes inside the 1 s gap and does not restart it", _check_outbox_unpaced_answer),
+            ("a callback answer spends no budget and passes an edit the full window holds",
+             _check_outbox_answer_unbudgeted),
+            ("a 429 on a callback answer pauses everything for retry_after, then both go",
+             _check_sender_answer_retry_after),
             ("a subagent row formats time and tokens like the Mac", lambda: _check_subagent_formatting(tmp)),
             ("one subagent list is posted per turn and edited per stop", lambda: _check_core_subagent_list(tmp)),
             ("a running row ticks, an older turn's list stays live, and six lists cap at five",
