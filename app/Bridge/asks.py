@@ -348,6 +348,8 @@ class Part:
     dead: bool = False
     shown: tuple | None = None
     edit_failures: int = 0
+    # Its Other… prompt is owed, posting, or posted, so a repeat tap posts no second one.
+    prompted: bool = False
 
 
 @dataclass
@@ -524,6 +526,9 @@ class Asks:
             return self._pick(ask, part, {"options": grant.toggled()}, SUBMITTED)
         if part.message_id is None:
             return PressReply("expired")
+        if part.prompted:
+            return PressReply(REPLY_PROMPT)
+        part.prompted = True
         self.prompt_sequence += 1
         self.owed_prompts.append((ask.id, ask.parts.index(part), self.prompt_sequence))
         return PressReply(REPLY_PROMPT)
@@ -676,6 +681,8 @@ class Asks:
         if isinstance(op, PostAskPrompt):
             if accepted and reply is not None and reply.message_id is not None:
                 self.prompts[reply.message_id] = (op.ask, op.part)
+            elif op.ask in self.asks and 0 <= op.part < len(self.asks[op.ask].parts):
+                self.asks[op.ask].parts[op.part].prompted = False
             return
         ask = self.asks.get(op.ask)
         if ask is None or not 0 <= op.part < len(ask.parts):

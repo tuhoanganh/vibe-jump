@@ -220,6 +220,14 @@ def paced(op: TopicOp) -> bool:
     return not isinstance(op, AnswerPress)
 
 
+def post_thread(op: TopicOp) -> int | None:
+    """The topic a new message from this op lands in, or None for an edit, a topic op, or a General note.
+    A topic's posts go out in queue order whatever their priority, so a prompt echo stays above the next ask."""
+    if isinstance(op, (PostOpening, PostStatus, PostMessage, PostAgentList, PostAsk, PostAskPrompt, SendNote)):
+        return op.thread
+    return None
+
+
 def status_topic(op: TopicOp) -> int | None:
     if isinstance(op, (PostStatus, EditStatus)):
         return op.thread

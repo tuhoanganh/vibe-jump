@@ -885,23 +885,144 @@ def _check_op_keys() -> None:
     _eq(calls[0][1], {"chat_id": CHAT, "message_thread_id": 42, "name": "t"})
 
 
-class _HttpErr:
-    def __init__(self, code: int, description: str) -> None:
-        self.code = code
-        self._body = json.dumps({"ok": False, "error_code": code, "description": description}).encode()
+API_TOKEN = "123456:SELFTEST-SECRET"
 
-    def read(self) -> bytes:
-        return self._body
+
+def _bot_server(replies: list, drop: bool = False, stalls: list | None = None):
+    """A local Bot API on HTTP/1.1 keep-alive. Each request takes the next (status, body) reply and the next
+    stall in seconds. drop closes each connection after its reply without saying so, as an idle timeout does.
+    Returns the server and the (connection, method) of every request it read."""
+    import http.server
+    import itertools
+    import threading
+    seen = []
+    connections = itertools.count(1)
+    stalls = list(stalls or [])
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            super().setup()
+            self.connection_id = next(connections)
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append((self.connection_id, self.path.rsplit("/", 1)[-1]))
+            status, body = replies.pop(0) if replies else (200, {"ok": True, "result": True})
+            if stalls:
+                time.sleep(stalls.pop(0))
+            data = json.dumps(body).encode()
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:
+                pass
+            if drop:
+                self.close_connection = True
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, seen
+
+
+def _local_api(server, log=None) -> telegram.BotApi:
+    cfg = Config(api_base=f"http://127.0.0.1:{server.server_address[1]}", chat_id=CHAT, allow=ALLOW,
+                 host_label="h", icon_color=ICON)
+    return telegram.BotApi(cfg, API_TOKEN, log)
+
+
+def _calls_logged(log) -> list[tuple]:
+    calls = [fields for name, fields in log.events if name == "tg call"]
+    if any(API_TOKEN in str(value) for fields in calls for value in fields.values()):
+        raise AssertionError("the token reached the log")
+    if any(not isinstance(fields["ms"], int) for fields in calls):
+        raise AssertionError("a call logged no latency")
+    return [(fields["method"], fields["outcome"], fields["conn"]) for fields in calls]
 
 
 def _check_api_errors() -> None:
-    api = telegram.BotApi(_cfg(), "")
-    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_ID_INVALID"))), model.ThreadGone)
-    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NOT_MODIFIED"))), model.NotModified)
-    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message thread not found"))), model.ThreadGone)
-    _eq(type(api._http_error(_HttpErr(400, "Bad Request: message is not modified: same"))), model.NotModified)
-    _eq(type(api._http_error(_HttpErr(400, "Bad Request: TOPIC_NAME_INVALID"))), model.Refused)
-    _eq(api._http_error(_HttpErr(400, "Bad Request: PHOTO_INVALID")).code, 400)
+    def refusal(status: int, description: str, **extra) -> tuple:
+        return status, dict({"ok": False, "error_code": status, "description": description}, **extra)
+
+    server, _ = _bot_server([
+        refusal(400, "Bad Request: TOPIC_ID_INVALID"),
+        refusal(400, "Bad Request: TOPIC_NOT_MODIFIED"),
+        refusal(400, "Bad Request: message thread not found"),
+        refusal(400, "Bad Request: message is not modified: same"),
+        refusal(400, "Bad Request: PHOTO_INVALID"),
+        refusal(429, "Too Many Requests: retry after 7", parameters={"retry_after": 7}),
+        refusal(409, "Conflict: terminated by other getUpdates request"),
+        (200, {"ok": True, "result": {"message_id": 5, "message_thread_id": 42, "is_topic_message": True}}),
+    ])
+    try:
+        api = _local_api(server)
+        results = [api.call("sendMessage", {}, 2)[0] for _ in range(7)]
+        _eq([type(result) for result in results[:4]],
+            [model.ThreadGone, model.NotModified, model.ThreadGone, model.NotModified])
+        _eq((type(results[4]), results[4].code), (model.Refused, 400))
+        _eq((results[5], type(results[6])), (model.RetryAfter(7.0), model.Conflict))
+        _eq(api.call("sendMessage", {"message_thread_id": 42}, 2)[0], model.Ok(42, 5))
+    finally:
+        server.shutdown()
+
+
+def _check_api_keepalive() -> None:
+    server, seen = _bot_server([])
+    log = _CaptureLog()
+    try:
+        api = _local_api(server, log)
+        _eq([api.call(method, {}, 2)[0] for method in ("sendMessage", "editMessageText", "getUpdates")],
+            [model.Ok(), model.Ok(), model.Ok()])
+        _eq(seen, [(1, "sendMessage"), (1, "editMessageText"), (1, "getUpdates")])
+        _eq(_calls_logged(log), [("sendMessage", "ok", "fresh"), ("editMessageText", "ok", "reused")])
+        saved = telegram.KEEPALIVE_IDLE_S
+        telegram.KEEPALIVE_IDLE_S = 0.0
+        try:
+            api.call("sendMessage", {}, 2)
+        finally:
+            telegram.KEEPALIVE_IDLE_S = saved
+        _eq((seen[-1][0], _calls_logged(log)[-1]), (2, ("sendMessage", "ok", "fresh")))
+    finally:
+        server.shutdown()
+
+
+def _check_api_redial() -> None:
+    server, seen = _bot_server([], drop=True)
+    log = _CaptureLog()
+    try:
+        api = _local_api(server, log)
+        _eq([api.call("sendMessage", {}, 2)[0] for _ in range(3)], [model.Ok()] * 3)
+        _eq([method for _, method in seen], ["sendMessage"] * 3)
+        _eq(len({connection for connection, _ in seen}), 3)
+        _eq([conn for _, _, conn in _calls_logged(log)], ["fresh", "redial", "redial"])
+    finally:
+        server.shutdown()
+
+
+def _check_api_timeout() -> None:
+    server, seen = _bot_server([], stalls=[1.0])
+    log = _CaptureLog()
+    try:
+        api = _local_api(server, log)
+        started = time.monotonic()
+        result, _ = api.call("answerCallbackQuery", {}, 0.3)
+        elapsed = time.monotonic() - started
+        _eq((result, elapsed < 0.9), (model.NetworkDown(), True))
+        _eq(api.call("editMessageText", {}, 2)[0], model.Ok())
+        _eq(_calls_logged(log), [("answerCallbackQuery", "timeout", "fresh"), ("editMessageText", "ok", "fresh")])
+    finally:
+        server.shutdown()
+        server.server_close()
+    refused = _CaptureLog()
+    _eq(_local_api(server, refused).call("getUpdates", {}, 0.5)[0], model.NetworkDown())
+    _eq(_calls_logged(refused), [("getUpdates", "unreachable", "fresh")])
 
 
 def _check_core_create(tmp: Path) -> None:
@@ -1541,6 +1662,81 @@ def _check_outbox_unpaced_answer() -> None:
     _eq(len(box.sent_at), 2)
 
 
+def _drain(box: telegram.Outbox, at: float) -> list:
+    """Every op the outbox sends from `at`, each accepted, a gap apart."""
+    sent = []
+    while box.pending:
+        entry, wait = box.next_due(at)
+        if entry is None:
+            at += max(wait, 0.1)
+            continue
+        sent.append(entry.op)
+        box.record_call(at, topics.status_topic(entry.op), topics.paced(entry.op))
+        box.succeeded(entry)
+    return sent
+
+
+def _check_outbox_topic_order() -> None:
+    sid = model.SessionId(SID)
+    echo = model.PostMessage(sid, 42, 1, model.MessagePost(("echo",), True, True, model.Priority.REPLY))
+    ask = model.PostAsk(sid, 42, 8, "ask", ())
+    other = model.PostAsk(model.SessionId("77777777-aaaa-bbbb"), 43, 9, "ask", ())
+    edit = model.EditAsk(sid, 600, 7, "Answered", ())
+    box = telegram.Outbox()
+    for op in (echo, ask, other, edit):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [other, edit, echo, ask])
+
+    # The echo waiting on backoff holds its topic's ask; the other topic's ask still goes.
+    box = telegram.Outbox()
+    for op in (echo, ask, other):
+        box.put(op, 0.0)
+    box.pending[topics.op_key(echo)].not_before = 30.0
+    entry, _ = box.next_due(0.0)
+    _eq(entry.op, other)
+    box.record_call(0.0, None)
+    _eq(box.next_due(5.0)[0], None)
+    _eq(_drain(box, 30.0), [echo, ask])
+
+
+def _check_answer_backoff_holds_nothing() -> None:
+    sid = model.SessionId(SID)
+    box = telegram.Outbox()
+    box.put(model.AnswerPress("cb7", ""), 0.0)
+    box.pending[("press", "cb7")].not_before = 1.0
+    edit = model.EditAsk(sid, 600, 7, "Answered", ())
+    box.put(edit, 0.0)
+    _eq(box.next_due(0.0)[0].op, edit)
+
+
+def _check_sender_answer_tries() -> None:
+    clock = _Clock(0.0)
+    saved = telegram.time
+    telegram.time = clock
+    try:
+        api = _ScriptedApi([(model.NetworkDown(), None)] * 4 + [(model.Ok(), None)])
+        inbox = queue.Queue()
+        sender = telegram.Sender(api, _cfg(), queue.Queue(), inbox)
+        answer = model.AnswerPress("cb7", "Hanoi")
+        sender._outbox.put(answer, 0.0)
+        _eq(sender._deliver(sender._outbox.next_due(0.0)[0]), None)
+        clock.now = 1.0
+        result = sender._deliver(sender._outbox.next_due(1.0)[0])
+        _eq((result.op, result.result, sender._outbox.pending), (answer, model.NetworkDown(), {}))
+        _eq(api.timeouts, [telegram.ANSWER_TIMEOUT_S] * 2)
+        # A send keeps retrying with backoff, since dropping it would lose a message.
+        note = _outbox_note(1)
+        sender._outbox.put(note, 1.0)
+        _eq(sender._deliver(sender._outbox.next_due(1.0)[0]), None)
+        clock.now = 3.0
+        _eq(sender._deliver(sender._outbox.next_due(3.0)[0]), None)
+        clock.now = 5.0
+        _eq(type(sender._deliver(sender._outbox.next_due(5.0)[0]).result), model.Ok)
+        _eq(api.timeouts[2:], [telegram.SEND_TIMEOUT_S] * 3)
+    finally:
+        telegram.time = saved
+
+
 def _check_outbox_tier_order() -> None:
     sid = model.SessionId(SID)
     echo = model.PostMessage(sid, 42, 1, model.MessagePost(("echo",), True, False, model.Priority.REPLY))
@@ -1999,9 +2195,11 @@ class _ScriptedApi:
     def __init__(self, script) -> None:
         self.script = list(script)
         self.calls = []
+        self.timeouts = []
 
     def call(self, method: str, params: dict, timeout: float):
         self.calls.append((method, params))
+        self.timeouts.append(timeout)
         return self.script.pop(0)
 
 
@@ -2702,16 +2900,24 @@ def _check_core_question_other(tmp: Path) -> None:
     call = telegram.calls_for(prompt, CHAT)[0]
     _eq((call[0], call[1]["reply_markup"]), ("sendMessage", {"force_reply": True, "input_field_placeholder": "Your answer"}))
     _eq(topics.priority(prompt), model.Priority.ASK)
+    # A repeat tap while the prompt posts, or after, answers with the hint and posts no second prompt.
+    again = _press(core, "tok01", 2, 102)
+    _eq((_press_replies(again), [op for op in again.ops if isinstance(op, model.PostAskPrompt)]),
+        ([asks.REPLY_PROMPT], []))
     core.handle([_accept(prompt, message_id=700)], 1000.0)
-    _eq(_notes(_reply(core, 699, "just a message", 102)), ["Not yet"])
-    _eq(_notes(_reply(core, 700, "  ", 103)), [asks.AS_TEXT])
-    _eq(_notes(_reply(core, 700, "/compact", 104)), [asks.NO_COMMAND])
-    _eq(_notes(_reply(core, 700, "x" * 501, 105)), [asks.TOO_LONG])
-    effects = _reply(core, 700, " Da\nNang\u200b ", 106)
+    again = _press(core, "tok01", 2, 103)
+    _eq((_press_replies(again), [op for op in again.ops if isinstance(op, model.PostAskPrompt)]),
+        ([asks.REPLY_PROMPT], []))
+    _eq(_notes(_reply(core, 699, "just a message", 104)), ["Not yet"])
+    _eq(_notes(_reply(core, 700, "  ", 105)), [asks.AS_TEXT])
+    _eq(_notes(_reply(core, 700, "/compact", 106)), [asks.NO_COMMAND])
+    _eq(_notes(_reply(core, 700, "x" * 501, 107)), [asks.TOO_LONG])
+    effects = _reply(core, 700, " Da\nNang\u200b ", 108)
     _eq((_notes(effects), effects.jobs), ([], ()))
     edit = _edits(effects)[0]
     _eq((edit.part, edit.text.endswith("\n\nPicked: Da Nang")), (0, True))
-    _eq(_notes(_reply(core, 700, "Hue", 107)), ["already answered"])
+    _eq(_notes(_reply(core, 700, "Hue", 109)), ["already answered"])
+    _eq(_press_replies(_press(core, "tok01", 2, 110)), ["already answered"])
 
     single = _ask_core()
     _raise_questions(single, tool_input=ONE_QUESTION)
@@ -2724,6 +2930,15 @@ def _check_core_question_other(tmp: Path) -> None:
                                                                          "nothing was sent."))], 1000.0)
     _eq(_notes(done), ["Claude's question is another one, so nothing was sent."])
     _eq(len(_reply(single, 700, "Da Nang", 103).jobs), 1)
+
+    # A prompt Telegram refused frees the question for another Other… tap.
+    failed = _ask_core()
+    _raise_questions(failed, tool_input=ONE_QUESTION)
+    prompt = next(op for op in _press(failed, "tok01", 2, 101).ops if isinstance(op, model.PostAskPrompt))
+    failed.handle([model.OpResult(prompt, model.Refused("Bad Request"), None)], 1000.0)
+    retry = _press(failed, "tok01", 2, 102)
+    _eq((_press_replies(retry), len([op for op in retry.ops if isinstance(op, model.PostAskPrompt)])),
+        ([asks.REPLY_PROMPT], 1))
 
 
 def _check_core_question_endings(tmp: Path) -> None:
@@ -2954,6 +3169,12 @@ def main(argv: list[str]) -> int:
             ("diff creates, posts, edits, closes, reopens, renames, and archives", _check_diff),
             ("op keys separate kinds and priorities and costs match calls", _check_op_keys),
             ("a TOPIC_ID_INVALID and TOPIC_NOT_MODIFIED 400 parse as gone and unchanged", _check_api_errors),
+            ("one thread reuses one connection and redials an idle one", _check_api_keepalive),
+            ("a connection the server closed is redialed once, with no repeat", _check_api_redial),
+            ("a stalled call ends at its timeout and logs no token", _check_api_timeout),
+            ("a topic's posts keep queue order across priorities", _check_outbox_topic_order),
+            ("a callback answer's backoff holds no edit", _check_answer_backoff_holds_nothing),
+            ("a callback answer is tried twice, a send until it lands", _check_sender_answer_tries),
             ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
             ("a repeated reconcile sends nothing twice", lambda: _check_core_idempotent(tmp)),
             ("a Stop edits the status to done", lambda: _check_core_stop(tmp)),
