@@ -20,7 +20,7 @@ extension SelfTest {
         let lines = recognizedText(shot.content)
         func count(_ text: String) -> Int { lines.filter { $0.contains(text) }.count }
         check("the Notifications pane has a row for each event", AttentionTrigger.allCases.allSatisfy { count($0.title) == 1 }, "\(lines)")
-        check("each event row has an Open panel checkbox", count("Open panel") == AttentionTrigger.allCases.count, "\(lines)")
+        check("one header row names the Open panel and Sound columns", count("Open panel") == 1 && count("Sound") == 1, "\(lines)")
         check("the rows show the default sounds", count("Glass") == 2 && count("Hero") == 1 && count("None") == 1, "\(lines)")
         check("the close delay picker stays on the pane", count("Close the panel after the pointer leaves it") == 1, "\(lines)")
     }

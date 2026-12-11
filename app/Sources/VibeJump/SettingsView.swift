@@ -163,17 +163,26 @@ struct SettingsView: View {
     private var notificationsPane: some View {
         Form {
             Section {
+                HStack(spacing: Space.three) {
+                    Spacer(minLength: 0)
+                    Text("Open panel").frame(width: SettingsMetrics.openPanelColumn, alignment: .leading)
+                    Text("Sound").frame(width: SettingsMetrics.soundColumn, alignment: .leading)
+                }
+                .font(TypeRole.secondary.font(scale: 1))
+                .foregroundStyle(Ink.secondary)
+                .accessibilityHidden(true)
                 ForEach(AttentionTrigger.allCases) { trigger in
                     LabeledContent(trigger.title) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.three) {
-                            Toggle("Open panel", isOn: reactionBinding(trigger, \.opensPanel)).toggleStyle(.checkbox)
+                            Toggle("Open panel", isOn: reactionBinding(trigger, \.opensPanel)).toggleStyle(.checkbox).labelsHidden()
+                                .frame(width: SettingsMetrics.openPanelColumn, alignment: .leading)
                             Picker("Sound", selection: soundBinding(trigger)) {
                                 Text("None").tag(SystemSound?.none)
                                 Divider()
                                 ForEach(SystemSound.all, id: \.self) { Text($0.name).tag(SystemSound?.some($0)) }
                             }
                             .labelsHidden()
-                            .frame(width: 120, alignment: .trailing)
+                            .frame(width: SettingsMetrics.soundColumn, alignment: .leading)
                         }
                     }
                 }
@@ -185,37 +194,39 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section("Closing") {
-                Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
-                    policy.closeDelay = $0
-                    defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
-                })) {
-                    ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                SettingsRow(title: "Close the panel after the pointer leaves it",
+                            detail: "A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.") {
+                    Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
+                        policy.closeDelay = $0
+                        defaults.set($0, forKey: AttentionPolicy.closeDelayKey)
+                    })) {
+                        ForEach(AttentionPolicy.closeDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
+                    .labelsHidden()
                 }
-                Text("A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private var shortcutsPane: some View {
         Form {
-            Section("Global shortcuts") {
+            Section {
                 ForEach(HotkeyAction.allCases) { action in
-                    LabeledContent {
+                    SettingsRow(title: action.title, detail: hotkey.message(for: action), detailColor: SettingsStatus.error.textColor) {
                         ShortcutRecorder(title: action.title, combo: hotkey.combo(for: action), recording: hotkey.recording == action,
                                          toggle: {
                                              if hotkey.recording == action { hotkey.stopRecording() } else { hotkey.startRecording(action, in: NSApp.keyWindow) }
                                          },
                                          clear: { hotkey.bind(nil, to: action) })
-                    } label: {
-                        Text(action.title)
-                        if let message = hotkey.message(for: action) {
-                            Text(message).foregroundStyle(.red)
-                        }
                     }
                 }
+            } header: {
+                Text("Global shortcuts")
+            } footer: {
                 Text("Allow and Deny answer the permission request selected in the open panel. When the panel is closed, either one opens it on the newest request and answers nothing, so you see the command first.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .onDisappear { hotkey.stopRecording() }
@@ -224,13 +235,15 @@ struct SettingsView: View {
     private var claudeCodePane: some View {
         Form {
             Section("Session reporting") {
-                Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
-                Text(hookCaption).font(.caption).foregroundStyle(.secondary)
+                SettingsRow(title: "Report local Claude sessions to VibeJump", detail: hookCaption) {
+                    Toggle("Report local Claude sessions to VibeJump", isOn: Binding(get: { hookStatus != .absent }, set: setHooks))
+                        .labelsHidden()
+                }
                 if let hookBackup {
-                    Text("Backup saved as \(hookBackup)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    StatusLine(.ok, "Backup saved as \(hookBackup)").textSelection(.enabled)
                 }
                 if let hookError {
-                    Text(hookError).font(.caption).foregroundStyle(.red)
+                    StatusLine(.error, hookError)
                 }
             }
             Section("Connection") {
@@ -371,16 +384,12 @@ struct SettingsView: View {
         Form {
             Section("Build") {
                 LabeledContent("Version", value: version)
-                LabeledContent("Engine") {
-                    Text(enginePath)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.trailing)
-                }
+                SettingsRow(title: "Engine", detail: enginePath, detailRole: .code) { EmptyView() }
+                    .textSelection(.enabled)
             }
             Section("Logs") {
                 LabeledContent("Log") {
-                    Button("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
+                    SettingsAction("Open log") { NSWorkspace.shared.open(URL(fileURLWithPath: AppLog.path)) }
                 }
             }
         }
@@ -456,14 +465,19 @@ struct SettingsView: View {
     @ViewBuilder private var hookServerRow: some View {
         switch eventLog.serverState {
         case .starting:
-            LabeledContent("Hook server", value: "Starting…")
+            LabeledContent("Hook server") {
+                HStack(spacing: Space.one) {
+                    ProgressView().controlSize(.small)
+                    StatusLine(.busy, "Starting…")
+                }
+            }
         case .listening(let port):
-            LabeledContent("Hook server", value: "127.0.0.1:\(port)")
+            LabeledContent("Hook server") { StatusLine(.ok, "127.0.0.1:\(port)") }
         case .failed(let message):
             LabeledContent("Hook server") {
-                HStack {
-                    Text(message).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing)
-                    Button("Use a new port", action: useNewPort)
+                HStack(spacing: SettingsMetrics.actionGap) {
+                    StatusLine(.error, message).multilineTextAlignment(.trailing)
+                    SettingsAction("Use a new port", action: useNewPort)
                 }
             }
         }

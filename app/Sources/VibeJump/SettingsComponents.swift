@@ -18,6 +18,8 @@ enum SettingsMetrics {
     static let headerTitle: CGFloat = 16
     static let contentInset: CGFloat = 20
     static let actionGap: CGFloat = 10
+    static let openPanelColumn: CGFloat = 80
+    static let soundColumn: CGFloat = 120
     static let rowDetailGap: CGFloat = Space.half
     static let statusSymbol: CGFloat = 10
     /// A grouped-form row adds this much above and below its content, in total (measured: a 16 pt line is a 36 pt row).
@@ -161,11 +163,16 @@ enum SettingsStatus: CaseIterable {
 struct SettingsRow<Control: View>: View {
     private let title: String
     private let detail: String?
+    private let detailRole: TypeRole
+    private let detailColor: Color
     private let control: Control
 
-    init(title: String, detail: String? = nil, @ViewBuilder control: () -> Control) {
+    init(title: String, detail: String? = nil, detailRole: TypeRole = .secondary, detailColor: Color = Ink.secondary,
+         @ViewBuilder control: () -> Control) {
         self.title = title
         self.detail = detail
+        self.detailRole = detailRole
+        self.detailColor = detailColor
         self.control = control()
     }
 
@@ -177,8 +184,8 @@ struct SettingsRow<Control: View>: View {
                 Text(title).font(TypeRole.body.font(scale: 1))
                 if let detail {
                     Text(detail)
-                        .font(TypeRole.secondary.font(scale: 1))
-                        .foregroundStyle(Ink.secondary)
+                        .font(detailRole.font(scale: 1))
+                        .foregroundStyle(detailColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
