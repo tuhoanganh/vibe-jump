@@ -18,6 +18,8 @@ struct SettingsView: View {
     var accountHover: String?
     var connectedHostsFixture: [String]?
     var remoteFixture: RemoteMachinesFixture?
+    /// A render opens the Add or Edit sheet over the Remote Machines pane.
+    var remoteSheet: RemoteHostEditor?
     var previewSound: (SystemSound) -> Void = { _ in }
     @State private var pane: SettingsPane?
     @State private var hookStatus: HookInstallStatus = .absent
@@ -104,7 +106,7 @@ struct SettingsView: View {
         case .notifications: notificationsPane
         case .shortcuts: shortcutsPane
         case .claudeCode: claudeCodePane
-        case .remoteMachines: RemoteMachinesPane(model: remoteMachines, store: store, fixture: remoteFixture)
+        case .remoteMachines: RemoteMachinesPane(model: remoteMachines, store: store, fixture: remoteFixture, previewSheet: remoteSheet)
         case .telegram: telegramPane
         case .usage: usagePane
         case .about: aboutPane

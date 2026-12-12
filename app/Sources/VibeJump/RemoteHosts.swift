@@ -6,8 +6,9 @@ import Foundation
 struct RemoteHost: Equatable, Hashable {
     let user: String
     let host: String
-    /// Validated ssh option tokens, space separated, as `ssh` takes them.
-    let sshOptions: String
+    /// Validated ssh option tokens, space separated, as `ssh` takes them. Edit changes this and
+    /// `connect`; `user` and `host` stay put because they are the key.
+    var sshOptions: String
     var connect: Bool
 
     var key: String { "\(user)@\(host)" }
@@ -36,6 +37,59 @@ enum RemoteHostError: Error, Equatable {
 /// The engine's `vj_parse_opts` allowlist, token for token. Anything `ssh` could read as a flag,
 /// including `ProxyCommand` and `LocalCommand`, is dropped instead of passed on.
 enum SSHOptions {
+    /// The three fields the Add and Edit sheet edits. `other` holds every token that is not `-p`
+    /// or `-i`, so a split and a compose round-trip.
+    struct Fields: Equatable {
+        var port = ""
+        var identity = ""
+        var other = ""
+    }
+
+    /// The fields as the owner typed them, before the allowlist. The Test connection sends this, so
+    /// the engine can report how many tokens it drops.
+    static func raw(port: String, identity: String, other: String) -> String {
+        var parts: [String] = []
+        let port = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        let identity = identity.trimmingCharacters(in: .whitespacesAndNewlines)
+        let other = other.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !port.isEmpty { parts += ["-p", port] }
+        if !identity.isEmpty { parts += ["-i", identity] }
+        if !other.isEmpty { parts.append(other) }
+        return parts.joined(separator: " ")
+    }
+
+    /// The saved form: always sanitized, so no flag `ssh` could read as a command reaches the file.
+    static func compose(port: String, identity: String, other: String) -> String {
+        sanitized(raw(port: port, identity: identity, other: other))
+    }
+
+    static func split(_ options: String) -> Fields {
+        let tokens = options.split(whereSeparator: \.isWhitespace).map(String.init)
+        var fields = Fields()
+        var rest: [String] = []
+        var index = 0
+        while index < tokens.count {
+            switch tokens[index] {
+            case "-p" where index + 1 < tokens.count:
+                fields.port = tokens[index + 1]
+                index += 2
+            case "-i" where index + 1 < tokens.count:
+                fields.identity = tokens[index + 1]
+                index += 2
+            default:
+                rest.append(tokens[index])
+                index += 1
+            }
+        }
+        fields.other = rest.joined(separator: " ")
+        return fields
+    }
+
+    /// How many tokens `sanitized` removes, so the sheet can say what it will not pass on.
+    static func droppedTokens(_ raw: String) -> Int {
+        raw.split(whereSeparator: \.isWhitespace).count - sanitized(raw).split(whereSeparator: \.isWhitespace).count
+    }
+
     private static let allowedKeys: Set<String> = [
         "port", "identityfile", "identitiesonly", "user", "proxyjump",
         "stricthostkeychecking", "userknownhostsfile", "serveraliveinterval",

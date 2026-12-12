@@ -81,6 +81,7 @@ extension SelfTest {
         checkRemoteRows()
         checkRemoteUsage()
         await checkRemoteModel()
+        await checkRemoteSheet()
     }
 
     private static func line(_ status: SettingsStatus, _ text: String) -> RemoteMachineStatus.Line { .init(status: status, text: text) }
@@ -357,6 +358,124 @@ extension SelfTest {
         check("the model remembers the setup version of a machine that answered, and not of one that did not",
               unknown.known == ["a@b": 27], "\(unknown.known)")
     }
+
+    private static func checkRemoteSheet() async {
+        let key = "juniper@10.98.99.100"
+        let composed = SSHOptions.compose(port: "2222", identity: "~/.ssh/id_ed25519", other: "-o ServerAliveInterval=30 -4")
+        check("compose turns the three fields into -p, -i, and the other options",
+              composed == "-p 2222 -i ~/.ssh/id_ed25519 -o ServerAliveInterval=30 -4", composed)
+        let fields = SSHOptions.split(composed)
+        check("split reads the three fields back out of a composed value",
+              fields == SSHOptions.Fields(port: "2222", identity: "~/.ssh/id_ed25519", other: "-o ServerAliveInterval=30 -4"),
+              "\(fields)")
+        check("compose and split round-trip through the stored form",
+              SSHOptions.compose(port: fields.port, identity: fields.identity, other: fields.other) == composed)
+        check("empty fields compose to nothing and split back to empty",
+              SSHOptions.compose(port: "", identity: "", other: "") == "" && SSHOptions.split("") == SSHOptions.Fields())
+        check("an out-of-range port is not saved", SSHOptions.compose(port: "70000", identity: "", other: "") == "")
+        check("an identity path with a shell character is not saved",
+              SSHOptions.compose(port: "", identity: "bad|path", other: "") == "")
+        check("the dropped count matches what sanitized removes", SSHOptions.droppedTokens("-i bad|path -4") == 2,
+              "\(SSHOptions.droppedTokens("-i bad|path -4"))")
+
+        let listed = RemoteHost(user: "juniper", host: "10.98.99.100", sshOptions: "-p 2222", connect: true)
+        let blank = RemoteHostEditor(mode: .add, existing: [listed], save: { _ in })
+        check("an empty sheet cannot save and says nothing yet",
+              !blank.canSave && blank.userError == nil && blank.hostError == nil)
+        blank.user = "juniper"
+        blank.host = "10.98.99.100"
+        check("a key already in the list shows Already in the list. under Host",
+              blank.hostError == "Already in the list." && blank.duplicate && !blank.canSave, blank.hostError ?? "none")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vj-selftest-sheet-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RemoteHostStore(url: directory.appendingPathComponent("remotes.json"))
+        try? store.save([listed])
+        let model = RemoteMachinesModel(store: store, engine: Engine(path: "/nonexistent"), source: nil, refresh: {})
+        model.reload()
+
+        var saves = 0
+        let badUser = RemoteHostEditor(mode: .add, existing: model.hosts, save: { _ in saves += 1 })
+        badUser.user = "bad user"
+        badUser.host = "10.98.99.101"
+        check("a user with a space shows an inline error and does not save",
+              badUser.userError != nil && !badUser.canSave && !badUser.save() && saves == 0, badUser.userError ?? "none")
+        let badHost = RemoteHostEditor(mode: .add, existing: model.hosts, save: { _ in saves += 1 })
+        badHost.user = "dev"
+        badHost.host = "bad host!"
+        check("a host with a space and a bang shows an inline error and does not save",
+              badHost.hostError != nil && !badHost.canSave && !badHost.save() && saves == 0, badHost.hostError ?? "none")
+
+        let duplicate = RemoteHostEditor(mode: .add, existing: model.hosts, save: { host in saves += 1; try model.add(host) })
+        duplicate.user = "juniper"
+        duplicate.host = "10.98.99.100"
+        check("Add on a duplicate refuses before the store is called",
+              !duplicate.save() && saves == 0 && (try? store.load())?.count == 1, "\(saves)")
+        check("the store refuses a duplicate key even when the sheet does not check",
+              throwsDuplicate { try model.add(listed) } && (try? store.load())?.count == 1)
+
+        let good = RemoteHostEditor(mode: .add, existing: model.hosts, save: { try model.add($0) })
+        good.user = "dev"
+        good.host = "10.98.99.101"
+        good.fields = SSHOptions.Fields(port: "2222", identity: "~/.ssh/id", other: "-4")
+        good.connect = true
+        let added = good.save()
+        let saved = (try? store.load()) ?? []
+        check("a valid Add saves the sanitized options and connect true, and the model reloads the list",
+              added && saved.count == 2 && saved.last?.sshOptions == "-p 2222 -i ~/.ssh/id -4"
+                  && saved.last?.connect == true && model.hosts.map(\.key) == saved.map(\.key), "\(saved)")
+
+        let original = saved.last!
+        let edit = RemoteHostEditor(mode: .edit(original), existing: model.hosts, save: { try model.update($0) })
+        check("Edit fills the fields from the stored options and keeps the key as text",
+              edit.user == "dev" && edit.host == "10.98.99.101" && edit.connect
+                  && edit.fields == SSHOptions.Fields(port: "2222", identity: "~/.ssh/id", other: "-4"),
+              "\(edit.fields)")
+        edit.fields.port = "2200"
+        edit.connect = false
+        let updated = edit.save()
+        let edited = (try? store.load()) ?? []
+        check("Save keeps the key and changes only the options and the connect flag",
+              updated && edited.count == 2 && edited.last == RemoteHost(user: "dev", host: "10.98.99.101",
+                                                                       sshOptions: "-p 2200 -i ~/.ssh/id -4", connect: false),
+              "\(edited)")
+
+        let failures: [(String, String)] = [
+            ("bad-host", "That user or host is not valid. Check both, then test again."),
+            ("auth", "Sign-in failed. Add your SSH key to that machine's ~/.ssh/authorized_keys, then test again."),
+            ("hostkey", "This machine's host key is not trusted yet. Connect once in Terminal with ssh \(key) to accept it, then test again."),
+            ("unreachable", "The machine did not answer. Check that it is on, that its address is right, and that sshd is running."),
+            ("timeout", "The connection timed out. Check the network, then test again."),
+            ("no-engine", "VibeJump's engine is missing, so the connection cannot be tested."),
+            ("engine", "The connection test failed. Try again."),
+            ("exit-2", "The connection test failed (exit 2)."),
+        ]
+        for (reason, text) in failures {
+            check("the \(reason) failure has owner-facing text", RemoteHostSheetText.failure(reason, key: key) == text,
+                  RemoteHostSheetText.failure(reason, key: key))
+        }
+        let hostkey = RemoteHostSheetText.failure("hostkey", key: key).lowercased()
+        check("the host-key text tells the owner to connect in Terminal and never offers to skip the check",
+              hostkey.contains("terminal") && !hostkey.contains("skip") && !hostkey.contains("stricthostkeychecking"))
+
+        let ok = RemoteHostSheetText.line(TestHostResult(ok: true, setup: 28, tmux: true, python3: true, dropped: 0, reason: nil), key: key)
+        check("a healthy result reads Connection works and the setup version",
+              ok == (.ok, "Connection works. Set up, version 28."), "\(ok)")
+        let dropped = RemoteHostSheetText.line(TestHostResult(ok: true, setup: 11, tmux: true, python3: true, dropped: 2, reason: nil), key: key)
+        check("a result with dropped options says how many", dropped.text == "Connection works. Set up, version 11. 2 SSH options are not passed to ssh.",
+              dropped.text)
+        let unset = RemoteHostSheetText.line(TestHostResult(ok: true, setup: nil, tmux: false, python3: true, dropped: 0, reason: nil), key: key)
+        check("a machine not set up warns and names the missing tool",
+              unset == (.warning, "Connection works. The machine is not set up yet. tmux is not installed."), "\(unset)")
+        let failed = RemoteHostSheetText.line(.failure("auth"), key: key)
+        check("a failed result is an error with its owner-facing text",
+              failed == (.error, RemoteHostSheetText.failure("auth", key: key)), "\(failed)")
+    }
+
+    private static func throwsDuplicate(_ body: () throws -> Void) -> Bool {
+        do { try body(); return false } catch RemoteHostStoreError.duplicateKey { return true } catch { return false }
+    }
 }
 
 extension SelfTest {
@@ -376,5 +495,37 @@ extension SelfTest {
             try? data.write(to: dir.appendingPathComponent(file))
             print("wrote \(file)")
         }
+    }
+
+    /// The Add sheet in light and dark, and an Edit sheet. Each carries a fixture Test connection
+    /// line, so no render runs ssh.
+    static func renderRemoteSheets(into dir: URL, defaults: UserDefaults, settingsFile: URL) async {
+        let ok = TestHostResult(ok: true, setup: 28, tmux: true, python3: true, dropped: 1, reason: nil)
+        let cases: [(String, RemoteHostEditor, Bool)] = [
+            ("add", sheetEditor(.add, result: ok), false),
+            ("add-dark", sheetEditor(.add, result: ok), true),
+            ("edit", sheetEditor(.edit(RemoteHost(user: "dev", host: "192.0.2.11",
+                                                  sshOptions: "-p 2222 -i ~/.ssh/id_ed25519", connect: true)),
+                                 result: .failure("hostkey")), false),
+        ]
+        for (name, editor, dark) in cases {
+            guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark,
+                                                       remote: .fixture(), remoteSheet: editor),
+                  let data = shot.frame.representation(using: .png, properties: [:]) else { continue }
+            let file = "render-settings-remote-\(name).png"
+            try? data.write(to: dir.appendingPathComponent(file))
+            print("wrote \(file)")
+        }
+    }
+
+    @MainActor
+    private static func sheetEditor(_ mode: RemoteHostEditor.Mode, result: TestHostResult) -> RemoteHostEditor {
+        let editor = RemoteHostEditor(mode: mode, existing: [], result: result, save: { _ in })
+        if case .add = mode {
+            editor.user = "juniper"
+            editor.host = "192.0.2.10"
+            editor.fields = SSHOptions.Fields(port: "2222", identity: "~/.ssh/id_ed25519", other: "-o ServerAliveInterval=30")
+        }
+        return editor
     }
 }

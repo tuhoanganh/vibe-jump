@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The words a machine's row shows. Pure, so a table test covers every combination of tunnel
@@ -146,6 +147,63 @@ extension SetupResult {
     }
 }
 
+/// The words a Test connection result shows. Pure, so a table test covers every reason the engine
+/// reports. The host-key text never offers to skip the check.
+enum RemoteHostSheetText {
+    static func line(_ result: TestHostResult, key: String) -> (status: SettingsStatus, text: String) {
+        guard result.ok else { return (.error, failure(result.reason ?? "engine", key: key)) }
+        var sentences = ["Connection works."]
+        var warning = false
+        if let setup = result.setup {
+            sentences.append("Set up, version \(setup).")
+        } else {
+            sentences.append("The machine is not set up yet.")
+            warning = true
+        }
+        var missing: [String] = []
+        if !result.tmux { missing.append("tmux") }
+        if !result.python3 { missing.append("python3") }
+        if !missing.isEmpty {
+            sentences.append("\(listing(missing)) not installed.")
+            warning = true
+        }
+        if result.dropped > 0 {
+            sentences.append(result.dropped == 1 ? "1 SSH option is not passed to ssh." : "\(result.dropped) SSH options are not passed to ssh.")
+        }
+        return (warning ? .warning : .ok, sentences.joined(separator: " "))
+    }
+
+    static func failure(_ reason: String, key: String) -> String {
+        switch reason {
+        case "bad-host":
+            return "That user or host is not valid. Check both, then test again."
+        case "auth":
+            return "Sign-in failed. Add your SSH key to that machine's ~/.ssh/authorized_keys, then test again."
+        case "hostkey":
+            return "This machine's host key is not trusted yet. Connect once in Terminal with ssh \(key) to accept it, then test again."
+        case "unreachable":
+            return "The machine did not answer. Check that it is on, that its address is right, and that sshd is running."
+        case "timeout":
+            return "The connection timed out. Check the network, then test again."
+        case "no-engine":
+            return "VibeJump's engine is missing, so the connection cannot be tested."
+        case "engine":
+            return "The connection test failed. Try again."
+        default:
+            guard reason.hasPrefix("exit-") else { return "The connection test failed." }
+            return "The connection test failed (exit \(reason.dropFirst("exit-".count)))."
+        }
+    }
+
+    private static func listing(_ items: [String]) -> String {
+        switch items.count {
+        case 1: return "\(items[0]) is"
+        case 2: return "\(items[0]) and \(items[1]) are"
+        default: return items.dropLast().joined(separator: ", ") + ", and \(items.last!) are"
+        }
+    }
+}
+
 /// What the Remote Machines pane reads and changes: the list, the setup runs, and the one-time
 /// import. It never touches Telegram, so Disconnect leaves a machine's bridge running.
 @MainActor
@@ -206,6 +264,35 @@ final class RemoteMachinesModel: ObservableObject {
         }
     }
 
+    func testHost(user: String, host: String, sshOptions: String) async -> TestHostResult {
+        await engine.testHost(user: user, host: host, sshOptions: sshOptions)
+    }
+
+    /// Adds one machine the sheet built. A key already in the file is refused by `store.save`, so
+    /// two rows can never share a tunnel or a Telegram token.
+    func add(_ host: RemoteHost) throws {
+        var list = try loadList()
+        guard !list.contains(where: { $0.key == host.key }) else { throw RemoteHostStoreError.duplicateKey(host.key) }
+        list.append(host)
+        try store.save(list)
+        hosts = list
+        loadError = nil
+        refresh()
+    }
+
+    /// Changes only the options and the connect flag. The key is what the tunnel, the Telegram
+    /// token, and topics share, so a new address is Remove then Add.
+    func update(_ host: RemoteHost) throws {
+        var list = try loadList()
+        guard let index = list.firstIndex(where: { $0.key == host.key }) else { throw RemoteHostStoreError.duplicateKey(host.key) }
+        list[index].sshOptions = host.sshOptions
+        list[index].connect = host.connect
+        try store.save(list)
+        hosts = list
+        loadError = nil
+        refresh()
+    }
+
     func setUp(_ key: String) async {
         guard !busy.contains(key) else { return }
         busy.insert(key)
@@ -258,14 +345,254 @@ struct RemoteMachinesFixture {
     var now: Date
 }
 
+/// The Add and Edit sheet's state: the fields, their validation, the Test connection result, and
+/// the save. The engine and the store arrive as closures, so a test drives it without either.
+@MainActor
+final class RemoteHostEditor: ObservableObject, Identifiable {
+    enum Mode: Equatable {
+        case add
+        case edit(RemoteHost)
+    }
+
+    typealias TestAction = (_ user: String, _ host: String, _ sshOptions: String) async -> TestHostResult
+    typealias SaveAction = (RemoteHost) throws -> Void
+
+    let id = UUID()
+    let mode: Mode
+    private let existing: Set<String>
+    private let testAction: TestAction?
+    private let saveAction: SaveAction
+
+    @Published var user: String
+    @Published var host: String
+    @Published var connect: Bool
+    @Published var fields: SSHOptions.Fields
+    @Published private(set) var testing = false
+    @Published private(set) var result: TestHostResult?
+    @Published private(set) var saveError: String?
+    /// Set by the first Add or Save, so an empty field starts explaining itself only then.
+    @Published private(set) var attempted = false
+
+    init(mode: Mode, existing: [RemoteHost], test: TestAction? = nil, result: TestHostResult? = nil,
+         save: @escaping SaveAction) {
+        self.mode = mode
+        self.existing = Set(existing.map(\.key))
+        self.testAction = test
+        self.result = result
+        self.saveAction = save
+        switch mode {
+        case .add:
+            user = ""
+            host = ""
+            connect = true
+            fields = SSHOptions.Fields()
+        case .edit(let original):
+            user = original.user
+            host = original.host
+            connect = original.connect
+            fields = SSHOptions.split(original.sshOptions)
+        }
+    }
+
+    var isEditing: Bool { if case .edit = mode { true } else { false } }
+    var title: String { isEditing ? "Edit Machine" : "Add Machine" }
+    var saveTitle: String { isEditing ? "Save" : "Add" }
+    var key: String { "\(trimmedUser)@\(trimmedHost)" }
+
+    var userError: String? {
+        let value = trimmedUser
+        if value.isEmpty { return attempted ? "Enter a user name." : nil }
+        if case .failure = RemoteHost.validated(user: value, host: "example.test") {
+            return "Use letters, digits, dots, dashes, and underscores."
+        }
+        return nil
+    }
+
+    var hostError: String? {
+        if duplicate { return "Already in the list." }
+        let value = trimmedHost
+        if value.isEmpty { return attempted ? "Enter a host name or address." : nil }
+        if case .failure = RemoteHost.validated(user: "user", host: value) {
+            return "Use a name or IPv4 address with letters, digits, dots, and dashes."
+        }
+        return nil
+    }
+
+    var duplicate: Bool {
+        guard case .add = mode, !trimmedUser.isEmpty, !trimmedHost.isEmpty else { return false }
+        return existing.contains(key)
+    }
+
+    var canTest: Bool {
+        guard !testing, !trimmedUser.isEmpty, !trimmedHost.isEmpty else { return false }
+        guard case .success = RemoteHost.validated(user: trimmedUser, host: "example.test") else { return false }
+        guard case .success = RemoteHost.validated(user: "user", host: trimmedHost) else { return false }
+        return true
+    }
+
+    var canSave: Bool {
+        !trimmedUser.isEmpty && !trimmedHost.isEmpty && userError == nil && hostError == nil
+    }
+
+    var droppedNote: String? {
+        let count = SSHOptions.droppedTokens(SSHOptions.raw(port: fields.port, identity: fields.identity, other: fields.other))
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 SSH option is not passed to ssh." : "\(count) SSH options are not passed to ssh."
+    }
+
+    /// Sends the fields before the allowlist, so the engine's `dropped` count says what it refused.
+    func test() async {
+        guard let testAction, canTest else { return }
+        testing = true
+        result = nil
+        let options = SSHOptions.raw(port: fields.port, identity: fields.identity, other: fields.other)
+        result = await testAction(trimmedUser, trimmedHost, options)
+        testing = false
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        attempted = true
+        guard canSave, let remote = validatedHost() else { return false }
+        do {
+            try saveAction(remote)
+            saveError = nil
+            return true
+        } catch RemoteHostStoreError.duplicateKey {
+            saveError = "Already in the list."
+            return false
+        } catch {
+            saveError = "The machine list could not be saved."
+            return false
+        }
+    }
+
+    private var trimmedUser: String { user.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func validatedHost() -> RemoteHost? {
+        guard case .success(let remote) = RemoteHost.validated(
+            user: trimmedUser, host: trimmedHost,
+            sshOptions: SSHOptions.compose(port: fields.port, identity: fields.identity, other: fields.other),
+            connect: connect) else { return nil }
+        return remote
+    }
+}
+
+/// The Add and Edit sheet. Add takes a user and host; Edit shows them as text because the key is
+/// what the tunnel, the Telegram token, and topics share.
+struct RemoteHostSheet: View {
+    @ObservedObject var editor: RemoteHostEditor
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.three) {
+            Text(editor.title).font(.system(size: SettingsMetrics.headerTitle, weight: .semibold))
+            Form {
+                Section { machineRows }
+                Section { optionRows }
+                Section {
+                    SettingsRow(title: editor.isEditing ? "Connect" : "Connect after adding",
+                                detail: "VibeJump keeps the tunnel up while this machine is connected.") {
+                        Toggle("", isOn: $editor.connect).labelsHidden()
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .frame(height: SettingsMetrics.sheetFormHeight)
+            HStack(spacing: SettingsMetrics.actionGap) {
+                SettingsAction(editor.testing ? "Testing…" : "Test Connection") {
+                    Task { await editor.test() }
+                }
+                .disabled(!editor.canTest)
+                if editor.testing { ProgressView().controlSize(.small) }
+                Spacer(minLength: 0)
+            }
+            if let result = editor.result {
+                let line = RemoteHostSheetText.line(result, key: editor.key)
+                StatusLine(line.status, line.text)
+            }
+            if let saveError = editor.saveError { StatusLine(.error, saveError) }
+            HStack(spacing: SettingsMetrics.actionGap) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: dismiss).keyboardShortcut(.cancelAction)
+                Button(editor.saveTitle) { if editor.save() { dismiss() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!editor.canSave)
+            }
+        }
+        .padding(.horizontal, Space.three)
+        .padding(.vertical, Space.three)
+        .frame(width: SettingsMetrics.sheetWidth)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var machineRows: some View {
+        if editor.isEditing {
+            SettingsRow(title: "User") {
+                Text(editor.user).font(TypeRole.body.font(scale: 1)).textSelection(.enabled)
+            }
+            SettingsRow(title: "Host") {
+                Text(editor.host)
+                    .font(.system(size: TypeRole.body.size, design: HostAddress.isLiteral(editor.host) ? .monospaced : .default))
+                    .textSelection(.enabled)
+            }
+        } else {
+            SettingsRow(title: "User", detail: editor.userError, detailColor: SettingsStatus.error.textColor) {
+                TextField("User", text: $editor.user, prompt: Text("juniper"))
+                    .labelsHidden().textFieldStyle(.roundedBorder).frame(width: SettingsMetrics.secretField)
+            }
+            SettingsRow(title: "Host", detail: editor.hostError, detailColor: SettingsStatus.error.textColor) {
+                TextField("Host", text: $editor.host, prompt: Text("192.0.2.10"))
+                    .labelsHidden().textFieldStyle(.roundedBorder).frame(width: SettingsMetrics.secretField)
+            }
+        }
+    }
+
+    @ViewBuilder private var optionRows: some View {
+        SettingsRow(title: "Port", detail: "Leave empty for 22.") {
+            TextField("Port", text: $editor.fields.port, prompt: Text("22"))
+                .labelsHidden().textFieldStyle(.roundedBorder).frame(width: SettingsMetrics.portField)
+        }
+        SettingsRow(title: "Identity file") {
+            HStack(spacing: Space.two) {
+                TextField("Identity file", text: $editor.fields.identity, prompt: Text("~/.ssh/id_ed25519"))
+                    .labelsHidden().textFieldStyle(.roundedBorder).frame(width: SettingsMetrics.secretField)
+                SettingsAction("Choose…", action: chooseIdentity)
+            }
+        }
+        SettingsRow(title: "Other SSH options",
+                    detail: editor.droppedNote ?? "For example -o ServerAliveInterval=30.",
+                    detailColor: editor.droppedNote == nil ? Ink.secondary : SettingsStatus.warning.textColor) {
+            TextField("Other SSH options", text: $editor.fields.other, prompt: Text("-o ServerAliveInterval=30"))
+                .labelsHidden().textFieldStyle(.roundedBorder).frame(width: SettingsMetrics.secretField)
+        }
+    }
+
+    private func chooseIdentity() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an Identity File"
+        panel.directoryURL = URL(fileURLWithPath: NSString(string: "~/.ssh").expandingTildeInPath, isDirectory: true)
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        editor.fields.identity = (url.path as NSString).abbreviatingWithTildeInPath
+    }
+}
+
 struct RemoteMachinesPane: View {
     @ObservedObject var model: RemoteMachinesModel
     @ObservedObject var store: SessionStore
     var fixture: RemoteMachinesFixture?
-    var onAdd: (() -> Void)?
-    var onEdit: ((String) -> Void)?
+    /// A render shows the sheet over the pane. The real window presents it as a sheet.
+    var previewSheet: RemoteHostEditor?
     var onRemove: ((String) -> Void)?
 
+    @State private var editor: RemoteHostEditor?
     @State private var now = Date()
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -289,8 +616,7 @@ struct RemoteMachinesPane: View {
                 if rows.isEmpty, model.loadError == nil {
                     Text("No machines yet.").font(TypeRole.secondary.font(scale: 1)).foregroundStyle(Ink.secondary)
                 }
-                AddRow(title: "Add Machine…") { onAdd?() }
-                    .disabled(onAdd == nil)
+                AddRow(title: "Add Machine…") { present(.add) }
             }
             if model.vibeIslandReadable {
                 DisclosureCard(title: "Vibe Island", symbol: "square.and.arrow.down") {
@@ -308,6 +634,39 @@ struct RemoteMachinesPane: View {
         }
         .onChange(of: store.snapshot?.generatedAt) { model.note(store.snapshot?.hosts ?? []) }
         .onReceive(tick) { if fixture == nil { now = $0 } }
+        .sheet(item: $editor) { editor in
+            RemoteHostSheet(editor: editor) { self.editor = nil }
+        }
+        .overlay {
+            if let previewSheet { sheetPreview(previewSheet) }
+        }
+    }
+
+    /// Add and Edit both open the sheet. The engine and the store arrive as closures, so the sheet
+    /// stays testable without either.
+    private func present(_ mode: RemoteHostEditor.Mode) {
+        editor = RemoteHostEditor(mode: mode, existing: model.hosts,
+                                  test: { user, host, options in await model.testHost(user: user, host: host, sshOptions: options) },
+                                  save: { host in
+                                      switch mode {
+                                      case .add: try model.add(host)
+                                      case .edit: try model.update(host)
+                                      }
+                                  })
+    }
+
+    private func sheetPreview(_ editor: RemoteHostEditor) -> some View {
+        ZStack {
+            Color.black.opacity(0.28)
+            RemoteHostSheet(editor: editor, dismiss: {})
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Ink.separator)
+                }
+                .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+                .padding(Space.three)
+        }
+        .ignoresSafeArea()
     }
 
     private func tunnelLine(_ row: RemoteMachineEntry) -> some View {
@@ -358,9 +717,10 @@ struct RemoteMachinesPane: View {
                 if row.fromFile {
                     Text("From ~/.config/vibe-jump/hosts").font(TypeRole.secondary.font(scale: 1)).foregroundStyle(Ink.secondary)
                 } else {
-                    SettingsAction("Edit") { onEdit?(row.key) }
-                        .disabled(onEdit == nil)
-                        .accessibilityLabel("Edit \(row.key)")
+                    SettingsAction("Edit") {
+                        if let host = model.hosts.first(where: { $0.key == row.key }) { present(.edit(host)) }
+                    }
+                    .accessibilityLabel("Edit \(row.key)")
                     SettingsAction("Remove", confirmation: .init(
                         title: "Remove \(row.key)?",
                         message: "VibeJump removes its hooks, shell and tmux blocks, and the Telegram bridge from that machine, then forgets it. Backups stay on the machine.",

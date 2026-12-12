@@ -15,7 +15,8 @@ enum SettingsRender {
     static func shot(defaults: UserDefaults, settingsFile: URL, dark: Bool = false, omniRoute: Data? = nil,
                      accountHover: String? = nil, scrollToEnd: Bool = false, hotkey: HotkeyManager? = nil,
                      connectedHosts: [String]? = nil, telegramSecrets: SecretStore? = nil, telegramPins: [TelegramPin] = [],
-                     telegramSupport: URL? = nil, remote: RemoteRender = RemoteRender(), step: Duration = .milliseconds(150)) async -> Shot? {
+                     telegramSupport: URL? = nil, remote: RemoteRender = RemoteRender(), remoteSheet: RemoteHostEditor? = nil,
+                     step: Duration = .milliseconds(150)) async -> Shot? {
         let engine = Engine.resolve()
         let store = SessionStore(engine: engine, defaults: defaults)
         if omniRoute != nil { defaults.set(true, forKey: RouterUsagePoller.savedKey) }
@@ -30,7 +31,7 @@ enum SettingsRender {
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),
                          defaults: defaults, router: router, telegram: telegram, remoteMachines: remoteMachines,
                          useNewPort: {}, settingsFile: settingsFile, accountHover: accountHover, connectedHostsFixture: connectedHosts,
-                         remoteFixture: remote.fixture)
+                         remoteFixture: remote.fixture, remoteSheet: remoteSheet)
                 // An offscreen window never becomes key, so draw what a key window shows.
                 .environment(\.controlActiveState, .key))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -309,6 +310,7 @@ extension SelfTest {
         }
 
         await renderRemoteMachineVariants(into: dir, defaults: defaults, settingsFile: settingsFile)
+        await renderRemoteSheets(into: dir, defaults: defaults, settingsFile: settingsFile)
 
         for dark in [false, true] {
             guard let shot = await SettingsRender.shotComponents(dark: dark, step: .milliseconds(60)),

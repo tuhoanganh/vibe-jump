@@ -19,6 +19,9 @@ enum SettingsMetrics {
     static let contentInset: CGFloat = 20
     static let actionGap: CGFloat = 10
     static let secretField: CGFloat = 220
+    static let portField: CGFloat = 70
+    static let sheetWidth: CGFloat = 520
+    static let sheetFormHeight: CGFloat = 330
     static let openPanelColumn: CGFloat = 80
     static let soundColumn: CGFloat = 120
     static let rowDetailGap: CGFloat = Space.half
