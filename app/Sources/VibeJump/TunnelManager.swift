@@ -2,8 +2,9 @@ import Foundation
 
 enum TunnelPhase: Equatable {
     case connecting
-    case up(remotePort: UInt16)
-    case down(reason: String, retryAt: Date)
+    case up(remotePort: UInt16, since: Date)
+    /// `failures` counts consecutive failed attempts, and resets after a connection that stayed up.
+    case down(reason: String, retryAt: Date, failures: Int)
 }
 
 @MainActor
@@ -174,9 +175,10 @@ final class TunnelManager: ObservableObject {
     private func handle(line: String, _ host: String, _ tunnel: Tunnel) {
         if let remotePort = Self.allocatedPort(in: line) {
             guard tunnel.upSince == nil else { return }
-            tunnel.upSince = Date()
+            let since = Date()
+            tunnel.upSince = since
             tunnel.deadline?.cancel()
-            setPhase(host, .up(remotePort: remotePort))
+            setPhase(host, .up(remotePort: remotePort, since: since))
             announce(remotePort: remotePort, token: tunnel.token, to: tunnel)
             return
         }
@@ -224,7 +226,7 @@ final class TunnelManager: ObservableObject {
         tunnel.process = nil
         tunnel.failures += 1
         let delay = Self.backoffDelay(failures: tunnel.failures, steps: backoff)
-        setPhase(host, .down(reason: reason, retryAt: Date().addingTimeInterval(delay)))
+        setPhase(host, .down(reason: reason, retryAt: Date().addingTimeInterval(delay), failures: tunnel.failures))
         let generation = tunnel.generation
         tunnel.retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -256,8 +258,8 @@ final class TunnelManager: ObservableObject {
         phases[host] = phase
         switch phase {
         case .connecting: AppLog.write("tunnel \(host) connecting")
-        case .up(let port): AppLog.write("tunnel \(host) up, VM port \(port)")
-        case .down(let reason, let retryAt):
+        case .up(let port, _): AppLog.write("tunnel \(host) up, VM port \(port)")
+        case .down(let reason, let retryAt, _):
             AppLog.write("tunnel \(host) down: \(reason), retry in \(Self.seconds(retryAt.timeIntervalSinceNow))s")
         }
     }

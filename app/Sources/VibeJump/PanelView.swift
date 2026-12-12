@@ -452,9 +452,9 @@ private struct TunnelBadge: View {
 
     private var look: (state: IndicatorState, label: String, help: String) {
         switch phase {
-        case .up(let port): (.done, "tunnel", "Hook tunnel up, VM port \(port)")
+        case .up(let port, _): (.done, "tunnel", "Hook tunnel up, VM port \(port)")
         case .connecting: (.waiting, "connecting", "Hook tunnel connecting")
-        case .down(let reason, let retryAt):
+        case .down(let reason, let retryAt, _):
             (.error, "tunnel down", "\(reason)\nRetrying at \(Self.clock.string(from: retryAt))")
         }
     }

@@ -139,6 +139,7 @@ enum SelfTest {
         await checkTheme(engine)
         await checkSettings()
         checkRemoteHosts()
+await checkRemotePane()
         await checkEditMenu()
         await checkNaming(engine)
         await checkHotkeys(engine)
@@ -350,9 +351,9 @@ extension SelfTest {
         renderIndicators(prefix: prefix)
         let store = SessionStore(engine: .resolve())
         store.tunnels = [
-            "user@192.0.2.10": .up(remotePort: 42421),
+            "user@192.0.2.10": .up(remotePort: 42421, since: Date().addingTimeInterval(-120)),
             "dev@192.0.2.11": .connecting,
-            "old@192.0.2.12": .down(reason: "ssh: connect to host 192.0.2.12 port 22: Operation timed out", retryAt: Date().addingTimeInterval(8)),
+            "old@192.0.2.12": .down(reason: "ssh: connect to host 192.0.2.12 port 22: Operation timed out", retryAt: Date().addingTimeInterval(8), failures: 3),
         ]
         store.applyUsage(usageFixture(), host: usageHost)
         store.refresh()
