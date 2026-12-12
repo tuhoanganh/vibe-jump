@@ -25,7 +25,7 @@ enum SettingsRender {
         let telegram = TelegramSettings(defaults: defaults, secrets: telegramSecrets ?? EphemeralSecrets())
         if let telegramSupport { telegram.storePins(in: telegramSupport) }
         telegramPins.forEach(telegram.pin)
-        let remoteMachines = RemoteMachinesModel(store: remote.store, engine: engine, source: remote.source, refresh: {})
+        let remoteMachines = RemoteMachinesModel(store: remote.store, engine: engine, source: remote.source, refresh: {}, telegram: telegram)
         remoteMachines.seedKnown(remote.fixture?.known ?? [:])
         let window = SettingsView.makeWindow(
             SettingsView(hotkey: hotkey ?? HotkeyManager(defaults: defaults), store: store, enginePath: engine.path, eventLog: HookEventLog(),

@@ -91,6 +91,8 @@ struct RemoteMachineEntry: Identifiable, Equatable {
     let usage: String
     let overall: SettingsStatus
     let busy: Bool
+    let removing: Bool
+    let removeFailure: String?
     let setupVersion: Int?
 
     var id: String { key }
@@ -105,6 +107,8 @@ struct RemoteMachineEntry: Identifiable, Equatable {
         var known: [String: Int] = [:]
         var outcomes: [String: SetupResult] = [:]
         var busy: Set<String> = []
+        var removing: Set<String> = []
+        var removeFailures: [String: String] = [:]
         var now = Date()
     }
 
@@ -124,6 +128,7 @@ struct RemoteMachineEntry: Identifiable, Equatable {
         let version = (outcome?.ok == true ? outcome?.version : nil) ?? (answered ? polled : polled ?? inputs.known[key])
         let tunnel = RemoteMachineStatus.tunnel(connect: connect, phase: inputs.tunnels[key], now: inputs.now)
         let busy = inputs.busy.contains(key)
+        let removing = inputs.removing.contains(key)
         let setup: RemoteMachineStatus.Line
         if busy {
             setup = .init(status: .busy, text: "Setting up…")
@@ -134,8 +139,8 @@ struct RemoteMachineEntry: Identifiable, Equatable {
         }
         return RemoteMachineEntry(key: key, fromFile: fromFile, connect: connect, tunnel: tunnel, setup: setup,
                                 usage: RemoteMachineStatus.usage(inputs.usage[key], now: inputs.now),
-                                overall: RemoteMachineStatus.overall(connect: connect, tunnel: tunnel, setup: setup),
-                                busy: busy, setupVersion: version)
+                                overall: removing ? .busy : RemoteMachineStatus.overall(connect: connect, tunnel: tunnel, setup: setup),
+                                busy: busy, removing: removing, removeFailure: inputs.removeFailures[key], setupVersion: version)
     }
 }
 
@@ -208,9 +213,19 @@ enum RemoteHostSheetText {
 /// import. It never touches Telegram, so Disconnect leaves a machine's bridge running.
 @MainActor
 final class RemoteMachinesModel: ObservableObject {
+    /// A Remove the engine could not finish. The pane shows the reason in the row and asks for a
+    /// second confirm that names what stays on the machine.
+    struct RemoveFailure: Equatable {
+        let key: String
+        let reason: String
+    }
+
     @Published private(set) var hosts: [RemoteHost] = []
     @Published private(set) var loadError: String?
     @Published private(set) var busy: Set<String> = []
+    @Published private(set) var removing: Set<String> = []
+    @Published private(set) var removeFailures: [String: String] = [:]
+    @Published private(set) var forgetCandidate: RemoveFailure?
     @Published private(set) var outcomes: [String: SetupResult] = [:]
     @Published private(set) var importNote: String?
     @Published private(set) var vibeIslandReadable = false
@@ -219,14 +234,21 @@ final class RemoteMachinesModel: ObservableObject {
     let store: RemoteHostStore
     private let engine: Engine
     private let source: VibeIslandSource?
+    /// The token and Telegram machine list Remove forgets. A test instance without one cannot
+    /// complete a removal, so the pane keeps Remove disabled.
+    let telegram: TelegramSettings?
     private let refresh: () -> Void
 
-    init(store: RemoteHostStore, engine: Engine, source: VibeIslandSource?, refresh: @escaping () -> Void) {
+    init(store: RemoteHostStore, engine: Engine, source: VibeIslandSource?, refresh: @escaping () -> Void,
+         telegram: TelegramSettings? = nil) {
         self.store = store
         self.engine = engine
         self.source = source
         self.refresh = refresh
+        self.telegram = telegram
     }
+
+    var canRemove: Bool { telegram != nil }
 
     func reload() {
         do {
@@ -237,6 +259,8 @@ final class RemoteMachinesModel: ObservableObject {
             loadError = "The machine list could not be read."
         }
         outcomes = outcomes.filter { busy.contains($0.key) }
+        let listed = Set(hosts.map(\.key))
+        removeFailures = removeFailures.filter { listed.contains($0.key) }
         importNote = nil
         vibeIslandReadable = source?.snapshot().preference != nil
     }
@@ -294,7 +318,7 @@ final class RemoteMachinesModel: ObservableObject {
     }
 
     func setUp(_ key: String) async {
-        guard !busy.contains(key) else { return }
+        guard !busy.contains(key), !removing.contains(key) else { return }
         busy.insert(key)
         outcomes[key] = nil
         let result = await engine.setup(host: key)
@@ -302,6 +326,46 @@ final class RemoteMachinesModel: ObservableObject {
         outcomes[key] = result
         if result.ok, let version = result.version { known[key] = version }
         refresh()
+    }
+
+    /// Uninstalls VibeJump from the machine while the key is still listed, because the engine
+    /// refuses an unknown host. Only a success forgets the key, its token, and its Telegram entry.
+    func remove(_ key: String) async {
+        guard !removing.contains(key), !busy.contains(key) else { return }
+        removing.insert(key)
+        removeFailures[key] = nil
+        let result = await engine.uninstallRemote(host: key)
+        removing.remove(key)
+        guard result.ok else {
+            let failure = RemoveFailure(key: key, reason: result.reason ?? "engine")
+            removeFailures[key] = failure.reason
+            forgetCandidate = failure
+            return
+        }
+        forget(key)
+    }
+
+    /// The second confirm's Forget anyway. Nothing contacted the machine a second time.
+    func forgetAnyway(_ key: String) {
+        forget(key)
+        forgetCandidate = nil
+    }
+
+    func dismissForget() { forgetCandidate = nil }
+
+    private func forget(_ key: String) {
+        telegram?.forgetRemoteHost(key)
+        removeFailures[key] = nil
+        do {
+            var list = try loadList()
+            list.removeAll { $0.key == key }
+            try store.save(list)
+            hosts = list
+            loadError = nil
+            refresh()
+        } catch {
+            loadError = "The machine list could not be saved."
+        }
     }
 
     /// Adds the Vibe Island machines the list does not hold. Never changes or removes a listed one.
@@ -343,6 +407,8 @@ struct RemoteMachinesFixture {
     var usage: [String: HostUsage]
     var known: [String: Int]
     var now: Date
+    var removing: Set<String> = []
+    var removeFailures: [String: String] = [:]
 }
 
 /// The Add and Edit sheet's state: the fields, their validation, the Test connection result, and
@@ -590,7 +656,6 @@ struct RemoteMachinesPane: View {
     var fixture: RemoteMachinesFixture?
     /// A render shows the sheet over the pane. The real window presents it as a sheet.
     var previewSheet: RemoteHostEditor?
-    var onRemove: ((String) -> Void)?
 
     @State private var editor: RemoteHostEditor?
     @State private var now = Date()
@@ -599,10 +664,17 @@ struct RemoteMachinesPane: View {
     private var inputs: RemoteMachineEntry.Inputs {
         if let fixture {
             return .init(snapshotHosts: fixture.snapshotHosts, remoteSetupVersion: fixture.remoteSetupVersion, tunnels: fixture.tunnels,
-                         usage: fixture.usage, known: fixture.known, outcomes: model.outcomes, busy: model.busy, now: fixture.now)
+                         usage: fixture.usage, known: fixture.known, outcomes: model.outcomes, busy: model.busy,
+                         removing: fixture.removing, removeFailures: fixture.removeFailures, now: fixture.now)
         }
         return .init(snapshotHosts: store.snapshot?.hosts ?? [], remoteSetupVersion: store.snapshot?.remoteSetupVersion,
-                     tunnels: store.tunnels, usage: store.usage, known: model.known, outcomes: model.outcomes, busy: model.busy, now: now)
+                     tunnels: store.tunnels, usage: store.usage, known: model.known, outcomes: model.outcomes, busy: model.busy,
+                     removing: model.removing, removeFailures: model.removeFailures, now: now)
+    }
+
+    /// The second confirm that follows a failed uninstall. The row keeps the reason after Keep.
+    private var forgetPresented: Binding<Bool> {
+        Binding(get: { model.forgetCandidate != nil }, set: { if !$0 { model.dismissForget() } })
     }
 
     var body: some View {
@@ -636,6 +708,13 @@ struct RemoteMachinesPane: View {
         .onReceive(tick) { if fixture == nil { now = $0 } }
         .sheet(item: $editor) { editor in
             RemoteHostSheet(editor: editor) { self.editor = nil }
+        }
+        .confirmationDialog("Forget it anyway?", isPresented: forgetPresented, titleVisibility: .visible,
+                            presenting: model.forgetCandidate) { failure in
+            Button("Forget anyway", role: .destructive) { model.forgetAnyway(failure.key) }
+            Button("Keep", role: .cancel) { model.dismissForget() }
+        } message: { failure in
+            Text("\(failure.reason)\n\nVibeJump stays installed on that machine.")
         }
         .overlay {
             if let previewSheet { sheetPreview(previewSheet) }
@@ -689,28 +768,33 @@ struct RemoteMachinesPane: View {
                     .font(.system(size: TypeRole.title.size, weight: .semibold, design: row.mono ? .monospaced : .default))
                     .textSelection(.enabled)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Space.three) {
-                    tunnelLine(row).lineLimit(1).fixedSize()
-                    setupLine(row)
-                    Spacer(minLength: 0)
-                    usageText(row)
-                }
-                VStack(alignment: .leading, spacing: Space.half) {
-                    tunnelLine(row).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            if row.removing {
+                StatusLine(.busy, "Removing VibeJump…")
+            } else {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: Space.three) {
+                        tunnelLine(row).lineLimit(1).fixedSize()
                         setupLine(row)
                         Spacer(minLength: 0)
                         usageText(row)
+                    }
+                    VStack(alignment: .leading, spacing: Space.half) {
+                        tunnelLine(row).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: Space.three) {
+                            setupLine(row)
+                            Spacer(minLength: 0)
+                            usageText(row)
+                        }
                     }
                 }
             }
             SettingsActions(leading: {
                 SettingsAction(row.setupTitle) { Task { await model.setUp(row.key) } }
-                    .disabled(row.busy)
+                    .disabled(row.busy || row.removing)
                     .accessibilityLabel("\(row.setupTitle) \(row.key)")
                 if !row.fromFile {
                     SettingsAction(row.connect ? "Disconnect" : "Connect") { model.setConnect(row.key, !row.connect) }
+                        .disabled(row.removing)
                         .accessibilityLabel("\(row.connect ? "Disconnect" : "Connect") \(row.key)")
                 }
             }, trailing: {
@@ -720,15 +804,19 @@ struct RemoteMachinesPane: View {
                     SettingsAction("Edit") {
                         if let host = model.hosts.first(where: { $0.key == row.key }) { present(.edit(host)) }
                     }
+                    .disabled(row.removing)
                     .accessibilityLabel("Edit \(row.key)")
                     SettingsAction("Remove", confirmation: .init(
                         title: "Remove \(row.key)?",
                         message: "VibeJump removes its hooks, shell and tmux blocks, and the Telegram bridge from that machine, then forgets it. Backups stay on the machine.",
-                        button: "Remove")) { onRemove?(row.key) }
-                        .disabled(onRemove == nil)
+                        button: "Remove")) { Task { await model.remove(row.key) } }
+                        .disabled(!model.canRemove || row.removing)
                         .accessibilityLabel("Remove \(row.key)")
                 }
             })
+            if let failure = row.removeFailure {
+                StatusLine(.error, "Remove failed: \(failure)")
+            }
         }
         .padding(.vertical, Space.half)
         .accessibilityElement(children: .contain)

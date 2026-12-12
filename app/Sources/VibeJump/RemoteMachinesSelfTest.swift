@@ -44,6 +44,21 @@ struct RemoteRender {
             known: [hosts[3].key: 28], now: now)
         return RemoteRender(store: store, source: VibeIslandFixtureSource(), fixture: fixture)
     }
+
+    /// The first machine mid-removal, then the same machine after the engine failed.
+    @MainActor
+    static func removingFixture() -> RemoteRender {
+        var remote = fixture()
+        remote.fixture?.removing = ["juniper@192.0.2.10"]
+        return remote
+    }
+
+    @MainActor
+    static func removeFailedFixture() -> RemoteRender {
+        var remote = fixture()
+        remote.fixture?.removeFailures = ["juniper@192.0.2.10": "unreachable: ssh: connect to host 192.0.2.10 port 22: Operation timed out"]
+        return remote
+    }
 }
 
 private enum RenderStore {
@@ -82,6 +97,7 @@ extension SelfTest {
         checkRemoteUsage()
         await checkRemoteModel()
         await checkRemoteSheet()
+        await checkRemoteRemove()
     }
 
     private static func line(_ status: SettingsStatus, _ text: String) -> RemoteMachineStatus.Line { .init(status: status, text: text) }
@@ -223,6 +239,18 @@ extension SelfTest {
         check("an IP literal host draws in SF Mono and a name does not",
               RemoteMachineEntry.build(list: [host("a@192.0.2.1")], .init()).first?.mono == true
                   && RemoteMachineEntry.build(list: [host("a@builder.example.test")], .init()).first?.mono == false)
+
+        inputs = RemoteMachineEntry.Inputs(remoteSetupVersion: 28, now: now)
+        inputs.removing = ["a@192.0.2.1"]
+        rows = RemoteMachineEntry.build(list: [host("a@192.0.2.1")], inputs)
+        check("a machine being removed is busy and draws no tunnel or setup word",
+              rows.first?.removing == true && rows.first?.overall == .busy, "\(rows)")
+
+        inputs = RemoteMachineEntry.Inputs(remoteSetupVersion: 28, now: now)
+        inputs.removeFailures = ["a@192.0.2.1": "unreachable: timed out"]
+        rows = RemoteMachineEntry.build(list: [host("a@192.0.2.1")], inputs)
+        check("a failed remove keeps its reason on the row",
+              rows.first?.removeFailure == "unreachable: timed out", "\(rows)")
     }
 
     private static func checkRemoteUsage() {
@@ -473,6 +501,140 @@ extension SelfTest {
               failed == (.error, RemoteHostSheetText.failure("auth", key: key)), "\(failed)")
     }
 
+    /// Remove runs the engine's uninstall while the key is still listed, then forgets the key, its
+    /// token, and its Telegram entry. The engine is a stub script and the token store is ephemeral,
+    /// so nothing here touches ssh, the Keychain, or the real remotes.json.
+    private static func checkRemoteRemove() async {
+        let key = "juniper@192.0.2.10"
+        let other = "dev@192.0.2.11"
+        let timeout = "unreachable: ssh: connect to host 192.0.2.10 port 22: Operation timed out"
+        check("an ok uninstall line is a success",
+              UninstallResult.parse("\(key) ok hooks=removed shell=removed tmux=removed bridge=removed", key: key, status: 0)
+                  == UninstallResult(ok: true, reason: nil))
+        check("a failed uninstall line carries the engine's reason",
+              UninstallResult.parse("\(key) failed \(timeout)", key: key, status: 1) == UninstallResult(ok: false, reason: timeout))
+        check("a host the engine refused reports its stderr without the VibeJump prefix",
+              UninstallResult.parse("", key: key, status: 2, stderr: "VibeJump: \(key) is not a known host\n")
+                  == UninstallResult(ok: false, reason: "\(key) is not a known host"))
+        check("an uninstall with no result line and no stderr reports the exit status",
+              UninstallResult.parse("", key: key, status: 3) == UninstallResult(ok: false, reason: "exit-3"))
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vj-selftest-remove-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func host(_ user: String, _ address: String) -> RemoteHost {
+            guard case .success(let value) = RemoteHost.validated(user: user, host: address) else { fatalError("bad fixture host") }
+            return value
+        }
+        let target = host("juniper", "192.0.2.10"), bystander = host("dev", "192.0.2.11")
+        let storeURL = directory.appendingPathComponent("remotes.json")
+        let store = RemoteHostStore(url: storeURL)
+        try? store.save([target, bystander])
+
+        let defaults = SelfTestDefaults.make("remote.remove").defaults
+        let secrets = EphemeralSecrets([TelegramSettings.vmAccount(key): "token-\(key)",
+                                        TelegramSettings.vmAccount(other): "token-\(other)"])
+        let telegram = TelegramSettings(defaults: defaults, secrets: secrets)
+
+        // The ok stub copies remotes.json at the moment it runs, then waits, so the test can see
+        // that the key is still listed for the whole uninstall.
+        let okCalls = directory.appendingPathComponent("ok.calls")
+        let okStarted = directory.appendingPathComponent("ok.started")
+        let okGo = directory.appendingPathComponent("ok.go")
+        let listedAtRun = directory.appendingPathComponent("listed-at-run.json")
+        let okScript = directory.appendingPathComponent("uninstall-ok.sh")
+        try? """
+        #!/bin/zsh
+        print -r -- "$*" >> '\(okCalls.path)'
+        cp '\(storeURL.path)' '\(listedAtRun.path)'
+        touch '\(okStarted.path)'
+        while [[ ! -e '\(okGo.path)' ]]; do sleep 0.02; done
+        print -r -- '\(key) ok hooks=removed shell=removed tmux=removed bridge=removed'
+        """.write(to: okScript, atomically: true, encoding: .utf8)
+
+        var refreshes = 0
+        let model = RemoteMachinesModel(store: store, engine: Engine(path: okScript.path), source: nil,
+                                        refresh: { refreshes += 1 }, telegram: telegram)
+        model.reload()
+        let running = Task { await model.remove(key) }
+        let began = await waitUntil(5) { FileManager.default.fileExists(atPath: okStarted.path) }
+        check("Remove runs --uninstall-remote for the key", began, "the stub engine never started")
+        check("while the uninstall runs, the key stays in the list, its token, and its Telegram hosts",
+              model.removing == [key] && model.hosts.map(\.key) == [key, other]
+                  && (try? store.load())?.map(\.key) == [key, other]
+                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key) && refreshes == 0,
+              "\(model.removing) \(String(describing: try? store.load().map(\.key))) \(telegram.remoteHosts)")
+        let listedAtRunTime = (try? RemoteHostStore(url: listedAtRun).load().map(\.key)) ?? []
+        check("the engine sees the key in remotes.json while it runs", listedAtRunTime == [key, other], "\(listedAtRunTime)")
+        FileManager.default.createFile(atPath: okGo.path, contents: Data())
+        await running.value
+        let okCallLines = ((try? String(contentsOf: okCalls, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        check("a successful remove runs the engine once", okCallLines == "--uninstall-remote \(key)", okCallLines)
+        check("a successful remove forgets the list entry, the token, and the Telegram host, then refreshes",
+              model.hosts.map(\.key) == [other] && (try? store.load())?.map(\.key) == [other]
+                  && !telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts == [other]
+                  && refreshes == 1 && model.removing.isEmpty && model.forgetCandidate == nil,
+              "\(model.hosts.map(\.key)) \(telegram.remoteHosts) \(refreshes)")
+        check("the other machine's token and list entry stay",
+              telegram.hasToken(TelegramSettings.vmAccount(other)) && (try? store.load())?.contains(bystander) == true)
+
+        try? store.save([target, bystander])
+        telegram.addRemoteHost(key)
+        telegram.saveToken("token-\(key)", account: TelegramSettings.vmAccount(key))
+        let failCalls = directory.appendingPathComponent("fail.calls")
+        let failScript = directory.appendingPathComponent("uninstall-fail.sh")
+        try? """
+        #!/bin/zsh
+        print -r -- "$*" >> '\(failCalls.path)'
+        print -r -- '\(key) failed \(timeout)'
+        exit 1
+        """.write(to: failScript, atomically: true, encoding: .utf8)
+        var failRefreshes = 0
+        let failing = RemoteMachinesModel(store: store, engine: Engine(path: failScript.path), source: nil,
+                                          refresh: { failRefreshes += 1 }, telegram: telegram)
+        failing.reload()
+        await failing.remove(key)
+        let failCallLines = ((try? String(contentsOf: failCalls, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        check("a failed remove keeps the list entry, the token, and the Telegram host, and refreshes nothing",
+              failing.hosts.map(\.key) == [key, other] && (try? store.load())?.map(\.key) == [key, other]
+                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key) && failRefreshes == 0,
+              "\(failing.hosts.map(\.key)) \(telegram.remoteHosts) \(failRefreshes)")
+        check("a failed remove shows the engine's reason on the row and asks a second confirm",
+              failing.removeFailures[key] == timeout
+                  && failing.forgetCandidate == RemoteMachinesModel.RemoveFailure(key: key, reason: timeout),
+              "\(String(describing: failing.removeFailures)) \(String(describing: failing.forgetCandidate))")
+        check("a failed remove runs the engine once and keeps the token when the engine refuses",
+              failCallLines == "--uninstall-remote \(key)" && failing.removing.isEmpty, failCallLines)
+
+        failing.dismissForget()
+        check("Keep closes the confirm and leaves all three in place",
+              failing.forgetCandidate == nil && (try? store.load())?.map(\.key) == [key, other]
+                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key))
+
+        await failing.remove(key)
+        failing.forgetAnyway(key)
+        let failCallsAfter = ((try? String(contentsOf: failCalls, encoding: .utf8)) ?? "")
+            .split(whereSeparator: \.isNewline).count
+        check("Forget anyway forgets the list entry, the token, and the Telegram host",
+              failing.hosts.map(\.key) == [other] && (try? store.load())?.map(\.key) == [other]
+                  && !telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts == [other]
+                  && failing.forgetCandidate == nil && failing.removeFailures[key] == nil && failRefreshes == 1,
+              "\(failing.hosts.map(\.key)) \(telegram.remoteHosts) \(failRefreshes)")
+        check("Forget anyway never runs a second uninstall", failCallsAfter == 2, "\(failCallsAfter)")
+
+        let tokenless = RemoteMachinesModel(store: store, engine: Engine(path: "/nonexistent"), source: nil, refresh: {})
+        check("a model without a token store cannot remove", !tokenless.canRemove)
+    }
+
+    private static func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
     private static func throwsDuplicate(_ body: () throws -> Void) -> Bool {
         do { try body(); return false } catch RemoteHostStoreError.duplicateKey { return true } catch { return false }
     }
@@ -487,6 +649,8 @@ extension SelfTest {
             ("file", .fixture(withFile: true), true, false),
             ("end", .fixture(), true, false),
             ("end-dark", .fixture(), true, true),
+            ("removing", .removingFixture(), true, false),
+            ("remove-failed", .removeFailedFixture(), true, false),
         ]
         for (name, remote, end, dark) in variants {
             guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, dark: dark, scrollToEnd: end, remote: remote),
