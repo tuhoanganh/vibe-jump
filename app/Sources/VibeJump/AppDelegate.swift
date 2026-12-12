@@ -28,7 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private lazy var remoteMachines = RemoteMachinesModel(
         store: RemoteHostStore(), engine: engine,
         source: Self.supportDirOverride == nil ? SystemVibeIslandSource() : nil,
-        refresh: { [weak self] in self?.store.refresh() })
+        refresh: { [weak self] in self?.store.refresh() },
+        telegram: telegramSettings)
     private lazy var telegramSettings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
     private var telegramRuntime: TelegramRuntime?
     private let sounds = SoundPlayer()

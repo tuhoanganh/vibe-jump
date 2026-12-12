@@ -98,6 +98,29 @@ struct TestHostResult: Equatable {
     }
 }
 
+struct UninstallResult: Equatable {
+    let ok: Bool
+    /// The engine's reason when `ok` is false, as it printed it. `nil` only on success.
+    let reason: String?
+
+    /// Pure. `--uninstall-remote <key>` prints one `<key> ok <fields>` or `<key> failed <reason>`
+    /// line per host. Exit 2 means the engine never tried, and its stderr says why.
+    static func parse(_ text: String, key: String, status: Int32, stderr: String = "") -> UninstallResult {
+        let head = "\(key) "
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        if lines.contains(where: { $0 == head + "ok" || $0.hasPrefix(head + "ok ") }) {
+            return UninstallResult(ok: true, reason: nil)
+        }
+        if let line = lines.last(where: { $0.hasPrefix(head + "failed ") }) {
+            let reason = String(line.dropFirst((head + "failed ").count))
+            return UninstallResult(ok: false, reason: reason.isEmpty ? nil : reason)
+        }
+        let note = stderr.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        let reason = note.hasPrefix("VibeJump: ") ? String(note.dropFirst("VibeJump: ".count)) : note
+        return UninstallResult(ok: false, reason: reason.isEmpty ? "exit-\(status)" : reason)
+    }
+}
+
 struct LocalAgent: Decodable, Equatable {
     let sessionId: String
     let kind: String
@@ -310,6 +333,23 @@ struct Engine {
             return SetupResult(ok: false, line: "VJ_SETUP_FAIL timeout", version: nil)
         } catch {
             return SetupResult(ok: false, line: "VJ_SETUP_FAIL engine", version: nil)
+        }
+    }
+
+    /// Uninstalls VibeJump from one listed host. The engine refuses a host absent from
+    /// `remotes.json`, so the caller runs this before forgetting the key.
+    func uninstallRemote(host key: String) async -> UninstallResult {
+        var engine = self
+        engine.timeout = 180
+        do {
+            let out = try await engine.run(["--uninstall-remote", key], requireSuccess: false)
+            return UninstallResult.parse(String(decoding: out.stdout, as: UTF8.self), key: key, status: out.status, stderr: out.stderr)
+        } catch EngineError.engineMissing {
+            return UninstallResult(ok: false, reason: "no-engine")
+        } catch EngineError.timedOut {
+            return UninstallResult(ok: false, reason: "timeout")
+        } catch {
+            return UninstallResult(ok: false, reason: "engine")
         }
     }
 
