@@ -181,6 +181,8 @@ class Saved:
     # The MP4 hash this bot last set as its avatar. Cleared when the bot id changes, so a new token
     # sets the avatar again.
     avatar_hash: str = ""
+    # Each queued prompt as [session_id, message_id], never its text, so a restart can say which it dropped.
+    prompts: list[list] = field(default_factory=list)
 
 
 def _stored_int(value: object) -> int:
@@ -267,6 +269,7 @@ def load_state(path: Path) -> Saved:
         next_message=_stored_int(parsed.get("next_message", 1)),
         pins=_stored_pins(parsed.get("pins", {})),
         avatar_hash=_stored_text(parsed.get("avatar_hash", "")),
+        prompts=_stored_notes(parsed.get("prompts", [])),
     )
 
 
@@ -359,6 +362,7 @@ def save_state(path: Path, saved: Saved) -> None:
         "next_message": saved.next_message,
         "pins": _ordered(saved.pins),
         "avatar_hash": saved.avatar_hash,
+        "prompts": saved.prompts,
     }
     write_private(Path(path), json.dumps(payload, separators=(",", ":")) + "\n")
 

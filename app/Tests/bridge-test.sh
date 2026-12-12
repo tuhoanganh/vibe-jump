@@ -212,6 +212,10 @@ elif op == "prompt":
     ids = [r.get("message_id") for r in rows if r.get("method") == "sendMessage" and r.get("ok")
            and r.get("thread") == tid and r.get("force_reply")]
     print(ids[-1] if ids else "")
+elif op == "replied":
+    tid, to, n = (int(x) for x in sys.argv[3:6])
+    print("yes" if any(r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid
+                       and r.get("reply_to") == to and r.get("text_len") == n for r in rows) else "no")
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -763,6 +767,116 @@ ck "sends reuse their connection ($NFRESH new for $NSENDS sends)" [ "$NSENDS" -g
 ck "every Bot API call logs its method, latency, outcome, and connection" \
   grep -Eq '^\S+ tg call method=sendMessage ms=[0-9]+ outcome=ok conn=(fresh|reused|redial)$' "$D/bridge.log"
 ck "the call lines carry no token" [ -z "$(grep -F "$TOKEN" "$D/bridge.log")" ]
+
+# The prompt gate on a live pane. The stub draws Claude 2.1.345's input box with its dim placeholder, a draft
+# from <N>.draft, a busy footer while <N>.busy exists, and a permission dialog from <N>.dialog. S4.1 types no
+# prompt, so a prompt whose box checks free replies Not yet.
+SID7=91503308-0000-4000-8000-000000000007
+SCRATCH7="$H/vjprobe-prompt"; mkdir -p "$SCRATCH7"
+STUB7="$T/stub7"; mkdir -p "$STUB7"
+tmux new-session -d -s vjprobe-prompt -c "$SCRATCH7" "$ROOT/app/Tests/stub-claude.sh $STUB7"
+wait_for "tmux has-session -t =vjprobe-prompt"
+PANE7="$(pane_of vjprobe-prompt)"; N7="${PANE7#%}"
+hook7() {   # <event> [extra json]: the session's hook as its pane sends it
+  hook "$PANE7" "$(python3 -I -c 'import json, sys
+body = {"hook_event_name": sys.argv[1], "session_id": sys.argv[2], "transcript_path": "/t7", "cwd": sys.argv[3]}
+body.update(json.loads(sys.argv[4]) if len(sys.argv) > 4 else {})
+print(json.dumps(body))' "$1" "$SID7" "$SCRATCH7" "${@:2}")"
+}
+say() {   # <update id> <text>: the owner's message in the prompt topic; its message id is 1000 + the update id
+  python3 -I -c 'import json, sys
+print(json.dumps([{"update_id": int(sys.argv[1]), "message": {"message_id": 1000 + int(sys.argv[1]),
+  "message_thread_id": int(sys.argv[2]), "is_topic_message": True,
+  "chat": {"id": -1001234567890, "type": "supergroup", "is_forum": True}, "from": {"id": 263847120, "username": "owner"},
+  "reply_to_message": {"message_id": int(sys.argv[2])}, "text": sys.argv[3]}}]))' "$1" "$T7" "$2" > "$T/updates.json"
+}
+reply_len() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import prompts; print(len(prompts.Reply(sys.argv[2]).text.encode()))' "$ROOT/app/Bridge" "$1"; }
+replied() { [ "$(Q replied $T7 $((1000 + $1)) $(reply_len $2))" = yes ]; }   # <update id> <reply key>
+delivered_ids() { grep -o 'tg prompt deliver sid=91503308 msg=[0-9]*' "$D/bridge.log" | sed 's/.*msg=//' | tr '\n' ' '; }
+phases7() { grep -c 'spool phase sid=91503308' "$D/bridge.log"; }
+working7() {   # <prompt>: a UserPromptSubmit, applied before the next message arrives, so that message sees Claude busy
+  local before; before="$(phases7)"
+  hook7 UserPromptSubmit "{\"prompt\": \"$1\"}"
+  wait_for "[ \"\$(phases7)\" -gt $before ]"
+}
+P_CREATES="$(Q count createForumTopic)"
+hook7 SessionStart '{"source": "startup"}'
+ck "the prompt session creates its topic" wait_for "[ \"\$(Q count createForumTopic)\" -gt $P_CREATES ]"
+T7="$(Q created | awk '{print $NF}')"
+ck "the prompt topic posts its opening and status" wait_thread $T7 2
+
+say 6101 "hello from the phone"
+ck "a prompt to a starting session checks the box, finds the placeholder free, and replies Not yet" \
+  wait_for "replied 6101 not_yet"
+working7 "typed at the terminal"
+say 6102 "first queued"
+ck "a prompt while Claude works is queued with a reply to it" wait_for "replied 6102 queued"
+say 6103 "second queued"
+ck "a second prompt queues behind it" wait_for "replied 6103 queued"
+printf 'python3 -c "print(7)"\n' > "$STUB7/$N7.dialog"
+hook7 PermissionRequest '{"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print(7)\""}, "permission_suggestions": []}'
+sleep 2
+ck "a dialog that appears while prompts wait delivers nothing" [ "$(delivered_ids)" = "7101 " ]
+tmux send-keys -t "$PANE7" 1
+wait_until "[ ! -e \"$STUB7/$N7.dialog\" ]" 50
+ECHO_FIRST="$(make_echo_len 'first queued')"; ECHOES_FIRST="$(Q count-len $ECHO_FIRST)"
+hook7 PostToolUse '{"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print(7)\""}}'
+hook7 Stop '{"last_assistant_message": "done"}'
+ck "once the dialog is answered and the turn stops, the queue leaves in order" \
+  wait_for "[ \"\$(delivered_ids)\" = '7101 7102 7103 ' ]"
+ck "each reaches the checked box and replies Not yet" eval 'wait_for "replied 6102 not_yet" && wait_for "replied 6103 not_yet"'
+hook7 UserPromptSubmit '{"prompt": "first queued"}'
+hook7 UserPromptSubmit '{"prompt": "typed by hand"}'
+ck "the echo of a prompt the bridge sent is skipped while a hand-typed one posts" \
+  eval 'wait_for "[ \"\$(Q count-len $(make_echo_len "typed by hand"))\" -ge 1 ]" && [ "$(Q count-len $ECHO_FIRST)" = "$ECHOES_FIRST" ]'
+hook7 Stop '{"last_assistant_message": "done"}'
+
+printf 'python3 -c "print(8)"\n' > "$STUB7/$N7.dialog"
+sleep 1
+say 6104 "the hooks say done but a dialog shows"
+ck "a dialog on screen with no hook holds the prompt with one reply and sends no key" \
+  eval 'wait_for "replied 6104 held_dialog" && [ -z "$(tr -d "\n" < "$STUB7/$N7.keys" | tr -d 1)" ]'
+tmux send-keys -t "$PANE7" 1
+ck "the held prompt is checked again after 10 s and goes out" wait_long "replied 6104 not_yet"
+
+printf 'half typed' > "$STUB7/$N7.draft"
+sleep 1
+say 6105 "after the draft"
+ck "a stable draft is cleared with C-c and the owner hears it" wait_for "replied 6105 held_cleared"
+ck "the clear was one C-c and no Escape" [ "$(grep -c "$(printf '\003')" "$STUB7/$N7.keys")" = 1 ]
+ck "the box is empty after the clear" [ ! -e "$STUB7/$N7.draft" ]
+ck "the prompt goes out on the next check" wait_long "replied 6105 not_yet"
+
+touch "$STUB7/$N7.busy"
+sleep 1
+say 6106 "while the screen still works"
+ck "a busy footer holds the prompt even when the hooks say done" wait_for "replied 6106 held_busy"
+rm -f "$STUB7/$N7.busy"
+ck "and it goes out once the footer clears" wait_long "replied 6106 not_yet"
+
+say 6107 "/compact"
+ck "a prompt that starts with / is refused" wait_for "replied 6107 refused_command"
+say 6108 "!ls"
+ck "a prompt that starts with ! is refused" wait_for "replied 6108 refused_command"
+
+working7 "a long turn"
+say 6109 "queued across a restart"
+ck "a prompt queues before the restart" wait_for "replied 6109 queued"
+ck "state.json holds its ref and not its text" \
+  eval 'grep -q "\"prompts\":\[\[\"$SID7\",7109\]\]" "$D/state.json" && ! grep -q "queued across a restart" "$D/state.json"'
+kill $BR 2>/dev/null; wait $BR 2>/dev/null
+HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+BR=$!
+ck "a restart drops the queued prompt with a reply" wait_for "replied 6109 dropped"
+
+hook7 SessionEnd '{"reason": "exit"}'
+ck "the prompt topic closes" wait_long "[ \"\$(Q thread-op closeForumTopic $T7)\" = yes ]"
+say 6110 "too late"
+ck "a prompt in a closed topic replies that the session has ended and reopens nothing" \
+  eval 'wait_for "replied 6110 ended" && [ "$(Q thread-op reopenForumTopic $T7)" = no ]'
+ck "no prompt text reaches the bridge log" \
+  [ -z "$(grep -F -e 'hello from the phone' -e 'first queued' -e 'half typed' -e 'queued across' "$D/bridge.log")" ]
+tmux kill-session -t '=vjprobe-prompt'
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1

@@ -8,7 +8,7 @@ enum TelegramDropReason: String, Equatable, Sendable {
 }
 
 enum TelegramInbound: Equatable, Sendable {
-    case prompt(threadId: Int?, text: String)
+    case prompt(threadId: Int?, messageId: Int, text: String)
     case command(threadId: Int?, name: String, args: String)
     case press(token: String, index: Int, callbackId: String)
     case forceReply(threadId: Int?, replyTo: Int, text: String)
@@ -80,7 +80,7 @@ enum TelegramInboundParser {
 
     private static func parseMessage(_ message: TelegramMessage, botUsername: String, isForceReply: (Int) -> Bool,
                                      ownsTopic: ((Int?) -> Bool)?) -> TelegramInbound {
-        guard message.messageId != nil else { return .drop(.kind) }
+        guard let messageId = message.messageId else { return .drop(.kind) }
         guard let text = message.text, !text.isEmpty else { return .drop(.service) }
         let thread = message.messageThreadId
         if let ownsTopic, !ownsTopic(thread) { return .drop(.topic) }
@@ -88,7 +88,7 @@ enum TelegramInboundParser {
         if let replyTo, isForceReply(replyTo) {
             return .forceReply(threadId: thread, replyTo: replyTo, text: text)
         }
-        guard text.hasPrefix("/") else { return .prompt(threadId: thread, text: text) }
+        guard text.hasPrefix("/") else { return .prompt(threadId: thread, messageId: messageId, text: text) }
 
         let head: Substring
         let args: String
@@ -108,7 +108,9 @@ enum TelegramInboundParser {
             }
         }
         // An unknown slash command is not a bridge command; it parses as a prompt, as on the VM.
-        guard TelegramCommandName(rawValue: name) != nil else { return .prompt(threadId: thread, text: text) }
+        guard TelegramCommandName(rawValue: name) != nil else {
+            return .prompt(threadId: thread, messageId: messageId, text: text)
+        }
         return .command(threadId: thread, name: name, args: args)
     }
 
@@ -248,6 +250,9 @@ final class TelegramPoller: @unchecked Sendable {
     /// The notice for a reply to an Other… prompt, by the prompt's message id. Empty posts no notice.
     typealias ReplyHandler = @Sendable (Int, String) async -> String
     static let noReplies: ReplyHandler = { _, _ in "expired" }
+    /// A topic prompt by its thread and message id. The bridge sends its own replies; with no handler the poller
+    /// answers "Not yet", as a poll with no bridge behind it has nothing to gate the prompt with.
+    typealias PromptHandler = @Sendable (Int, Int, String) async -> Void
 
     static let pollTimeout = 50
     static let httpTimeout: TimeInterval = 60
@@ -262,6 +267,7 @@ final class TelegramPoller: @unchecked Sendable {
     private let onPin: @Sendable (TelegramPin) async -> Void
     private let onPress: PressHandler
     private let onReply: ReplyHandler
+    private let onPrompt: PromptHandler?
     private let isForceReply: @Sendable (Int) -> Bool
     private let ownsTopic: (@Sendable (Int?) -> Bool)?
     private let sleep: @Sendable (TimeInterval) async -> Void
@@ -274,6 +280,7 @@ final class TelegramPoller: @unchecked Sendable {
          onPin: @escaping @Sendable (TelegramPin) async -> Void,
          onPress: @escaping PressHandler = TelegramPoller.noAsks,
          onReply: @escaping ReplyHandler = TelegramPoller.noReplies,
+         onPrompt: PromptHandler? = nil,
          isForceReply: @escaping @Sendable (Int) -> Bool = { _ in false },
          ownsTopic: (@Sendable (Int?) -> Bool)? = nil,
          sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
@@ -287,6 +294,7 @@ final class TelegramPoller: @unchecked Sendable {
         self.onPin = onPin
         self.onPress = onPress
         self.onReply = onReply
+        self.onPrompt = onPrompt
         self.isForceReply = isForceReply
         self.ownsTopic = ownsTopic
         self.sleep = sleep
@@ -319,7 +327,7 @@ final class TelegramPoller: @unchecked Sendable {
             let outcome = await Self.pollOnce(client: bot.client, config: config, queue: bot.queue,
                                               offsetURL: offsetURL, botUsername: bot.username,
                                               botId: bot.botId, log: log, onPin: onPin, onPress: onPress,
-                                              onReply: onReply, isForceReply: isForceReply,
+                                              onReply: onReply, onPrompt: onPrompt, isForceReply: isForceReply,
                                               drain: false, ownsTopic: ownsTopic)
             switch outcome {
             case .ok:
@@ -354,6 +362,7 @@ final class TelegramPoller: @unchecked Sendable {
                          log: @escaping @Sendable (String) -> Void, onPin: @Sendable (TelegramPin) async -> Void,
                          onPress: PressHandler = TelegramPoller.noAsks,
                          onReply: ReplyHandler = TelegramPoller.noReplies,
+                         onPrompt: PromptHandler? = nil,
                          isForceReply: @Sendable (Int) -> Bool = { _ in false },
                          drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)? = nil) async -> TelegramPollOutcome {
         let state = TelegramOffset.resume(offsetURL, botId: botId, log: log)
@@ -374,8 +383,8 @@ final class TelegramPoller: @unchecked Sendable {
         case .updates(let updates):
             return await apply(updates, config: config, queue: queue, offset: state.offset,
                                offsetURL: offsetURL, botId: botId, botUsername: botUsername, log: log,
-                               onPin: onPin, onPress: onPress, onReply: onReply, isForceReply: isForceReply,
-                               drain: drain, ownsTopic: ownsTopic)
+                               onPin: onPin, onPress: onPress, onReply: onReply, onPrompt: onPrompt,
+                               isForceReply: isForceReply, drain: drain, ownsTopic: ownsTopic)
         }
     }
 
@@ -383,7 +392,7 @@ final class TelegramPoller: @unchecked Sendable {
                               queue: TelegramBotQueue, offset: Int, offsetURL: URL, botId: Int64?,
                               botUsername: String, log: @escaping @Sendable (String) -> Void,
                               onPin: @Sendable (TelegramPin) async -> Void, onPress: PressHandler,
-                              onReply: ReplyHandler, isForceReply: @Sendable (Int) -> Bool,
+                              onReply: ReplyHandler, onPrompt: PromptHandler?, isForceReply: @Sendable (Int) -> Bool,
                               drain: Bool, ownsTopic: (@Sendable (Int?) -> Bool)?) async -> TelegramPollOutcome {
         guard !updates.isEmpty else { return .ok(accepted: 0, dropped: 0) }
 
@@ -426,7 +435,10 @@ final class TelegramPoller: @unchecked Sendable {
                     await deliver(notice(reply, chatId: config.chatId, thread: thread, updateId: update.updateId, silent: true),
                                   queue: queue, drain: drain)
                 }
-            case .prompt(let thread, _), .command(let thread, _, _):
+            case .prompt(let thread?, let messageId, let text) where onPrompt != nil:
+                accepted += 1
+                await onPrompt?(thread, messageId, text)
+            case .prompt(let thread, _, _), .command(let thread, _, _):
                 accepted += 1
                 await deliver(notice("Not yet", chatId: config.chatId, thread: thread,
                                      updateId: update.updateId, silent: true),

@@ -13,14 +13,24 @@
 # nothing in a single select and moves to Submit in a multi select, as 2.1.345 does, and is recorded in
 # <N>.empty. Each key goes to <N>.qkeys, and the outcome, the answers or {"declined": why}, is appended to
 # <N>.answered. With "deaf": true the dialog drops typed text.
+# The prompt box is drawn as 2.1.345 draws it (fixtures/claude-2.1.345/box): `❯` and a no-break space, a dim
+# placeholder, and the cursor right after the marker. <N>.draft holds typed text drawn in the box with the cursor
+# after it, and C-c clears it. While <N>.busy exists the footer reads `esc to interrupt`, as a working turn's does.
 trap 'exit 0' TERM INT HUP
+draft=
+busy=
 box() {
   printf '\033[2J\033[H'
   printf ' VibeJump bridge test stub\n\n'
   printf '─────────────────────────────\n'
-  printf '> \n'
+  if [ -n "$draft" ]; then
+    printf '❯\302\240%s\n' "$draft"
+  else
+    printf '❯\302\240\033[2mTry "fix lint errors"\033[0m\n'
+  fi
   printf '─────────────────────────────\n'
-  printf ' ? for shortcuts\n'
+  if [ -n "$busy" ]; then printf '  esc to interrupt\n'; else printf ' ? for shortcuts\n'; fi
+  printf '\033[4;%dH' $((3 + ${#draft}))
 }
 QUESTION_PY='
 import json, os, select, sys
@@ -208,13 +218,20 @@ if [ -z "$dir" ]; then
   while :; do sleep 1; done
 fi
 p="$dir/${TMUX_PANE#%}"
-stty -icanon -echo min 0 time 2
+stty -icanon -echo -isig min 0 time 2
 shown=
+drawn=
+ctrl_c="$(printf '\003')"
 while :; do
   if [ -s "$p.question" ]; then
     python3 -I -c "$QUESTION_PY" "$p"
     box
     continue
+  fi
+  if [ -z "$shown" ]; then
+    draft="$(cat "$p.draft" 2>/dev/null)"
+    busy=; [ -e "$p.busy" ] && busy=1
+    if [ "$draft|$busy" != "$drawn" ]; then box; drawn="$draft|$busy"; fi
   fi
   if [ -z "$shown" ] && [ -s "$p.dialog" ]; then
     printf '\033[2J\033[H'
@@ -233,6 +250,7 @@ while :; do
   [ -n "$k" ] || continue
   printf '%s\n' "$k" >> "$p.keys"
   case "$k" in
-    [1-9]) if [ -n "$shown" ]; then rm -f "$p.dialog"; shown=; box; fi ;;
+    [1-9]) if [ -n "$shown" ]; then rm -f "$p.dialog"; shown=; drawn=; fi ;;
+    "$ctrl_c") [ -z "$shown" ] && rm -f "$p.draft" ;;
   esac
 done

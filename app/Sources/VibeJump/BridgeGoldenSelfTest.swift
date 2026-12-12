@@ -38,6 +38,7 @@ extension SelfTest {
         checkSubagentTranscript(samplesDir: samplesDir)
         await writeAsksGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/asks"))
         await writeQuestionsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/asks"))
+        writePromptsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/prompts"))
     }
 
     /// The VM bridge posts a question set the way the Mac would: a message per question with the same text and buttons,

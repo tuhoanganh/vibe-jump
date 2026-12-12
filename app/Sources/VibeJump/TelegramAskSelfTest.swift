@@ -501,7 +501,7 @@ extension SelfTest {
               reply(from: 263847120, to: 800) == .forceReply(threadId: 55, replyTo: 800, text: "my own words"))
         check("other reply: a reply from someone off the allowlist never reaches the bridge", reply(from: 42, to: 800) == .drop(.sender))
         check("other reply: a reply to another message id is a plain prompt, not an answer",
-              reply(from: 263847120, to: 801) == .prompt(threadId: 55, text: "my own words"))
+              reply(from: 263847120, to: 801) == .prompt(threadId: 55, messageId: 30, text: "my own words"))
     }
 
     private static func checkAskQuestions() async {

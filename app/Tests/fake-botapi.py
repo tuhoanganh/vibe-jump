@@ -321,6 +321,9 @@ class Handler(BaseHTTPRequestHandler):
             entry["html"] = True
         if "message_thread_id" in params:
             entry["thread"] = params["message_thread_id"]
+        reply = params.get("reply_parameters")
+        if isinstance(reply, dict) and "message_id" in reply:
+            entry["reply_to"] = reply["message_id"]
         if "name" in params:
             entry["name"] = params["name"]
         if "icon_color" in params:

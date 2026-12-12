@@ -19,6 +19,7 @@ from typing import Sequence
 
 import asks
 import conversation
+import prompts
 import reducer
 import store
 import subagents
@@ -29,7 +30,8 @@ from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused
                    EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen,
                    NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
                    PanesSeen, Pinned, PostAgentList, PostAsk, PostAskPrompt, PostMessage, PostOpening, PostStatus,
-                   Press, Priority, ProbeDone, ProbeTopic, QuestionJob, RecordKind, Refused, ReopenTopic,
+                   Press, Priority, ProbeDone, ProbeTopic, PromptDone, PromptJob, QuestionJob, RecordKind, Refused,
+                   ReopenTopic,
                    RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp,
                    TopicRecord, TopicView, Update)
 
@@ -76,12 +78,13 @@ class Session:
 
 @dataclass(frozen=True)
 class Note:
-    """One durable outbox entry. Persisted as [id, session_id, html, silent, priority] until
+    """One durable outbox entry. Persisted as [id, session_id, html, silent, priority, reply_to] until
     Telegram confirms it. This is the only reply text state.json holds."""
     session_id: str | None
     html: str
     silent: bool
     priority: Priority
+    reply_to: int | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,10 @@ class Core:
         self._pending_ops: list[TopicOp] = []
         self.asks = asks.Asks()
         self._jobs: list[HandsJob] = []
+        # Prompt text lives only here. state.json keeps each queued prompt's ref, and _saved_refs is the set it
+        # last committed, so a change in the refs commits before its keystroke leaves.
+        self.prompts: dict[SessionId, prompts.PromptQueue] = {}
+        self._saved_refs: list[list] = []
         self._restore(saved)
         if metas:
             for session_id, meta in metas.items():
@@ -195,6 +202,11 @@ class Core:
                 self.messages[parsed[0]] = parsed[1]
         if self.messages:
             self.next_message = max(self.next_message, max(self.messages) + 1)
+        for item in saved.prompts:
+            if len(item) == 2 and isinstance(item[0], str) and isinstance(item[1], int) \
+                    and not isinstance(item[1], bool):
+                self._respond(SessionId(item[0]), item[1], prompts.Reply.DROPPED)
+                self._saved_refs.append(item)
 
     def handle(self, msgs: Sequence[object], now: float) -> Effects:
         changed = False
@@ -229,6 +241,8 @@ class Core:
                 self._on_answered(msg, now)
             elif isinstance(msg, ProbeDone):
                 probes.append(msg)
+            elif isinstance(msg, PromptDone):
+                self._on_prompt_done(msg, now)
         # The main loop reads the spool after it takes a probe from the inbox, so a dialog the probe saw has
         # had its PermissionRequest applied above. Without a read to the end, a probe binds no screen.
         for probe in probes:
@@ -236,6 +250,12 @@ class Core:
                 self._log("tg ask seen", ask=probe.job.ask)
         self.asks.expire(now)
         self._jobs.extend(self.asks.probes(now))
+        self._sync_prompts(now)
+        refs = self._prompt_refs()
+        if refs != self._saved_refs:
+            changed = True
+        if changed:
+            self._saved_refs = refs
         ops = list(self._pending_ops)
         for op in ops:
             self.inflight.add(topics.op_key(op))
@@ -263,7 +283,7 @@ class Core:
         archived = [str(sid) for sid, s in self.sessions.items() if s.archived]
         panes = {str(sid): s.pane.value for sid, s in self.sessions.items() if s.pane is not None}
         panes_gone = [str(sid) for sid, s in self.sessions.items() if s.pane_gone]
-        notes = [[nid, note.session_id, note.html, note.silent, int(note.priority)]
+        notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to]
                  for nid, note in self.notes.items()]
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
                      held.post.html, int(held.post.priority)]
@@ -285,6 +305,7 @@ class Core:
             next_message=self.next_message,
             pins=dict(self.pins),
             avatar_hash=self.avatar_hash,
+            prompts=self._prompt_refs(),
         )
 
     def take_drops(self) -> dict:
@@ -352,6 +373,9 @@ class Core:
         elif event.kind in (EventKind.USER_PROMPT_SUBMIT, EventKind.PERMISSION_REQUEST):
             session.archived = False
         self._track_ask(session, event, now)
+        queue = self.prompts.get(session_id)
+        if queue is not None:
+            queue.observe(self._gate_state(session_id))
         self._subagents(event)
         self._conversation(event, change, session_id, now)
         phase = reducer.phase_kind(change.new) if change is not None else None
@@ -633,10 +657,58 @@ class Core:
                 if result.text:
                     self._add_note(str(session_id), asks.escape(result.text), True, Priority.NOTICE)
                 return
-        if record.closed is not None:
-            self._add_note(str(session_id), "This session has ended", False, Priority.NOTICE)
-            return
-        self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+        if isinstance(item, Text):
+            queue = self.prompts.setdefault(session_id, prompts.PromptQueue())
+            queue.observe(self._gate_state(session_id))
+            self._log("tg prompt in", sid=_sid8(session_id), msg=item.message_id)
+            self._prompt_actions(session_id, queue.receive(item.message_id, item.text, now), now)
+        elif record.closed is not None:
+            self._respond(session_id, item.message_id, prompts.Reply.ENDED)
+        else:
+            self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+
+    def _gate_state(self, session_id: SessionId) -> prompts.GateState:
+        """The topic's view, not its record, says whether it is open: a deleted topic has no record while it is
+        recreated, and a resumed session's record stays closed until its reopen lands."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return prompts.GateState(phase="ended", topic_open=False)
+        return prompts.GateState(
+            phase=reducer.phase_kind(session.live.phase),
+            ask=self._effective_ask(session),
+            topic_open=not session.archived and not session.pane_gone,
+            terminal=session.pane is not None)
+
+    def _sync_prompts(self, now: float) -> None:
+        for session_id, queue in self.prompts.items():
+            self._prompt_actions(session_id, queue.set_state(self._gate_state(session_id), now), now)
+
+    def _prompt_actions(self, session_id: SessionId, actions: list, now: float) -> None:
+        """A dispatch records its text for the echo skip before the job leaves, because the UserPromptSubmit
+        it causes can reach the spool before Hands reports back."""
+        for action in actions:
+            if isinstance(action, prompts.Respond):
+                self._respond(session_id, action.message_id, action.reply)
+                continue
+            pane = self.sessions[session_id].pane
+            self.echoes.remember("\n".join(action.lines), session_id, now)
+            self._jobs.append(PromptJob(session_id, pane, action.message_id, action.lines))
+            self._log("tg prompt deliver", sid=_sid8(session_id), msg=action.message_id, lines=len(action.lines))
+
+    def _on_prompt_done(self, done: PromptDone, now: float) -> None:
+        job = done.job
+        self._log("tg prompt outcome", sid=_sid8(job.session_id), msg=job.message_id, outcome=done.outcome)
+        queue = self.prompts.get(job.session_id)
+        if queue is not None:
+            self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
+
+    def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
+        self._add_note(str(session_id), reply.text, reply.silent, Priority.NOTICE, message_id)
+        self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
+
+    def _prompt_refs(self) -> list[list]:
+        return [[str(session_id), message_id] for session_id, queue in sorted(self.prompts.items())
+                for message_id in queue.refs()]
 
     def _on_pinned(self, item: Pinned) -> None:
         session_id = None
@@ -648,10 +720,11 @@ class Core:
         self._add_note(None if session_id is None else str(session_id), "Pinned, send it again", False,
                        Priority.NOTICE)
 
-    def _add_note(self, session_id: str | None, html: str, silent: bool, priority: Priority) -> None:
+    def _add_note(self, session_id: str | None, html: str, silent: bool, priority: Priority,
+                  reply_to: int | None = None) -> None:
         note_id = self.next_note
         self.next_note += 1
-        self.notes[note_id] = Note(session_id, html, silent, priority)
+        self.notes[note_id] = Note(session_id, html, silent, priority, reply_to)
 
     def _topic_by_thread(self, thread: int) -> tuple[SessionId | None, TopicRecord | None]:
         for session_id, record in self.topics.items():
@@ -947,7 +1020,7 @@ class Core:
                     continue
                 thread = record.thread_id
             ops.append(SendNote(note.session_id, thread, note_id, note.html, note.silent,
-                                note.priority))
+                                note.priority, note.reply_to))
         for message_id in sorted(self.messages):
             if ("message", message_id) in self.inflight:
                 continue
@@ -1119,9 +1192,12 @@ def _opening_to(opening: OpeningOwed | OpeningAwaitingFill | None) -> str | int 
 
 
 def _note_from(item: object) -> tuple[int, Note] | None:
-    if not isinstance(item, list) or len(item) != 5:
+    if not isinstance(item, list) or len(item) not in (5, 6):
         return None
-    note_id, session_id, html, silent, priority = item
+    note_id, session_id, html, silent, priority = item[:5]
+    reply_to = item[5] if len(item) == 6 else None
+    if reply_to is not None and (isinstance(reply_to, bool) or not isinstance(reply_to, int)):
+        return None
     if isinstance(note_id, bool) or not isinstance(note_id, int):
         return None
     if session_id is not None and not isinstance(session_id, str):
@@ -1134,7 +1210,7 @@ def _note_from(item: object) -> tuple[int, Note] | None:
         level = Priority(priority)
     except ValueError:
         return None
-    return note_id, Note(session_id, html, silent, level)
+    return note_id, Note(session_id, html, silent, level, reply_to)
 
 
 def _held_from(item: object) -> tuple[int, HeldMessage] | None:

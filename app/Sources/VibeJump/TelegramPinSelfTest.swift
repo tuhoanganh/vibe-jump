@@ -117,7 +117,7 @@ extension SelfTest {
               parse(pinUpdate(3, from: owner, text: ""), pins: [:]) == TelegramParse(inbound: .drop(.service), pin: pin))
         let pinned = ["tuhoang0": Int64(263847120)]
         check("after the pin the owner's message is a prompt",
-              parse(pinUpdate(4, from: owner), pins: pinned) == TelegramParse(inbound: .prompt(threadId: nil, text: "hi")))
+              parse(pinUpdate(4, from: owner), pins: pinned) == TelegramParse(inbound: .prompt(threadId: nil, messageId: 4, text: "hi")))
         check("after the pin an impostor holding the username drops as pin-mismatch",
               parse(pinUpdate(5, from: #"{"id":777,"username":"TUHOANG0"}"#), pins: pinned)
                 == TelegramParse(inbound: .drop(.pinMismatch)))

@@ -17,9 +17,17 @@ Python side never writes them.
 
     bridge-golden/subagents/<case>.json
       {"case": "...", "steps": [{"kind": "call|start|stop|turn", ...}], "texts": [null, "..."]}
+
+    bridge-golden/prompts/gate.json
+      {"case": "gate", "retry_s": 10, "replies": {"<key>": {"text": "...", "silent": true}},
+       "texts": [{"text": "...", "verdict": "...", "lines": [...]}], "decisions": [{"phase": "...", ...}],
+       "queues": [{"name": "...", "steps": [{"do": "state|prompt|settle|tick", "expect": [...], "refs": [...]}]}]}
+
+The input-box screens under fixtures/claude-2.1.345/box are real captures; each must classify as its manifest says.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import queue
@@ -32,6 +40,7 @@ import avatar
 import conversation
 import core as core_module
 import model
+import prompts
 import reducer
 import service
 import spool
@@ -1113,9 +1122,9 @@ def _check_core_closed_prompt(tmp: Path) -> None:
     effects = core.handle([model.Update(1, model.Text(42, 10, None, "hi"))], 1000.0)
     notes = [op for op in effects.ops if isinstance(op, model.SendNote)]
     _eq(len(notes), 1)
-    _eq(notes[0].html, "This session has ended")
-    _eq(notes[0].silent, False)
+    _eq((notes[0].html, notes[0].silent, notes[0].reply_to), (prompts.Reply.ENDED.text, True, 10))
     _eq(notes[0].priority, model.Priority.NOTICE)
+    _eq(effects.jobs, ())
     _eq(any(isinstance(op, model.ReopenTopic) for op in effects.ops), False)
 
 
@@ -2952,7 +2961,7 @@ def _check_core_question_other(tmp: Path) -> None:
     again = _press(core, "tok01", 2, 103)
     _eq((_press_replies(again), [op for op in again.ops if isinstance(op, model.PostAskPrompt)]),
         ([asks.REPLY_PROMPT], []))
-    _eq(_notes(_reply(core, 699, "just a message", 104)), ["Not yet"])
+    _eq(_notes(_reply(core, 699, "just a message", 104)), [prompts.Reply.QUEUED.text])
     _eq(_notes(_reply(core, 700, "  ", 105)), [asks.AS_TEXT])
     _eq(_notes(_reply(core, 700, "/compact", 106)), [asks.NO_COMMAND])
     _eq(_notes(_reply(core, 700, "x" * 501, 107)), [asks.TOO_LONG])
@@ -3169,6 +3178,251 @@ def _check_golden_asks(root: Path) -> tuple[int, int]:
     return passed, failed
 
 
+def _prompt_core(log=None):
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal")])], 1000.0)
+    return core
+
+
+def _say(core, message_id: int, text: str, now: float = 1000.0):
+    return core.handle([Update(message_id, Text(42, message_id, 1, text))], now)
+
+
+def _prompt_notes(effects) -> list:
+    return [(op.html, op.reply_to) for op in effects.ops if isinstance(op, model.SendNote)]
+
+
+def _prompt_jobs(effects) -> list:
+    return [(job.message_id, job.lines) for job in effects.jobs if isinstance(job, model.PromptJob)]
+
+
+def _settle(core, effects, outcome: prompts.Outcome, now: float = 1000.0):
+    job = next(job for job in effects.jobs if isinstance(job, model.PromptJob))
+    return core.handle([model.PromptDone(job, outcome)], now)
+
+
+def _check_core_prompt_gate(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = _prompt_core(log)
+    queued = _say(core, 11, "fix the build\nthen run the tests")
+    _eq((_prompt_notes(queued), _prompt_jobs(queued), queued.commit), ([(prompts.Reply.QUEUED.text, 11)], [], True))
+    _eq(core.snapshot().prompts, [[SID, 11]])
+    done = core.handle([_batch([_hook("Stop", SID, pane="%1")])], 1001.0)
+    _eq(_prompt_jobs(done), [(11, ("fix the build", "then run the tests"))])
+    _eq(done.jobs[-1].pane, model.PaneId("%1"))
+    echo = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1",
+                                      prompt="fix the build\nthen run the tests")])], 1002.0)
+    _eq(_messages(echo), [])
+    ready = _settle(core, done, prompts.Outcome.READY, 1003.0)
+    _eq((_prompt_notes(ready), core.snapshot().prompts, ready.commit), ([(prompts.Reply.NOT_YET.text, 11)], [], True))
+    texts = [fields for name, fields in log.events if name.startswith("tg prompt")]
+    _eq(any("fix the build" in str(value) for fields in texts for value in fields.values()), False)
+    _eq(_prompt_notes(_say(core, 12, "/compact")), [(prompts.Reply.REFUSED_COMMAND.text, 12)])
+    _eq(_prompt_notes(_say(core, 13, "  !rm -rf ~")), [(prompts.Reply.REFUSED_COMMAND.text, 13)])
+    _eq(_prompt_notes(_say(core, 14, "a\x1b[2Jb")), [(prompts.Reply.REFUSED_CONTROL.text, 14)])
+    _eq(_prompt_notes(_say(core, 15, " \n ")), [])
+    note = next(op for op in _say(core, 16, "/compact").ops if isinstance(op, model.SendNote))
+    _eq(telegram.calls_for(note, CHAT)[0][1]["reply_parameters"],
+        {"message_id": 16, "allow_sending_without_reply": True})
+
+
+def _check_core_prompt_fifo(tmp: Path) -> None:
+    core = _prompt_core()
+    for message_id in (21, 22, 23):
+        _say(core, message_id, f"step {message_id}")
+    _eq(core.snapshot().prompts, [[SID, 21], [SID, 22], [SID, 23]])
+    # A deleted topic loses its record until the diff recreates it; its queue stays.
+    record = core.topics.pop(model.SessionId(SID))
+    _eq((_prompt_notes(core.handle([], 1000.5)), core.snapshot().prompts[0]), ([], [SID, 21]))
+    core.topics[model.SessionId(SID)] = record
+    first = core.handle([_batch([_hook("Stop", SID, pane="%1")])], 1001.0)
+    _eq(_prompt_jobs(first), [(21, ("step 21",))])
+    _eq(_prompt_jobs(_settle(core, first, prompts.Outcome.DELIVERED, 1002.0)), [])
+    _eq(_prompt_jobs(core.handle([], 1003.0)), [])
+    # A fast turn's prompt and Stop in one batch still count as the move the next prompt waits for.
+    second = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="step 21"),
+                                  _hook("Stop", SID, pane="%1")])], 1004.0)
+    _eq(_prompt_jobs(second), [(22, ("step 22",))])
+    _settle(core, second, prompts.Outcome.DELIVERED, 1005.0)
+    third = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="step 22"),
+                                 _hook("Stop", SID, pane="%1")])], 1006.0)
+    _eq(_prompt_jobs(third), [(23, ("step 23",))])
+
+
+def _check_core_prompt_dialog(tmp: Path) -> None:
+    core = _prompt_core()
+    _say(core, 31, "after the dialog")
+    asked = core.handle([_batch([_hook("PermissionRequest", SID, pane="%1", tool_name="Bash",
+                                       tool_input={"command": "ls"})])], 1001.0)
+    _eq(_prompt_jobs(asked), [])
+    done = core.handle([_batch([_hook("PostToolUse", SID, pane="%1", tool_name="Bash", tool_input={"command": "ls"}),
+                                _hook("Stop", SID, pane="%1")])], 1002.0)
+    _eq(_prompt_jobs(done), [(31, ("after the dialog",))])
+    held = _settle(core, done, prompts.Outcome.HELD_DIALOG, 1003.0)
+    _eq((_prompt_notes(held), _prompt_jobs(held)), ([(prompts.Reply.HELD_DIALOG.text, 31)], []))
+    _eq(_prompt_jobs(core.handle([], 1012.9)), [])
+    retry = core.handle([], 1013.0)
+    _eq(_prompt_jobs(retry), [(31, ("after the dialog",))])
+    _eq(_prompt_notes(_settle(core, retry, prompts.Outcome.HELD_DIALOG, 1014.0)), [])
+    ended = core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1015.0)
+    _eq((_prompt_notes(ended), core.snapshot().prompts), ([(prompts.Reply.ENDED.text, 31)], []))
+
+
+def _check_core_prompt_restart(tmp: Path) -> None:
+    core = _prompt_core()
+    _say(core, 41, "kept only as a ref")
+    path = tmp / "prompt-state.json"
+    store.save_state(path, core.snapshot())
+    _eq("kept only as a ref" in path.read_text(encoding="utf-8"), False)
+    again = core_module.Core.start(store.load_state(path))
+    effects = again.handle([], 2000.0)
+    # The queued reply never left, so the durable outbox sends it first.
+    _eq((_prompt_notes(effects), effects.commit),
+        ([(prompts.Reply.QUEUED.text, 41), (prompts.Reply.DROPPED.text, 41)], True))
+    _eq(again.snapshot().prompts, [])
+    _eq([op.silent for op in effects.ops if isinstance(op, model.SendNote)], [True, False])
+    store.save_state(path, again.snapshot())
+    _eq(core_module.Core.start(store.load_state(path)).notes, again.notes)
+
+
+def _check_hands_prompt(tmp: Path) -> None:
+    box = Path(__file__).resolve().parent.parent / "Tests" / "fixtures" / "claude-2.1.345" / "box"
+    if not box.is_dir():
+        return
+    bin_dir = tmp / "fake-tmux-bin"
+    bin_dir.mkdir(exist_ok=True)
+    keys = tmp / "fake-tmux.keys"
+    fake = bin_dir / "tmux"
+    fake.write_text('#!/bin/sh\nif [ "$1" = send-keys ]; then echo "$4" >> "$VJ_KEYS"; exit 0; fi\n'
+                    'cut -d" " -f1,2 "$VJ_FIXTURE.cursor"\ncat "$VJ_FIXTURE.ansi.txt"\n')
+    fake.chmod(0o755)
+    clock = [100.0]
+    locks = tmp / "locks"
+    hands = tmux.Hands(queue.Queue(), queue.Queue(), locks=locks, sleep=lambda seconds: None,
+                       clock=lambda: clock[0])
+    job = model.PromptJob(model.SessionId(SID), model.PaneId("%7"), 51, ("hi",))
+    saved = {name: os.environ.get(name) for name in ("PATH", "VJ_FIXTURE", "VJ_KEYS")}
+    os.environ.update(PATH=f"{bin_dir}{os.pathsep}{saved['PATH']}", VJ_KEYS=str(keys))
+
+    def run(name: str) -> prompts.Outcome:
+        os.environ["VJ_FIXTURE"] = str(box / name)
+        lock = locks / "pane-7.lock"
+        if lock.exists():
+            lock.write_text("0")
+        return hands.do(job).outcome
+
+    try:
+        _eq(run("empty-start"), prompts.Outcome.READY)
+        _eq(run("busy-mid"), prompts.Outcome.HELD_BUSY)
+        _eq(run("dialog-permission"), prompts.Outcome.HELD_DIALOG)
+        _eq(run("armed-after-clear"), prompts.Outcome.HELD_UNKNOWN)
+        _eq(keys.exists(), False)
+        _eq(run("draft-one"), prompts.Outcome.HELD_CLEARED)
+        _eq(keys.read_text().split(), ["C-c"])
+        _eq(hands.do(job).outcome, prompts.Outcome.HELD_DIALOG)
+        clock[0] += 9.0
+        _eq(run("draft-one"), prompts.Outcome.HELD_DRAFT)
+        clock[0] += 1.0
+        _eq(run("draft-multi"), prompts.Outcome.HELD_CLEARED)
+        _eq(keys.read_text().split(), ["C-c", "C-c"])
+        (locks / "pane-7.lock").write_text("0")
+        held = os.open(locks / "pane-7.lock", os.O_RDWR)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            os.environ["VJ_FIXTURE"] = str(box / "empty-start")
+            _eq(hands.do(job).outcome, prompts.Outcome.HELD_DIALOG)
+        finally:
+            os.close(held)
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def _check_box_fixtures(root: Path) -> tuple[int, int]:
+    folder = root.parent / "fixtures" / "claude-2.1.345" / "box"
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    names = sorted(path.name[:-len(".ansi.txt")] for path in folder.glob("*.ansi.txt"))
+    passed = failed = 0
+    for name in sorted(set(names) | set(manifest["screens"])):
+        try:
+            want = manifest["screens"][name]["vm"]
+            x, y = (int(part) for part in (folder / f"{name}.cursor").read_text().split()[:2])
+            got = prompts.classify_box((folder / f"{name}.ansi.txt").read_text(encoding="utf-8"), x, y)
+            _eq(got.kind.value, want)
+        except Exception as err:
+            failed += 1
+            print(f"FAIL box fixture {name} ({err!r})")
+        else:
+            passed += 1
+            print(f"PASS box fixture {name} ({want})")
+    return passed, failed
+
+
+def _replay_prompt_steps(steps: list) -> int:
+    fifo = prompts.PromptQueue()
+    for index, step in enumerate(steps):
+        now = float(step["now"])
+        do = step["do"]
+        if do == "state":
+            out = fifo.set_state(prompts.GateState(step["phase"], step["ask"], step["topic_open"], step["terminal"]),
+                                 now)
+        elif do == "prompt":
+            out = fifo.receive(step["id"], step["text"], now)
+        elif do == "settle":
+            out = fifo.settle(step["id"], prompts.Outcome(step["outcome"]), now)
+        elif do == "tick":
+            out = fifo.tick(now)
+        else:
+            raise AssertionError(f"step {index} does {do!r}")
+        got = [["reply", action.message_id, action.reply.value] if isinstance(action, prompts.Respond)
+               else ["dispatch", action.message_id, list(action.lines)] for action in out]
+        if got != step["expect"]:
+            raise AssertionError(f"step {index} {do}: {got!r} != {step['expect']!r}")
+        if fifo.refs() != step["refs"]:
+            raise AssertionError(f"step {index} {do} refs: {fifo.refs()!r} != {step['refs']!r}")
+    return len(steps)
+
+
+def _check_golden_prompts(root: Path) -> tuple[int, int]:
+    passed = failed = 0
+    for path in sorted((root / "prompts").glob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+
+        def texts() -> None:
+            for case in document["texts"]:
+                kind, lines = prompts.verdict(case["text"])
+                _eq([kind.value, list(lines)], [case["verdict"], case.get("lines", [])])
+
+        def decisions() -> None:
+            for case in document["decisions"]:
+                state = prompts.GateState(case["phase"], case["ask"], case["topic_open"], case["terminal"])
+                _eq([case, prompts.decide(state).value], [case, case["decision"]])
+
+        checks = [
+            ("replies", lambda: _eq({reply.value: {"text": reply.text, "silent": reply.silent}
+                                     for reply in prompts.Reply}, document["replies"])),
+            ("retry", lambda: _eq(prompts.RETRY_S, float(document["retry_s"]))),
+            ("texts", texts),
+            ("decisions", decisions),
+        ]
+        checks += [(f"queue {case['name']}", lambda case=case: _replay_prompt_steps(case["steps"]))
+                   for case in document["queues"]]
+        for name, check in checks:
+            try:
+                check()
+            except Exception as err:
+                failed += 1
+                print(f"FAIL golden prompts {path.stem} {name} ({err})")
+            else:
+                passed += 1
+                print(f"PASS golden prompts {path.stem} {name}")
+    return passed, failed
+
+
 def main(argv: list[str]) -> int:
     golden_root = Path(argv[0]) if argv else None
     passed = failed = 0
@@ -3294,6 +3548,16 @@ def main(argv: list[str]) -> int:
             ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
              _check_answer_labels),
             ("answer.py's output parses at the boundary", _check_hands_parse),
+            ("a prompt queues while busy, goes out on Stop, skips its echo, and replies Not yet when ready",
+             lambda: _check_core_prompt_gate(tmp)),
+            ("queued prompts leave in order, one per move into a deliverable state",
+             lambda: _check_core_prompt_fifo(tmp)),
+            ("a dialog holds a queued prompt, a held check retries after 10 s, and an end drains the queue",
+             lambda: _check_core_prompt_dialog(tmp)),
+            ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
+             lambda: _check_core_prompt_restart(tmp)),
+            ("the prompt check reads the box, clears a stable draft with C-c at most once per 10 s, and yields the lock",
+             lambda: _check_hands_prompt(tmp)),
         ]
         for name, check in checks:
             try:
@@ -3306,7 +3570,8 @@ def main(argv: list[str]) -> int:
                 print(f"PASS {name}")
     if golden_root is not None:
         for check in (_check_golden, _check_golden_topics, _check_golden_html, _check_golden_echo,
-                      _check_golden_conversation, _check_golden_subagents, _check_golden_asks):
+                      _check_golden_conversation, _check_golden_subagents, _check_golden_asks,
+                      _check_golden_prompts, _check_box_fixtures):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed
             failed += golden_failed

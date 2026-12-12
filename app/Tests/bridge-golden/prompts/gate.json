@@ -1,0 +1,1685 @@
+{
+  "case" : "gate",
+  "decisions" : [
+    {
+      "ask" : false,
+      "decision" : "deliver",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "deliver",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "queue",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "deliver",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "queue",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "ended",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : true,
+      "decision" : "ended",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "ended",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false
+    },
+    {
+      "ask" : false,
+      "decision" : "read_only",
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "ended",
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : false
+    },
+    {
+      "ask" : false,
+      "decision" : "ended",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : false
+    },
+    {
+      "ask" : false,
+      "decision" : "read_only",
+      "phase" : "working",
+      "terminal" : false,
+      "topic_open" : true
+    },
+    {
+      "ask" : false,
+      "decision" : "ended",
+      "phase" : "working",
+      "terminal" : false,
+      "topic_open" : false
+    }
+  ],
+  "queues" : [
+    {
+      "name" : "fifo",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              101,
+              [
+                "first"
+              ]
+            ]
+          ],
+          "id" : 101,
+          "now" : 1,
+          "refs" : [
+            101
+          ],
+          "text" : "first"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 101,
+          "now" : 1,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              102,
+              "queued"
+            ]
+          ],
+          "id" : 102,
+          "now" : 2,
+          "refs" : [
+            102
+          ],
+          "text" : "second"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              103,
+              "queued"
+            ]
+          ],
+          "id" : 103,
+          "now" : 3,
+          "refs" : [
+            102,
+            103
+          ],
+          "text" : "third\nwith two lines"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 4,
+          "phase" : "working",
+          "refs" : [
+            102,
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              102,
+              [
+                "second"
+              ]
+            ]
+          ],
+          "now" : 5,
+          "phase" : "done",
+          "refs" : [
+            102,
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 102,
+          "now" : 5,
+          "outcome" : "delivered",
+          "refs" : [
+            103
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 6,
+          "phase" : "done",
+          "refs" : [
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 7,
+          "phase" : "working",
+          "refs" : [
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 8,
+          "phase" : "thinking",
+          "refs" : [
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              103,
+              [
+                "third",
+                "with two lines"
+              ]
+            ]
+          ],
+          "now" : 9,
+          "phase" : "done",
+          "refs" : [
+            103
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 103,
+          "now" : 9,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "dialog-between",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              201,
+              "queued"
+            ]
+          ],
+          "id" : 201,
+          "now" : 1,
+          "refs" : [
+            201
+          ],
+          "text" : "after the dialog"
+        },
+        {
+          "ask" : true,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "permission",
+          "refs" : [
+            201
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "working",
+          "refs" : [
+            201
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              201,
+              [
+                "after the dialog"
+              ]
+            ]
+          ],
+          "now" : 4,
+          "phase" : "done",
+          "refs" : [
+            201
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              201,
+              "held_dialog"
+            ]
+          ],
+          "id" : 201,
+          "now" : 4,
+          "outcome" : "held_dialog",
+          "refs" : [
+            201
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 10,
+          "refs" : [
+            201
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 12,
+          "phase" : "done",
+          "refs" : [
+            201
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              201,
+              [
+                "after the dialog"
+              ]
+            ]
+          ],
+          "now" : 14,
+          "refs" : [
+            201
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 201,
+          "now" : 14,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "ended-drains",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              301,
+              "queued"
+            ]
+          ],
+          "id" : 301,
+          "now" : 1,
+          "refs" : [
+            301
+          ],
+          "text" : "one"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              302,
+              "queued"
+            ]
+          ],
+          "id" : 302,
+          "now" : 1,
+          "refs" : [
+            301,
+            302
+          ],
+          "text" : "two"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "reply",
+              301,
+              "ended"
+            ],
+            [
+              "reply",
+              302,
+              "ended"
+            ]
+          ],
+          "now" : 2,
+          "phase" : "ended",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              303,
+              "ended"
+            ]
+          ],
+          "id" : 303,
+          "now" : 3,
+          "refs" : [
+
+          ],
+          "text" : "late"
+        }
+      ]
+    },
+    {
+      "name" : "closed-topic",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : false
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              401,
+              "ended"
+            ]
+          ],
+          "id" : 401,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "into a closed topic"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              402,
+              [
+                "into the reopened topic"
+              ]
+            ]
+          ],
+          "id" : 402,
+          "now" : 3,
+          "refs" : [
+            402
+          ],
+          "text" : "into the reopened topic"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 402,
+          "now" : 3,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "read-only",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : false,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              501,
+              "read_only"
+            ]
+          ],
+          "id" : 501,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "no terminal"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              502,
+              "queued"
+            ]
+          ],
+          "id" : 502,
+          "now" : 3,
+          "refs" : [
+            502
+          ],
+          "text" : "waits"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "reply",
+              502,
+              "read_only"
+            ]
+          ],
+          "now" : 4,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : false,
+          "topic_open" : true
+        }
+      ]
+    },
+    {
+      "name" : "refused",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              601,
+              "refused_command"
+            ]
+          ],
+          "id" : 601,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "/compact"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              602,
+              "refused_command"
+            ]
+          ],
+          "id" : 602,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "  /status"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              603,
+              "refused_command"
+            ]
+          ],
+          "id" : 603,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "!ls"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              604,
+              "refused_control"
+            ]
+          ],
+          "id" : 604,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "a\tb"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              605,
+              "refused_control"
+            ]
+          ],
+          "id" : 605,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "a\u001b[2Jb"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              606,
+              "refused_control"
+            ]
+          ],
+          "id" : 606,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "a\rb"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+
+          ],
+          "id" : 607,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "   "
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+
+          ],
+          "id" : 608,
+          "now" : 1,
+          "refs" : [
+
+          ],
+          "text" : "\n"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              609,
+              [
+                " /x"
+              ]
+            ]
+          ],
+          "id" : 609,
+          "now" : 1,
+          "refs" : [
+            609
+          ],
+          "text" : " /x"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              609,
+              "not_yet"
+            ]
+          ],
+          "id" : 609,
+          "now" : 1,
+          "outcome" : "ready",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "ready-not-yet",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              701,
+              "queued"
+            ]
+          ],
+          "id" : 701,
+          "now" : 1,
+          "refs" : [
+            701
+          ],
+          "text" : "first"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              702,
+              "queued"
+            ]
+          ],
+          "id" : 702,
+          "now" : 1,
+          "refs" : [
+            701,
+            702
+          ],
+          "text" : "second"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              701,
+              [
+                "first"
+              ]
+            ]
+          ],
+          "now" : 2,
+          "phase" : "done",
+          "refs" : [
+            701,
+            702
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              701,
+              "not_yet"
+            ],
+            [
+              "dispatch",
+              702,
+              [
+                "second"
+              ]
+            ]
+          ],
+          "id" : 701,
+          "now" : 2,
+          "outcome" : "ready",
+          "refs" : [
+            702
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              702,
+              "not_yet"
+            ]
+          ],
+          "id" : 702,
+          "now" : 2,
+          "outcome" : "ready",
+          "refs" : [
+
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "starting",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              703,
+              [
+                "a fresh session"
+              ]
+            ]
+          ],
+          "id" : 703,
+          "now" : 4,
+          "refs" : [
+            703
+          ],
+          "text" : "a fresh session"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              703,
+              "not_yet"
+            ]
+          ],
+          "id" : 703,
+          "now" : 4,
+          "outcome" : "ready",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "held-told-once",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              801,
+              [
+                "draft in the way"
+              ]
+            ]
+          ],
+          "id" : 801,
+          "now" : 0,
+          "refs" : [
+            801
+          ],
+          "text" : "draft in the way"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              801,
+              "held_draft"
+            ]
+          ],
+          "id" : 801,
+          "now" : 0,
+          "outcome" : "held_draft",
+          "refs" : [
+            801
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 9,
+          "refs" : [
+            801
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              801,
+              [
+                "draft in the way"
+              ]
+            ]
+          ],
+          "now" : 10,
+          "refs" : [
+            801
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 801,
+          "now" : 10,
+          "outcome" : "held_cleared",
+          "refs" : [
+            801
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              801,
+              [
+                "draft in the way"
+              ]
+            ]
+          ],
+          "now" : 20,
+          "refs" : [
+            801
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 801,
+          "now" : 20,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 21,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              802,
+              "queued"
+            ]
+          ],
+          "id" : 802,
+          "now" : 21,
+          "refs" : [
+            802
+          ],
+          "text" : "next"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              802,
+              [
+                "next"
+              ]
+            ]
+          ],
+          "now" : 22,
+          "phase" : "done",
+          "refs" : [
+            802
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 23,
+          "phase" : "ended",
+          "refs" : [
+            802
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              802,
+              "ended"
+            ]
+          ],
+          "id" : 802,
+          "now" : 23,
+          "outcome" : "held_busy",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "wait-move",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "waiting",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              901,
+              [
+                "first"
+              ]
+            ]
+          ],
+          "id" : 901,
+          "now" : 1,
+          "refs" : [
+            901
+          ],
+          "text" : "first"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 901,
+          "now" : 1,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              902,
+              "queued"
+            ]
+          ],
+          "id" : 902,
+          "now" : 2,
+          "refs" : [
+            902
+          ],
+          "text" : "second"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "waiting",
+          "refs" : [
+            902
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 30,
+          "refs" : [
+            902
+          ]
+        },
+        {
+          "ask" : true,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 31,
+          "phase" : "permission",
+          "refs" : [
+            902
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              902,
+              [
+                "second"
+              ]
+            ]
+          ],
+          "now" : 32,
+          "phase" : "waiting",
+          "refs" : [
+            902
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              902,
+              "failed"
+            ]
+          ],
+          "id" : 902,
+          "now" : 32,
+          "outcome" : "failed",
+          "refs" : [
+
+          ]
+        },
+        {
+          "ask" : true,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 33,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              903,
+              "queued"
+            ]
+          ],
+          "id" : 903,
+          "now" : 34,
+          "refs" : [
+            903
+          ],
+          "text" : "behind an ask"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              903,
+              [
+                "behind an ask"
+              ]
+            ]
+          ],
+          "now" : 35,
+          "phase" : "done",
+          "refs" : [
+            903
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 903,
+          "now" : 35,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "replies" : {
+    "dropped" : {
+      "silent" : false,
+      "text" : "Dropped: VibeJump restarted. Send it again."
+    },
+    "ended" : {
+      "silent" : true,
+      "text" : "This session has ended."
+    },
+    "failed" : {
+      "silent" : false,
+      "text" : "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
+    },
+    "held_busy" : {
+      "silent" : true,
+      "text" : "Claude is still working, so your prompt waits."
+    },
+    "held_cleared" : {
+      "silent" : true,
+      "text" : "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next."
+    },
+    "held_dialog" : {
+      "silent" : true,
+      "text" : "Claude is showing a dialog, so your prompt waits."
+    },
+    "held_draft" : {
+      "silent" : true,
+      "text" : "Claude's input box has unsent text, so your prompt waits."
+    },
+    "held_unknown" : {
+      "silent" : true,
+      "text" : "VibeJump can't read Claude's input box, so your prompt waits."
+    },
+    "not_yet" : {
+      "silent" : true,
+      "text" : "Not yet"
+    },
+    "queued" : {
+      "silent" : true,
+      "text" : "Claude is busy, so your prompt is queued."
+    },
+    "read_only" : {
+      "silent" : true,
+      "text" : "This session has no terminal VibeJump can type into, so it is read-only from Telegram."
+    },
+    "refused_command" : {
+      "silent" : true,
+      "text" : "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it."
+    },
+    "refused_control" : {
+      "silent" : true,
+      "text" : "This prompt has a control character VibeJump can't type, so it wasn't sent."
+    }
+  },
+  "retry_s" : 10,
+  "texts" : [
+    {
+      "lines" : [
+        "hello"
+      ],
+      "text" : "hello",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "two",
+        "lines"
+      ],
+      "text" : "two\nlines",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "line",
+        "/mid",
+        "!mid"
+      ],
+      "text" : "line\n/mid\n!mid",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "trailing",
+        ""
+      ],
+      "text" : "trailing\n",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "quote \"x\" and $(date)"
+      ],
+      "text" : "quote \"x\" and $(date)",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "émoji 👨‍👩‍👧"
+      ],
+      "text" : "émoji 👨‍👩‍👧",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        " /x"
+      ],
+      "text" : " /x",
+      "verdict" : "prompt"
+    },
+    {
+      "text" : "/compact",
+      "verdict" : "command"
+    },
+    {
+      "text" : "  /status",
+      "verdict" : "command"
+    },
+    {
+      "text" : "!ls",
+      "verdict" : "command"
+    },
+    {
+      "text" : "\n!x",
+      "verdict" : "command"
+    },
+    {
+      "text" : "a\tb",
+      "verdict" : "control"
+    },
+    {
+      "text" : "a\u001b[2Jb",
+      "verdict" : "control"
+    },
+    {
+      "text" : "a\rb",
+      "verdict" : "control"
+    },
+    {
+      "text" : "/a\u001b",
+      "verdict" : "command"
+    },
+    {
+      "text" : "   ",
+      "verdict" : "blank"
+    },
+    {
+      "text" : "\n",
+      "verdict" : "blank"
+    },
+    {
+      "text" : " \n \n",
+      "verdict" : "blank"
+    }
+  ]
+}

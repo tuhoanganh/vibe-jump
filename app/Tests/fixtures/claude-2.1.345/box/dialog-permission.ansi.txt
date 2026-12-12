@@ -1,0 +1,50 @@
+  ordinary text.
+
+  This approach had practical advantages. It worked over slow serial lines and later over network connections like SSH, with no extra protocol needed. It also let programs written for different
+  hardware terminals share a common vocabulary, especially after ANSI standardized the sequences (ECMA-48), building on the popular DEC VT100.
+
+  Keyboards use them too: arrow keys and function keys have no printable character, so terminals send escape sequences to represent them.
+
+  The downside is ambiguity. A lone ESC keypress looks like the start of a sequence, so programs rely on timing heuristics. Despite quirks, the scheme persists because it is simple, compatible, and
+  backed by decades of software that depends on it.
+
+[38;5;246m✻[39m [38;5;246mCrunched for 4s · done 9:45 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mReply with exactly: STEP-1[39m
+[49m
+[38;5;231m●[39m STEP-1
+
+[38;5;246m✻[39m [38;5;246mWorked for 0s · done 9:45 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mReply with exactly: STEP-2[39m
+[49m
+[38;5;231m●[39m STEP-2
+
+[38;5;246m✻[39m [38;5;246mCogitated for 0s · done 9:45 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mReply with exactly: STEP-3[39m
+[49m
+[38;5;231m●[39m STEP-3
+
+[38;5;246m✻[39m [38;5;246mSautéed for 0s · done 9:46 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mRun this bash command and nothing else: touch vjfx-probe.txt[39m
+[49m
+[38;5;246m●[39m Creating empty probe file
+[38;5;246m  ⎿  $ touch vjfx-probe.txt[39m
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mBash command[0m
+ [38;5;246mCreate empty probe file[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch vjfx-probe.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;246m1. [38;5;153mYes[39m
+   [38;5;246m2. [39mYes, and always allow access to [1m/tmp/vjfx.Apdn9O/work[0m from this project
+   [38;5;246m3. [39mYes, and switch to auto mode[38;5;246m · auto mode handles these prompts for you[39m
+   [38;5;246m4. [39mNo
+
+ [38;5;246mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel[39m

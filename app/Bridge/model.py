@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import NewType, Union
 
+from prompts import Outcome
+
 
 @dataclass(frozen=True)
 class Allowlist:
@@ -527,13 +529,15 @@ class ReopenTopic:
 
 @dataclass(frozen=True)
 class SendNote:
-    """A message that is an event, not derivable from state. Its note id indexes the durable outbox."""
+    """A message that is an event, not derivable from state. Its note id indexes the durable outbox. reply_to is
+    the owner's message a prompt reply answers."""
     session_id: str | None
     thread: int | None
     note: int
     html: str
     silent: bool
     priority: Priority
+    reply_to: int | None = None
 
 
 @dataclass(frozen=True)
@@ -706,7 +710,17 @@ class ProbeJob:
     question: bool = False
 
 
-HandsJob = Union[AnswerJob, QuestionJob, ProbeJob]
+@dataclass(frozen=True)
+class PromptJob:
+    """Check a session's pane right before its prompt goes in. message_id is the owner's prompt, which finds the
+    queue its outcome settles. lines never reach a log or an argument vector."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+    lines: tuple[str, ...]
+
+
+HandsJob = Union[AnswerJob, QuestionJob, ProbeJob, PromptJob]
 
 
 @dataclass(frozen=True)
@@ -741,6 +755,12 @@ class ProbeDone:
     job: ProbeJob
     present: bool | None
     screen: str | None = None
+
+
+@dataclass(frozen=True)
+class PromptDone:
+    job: PromptJob
+    outcome: Outcome
 
 
 @dataclass(frozen=True)

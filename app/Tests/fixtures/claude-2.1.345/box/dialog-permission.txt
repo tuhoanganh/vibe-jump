@@ -1,0 +1,50 @@
+  ordinary text.
+
+  This approach had practical advantages. It worked over slow serial lines and later over network connections like SSH, with no extra protocol needed. It also let programs written for different
+  hardware terminals share a common vocabulary, especially after ANSI standardized the sequences (ECMA-48), building on the popular DEC VT100.
+
+  Keyboards use them too: arrow keys and function keys have no printable character, so terminals send escape sequences to represent them.
+
+  The downside is ambiguity. A lone ESC keypress looks like the start of a sequence, so programs rely on timing heuristics. Despite quirks, the scheme persists because it is simple, compatible, and
+  backed by decades of software that depends on it.
+
+✻ Crunched for 4s · done 9:45 PM
+
+❯ Reply with exactly: STEP-1
+
+● STEP-1
+
+✻ Worked for 0s · done 9:45 PM
+
+❯ Reply with exactly: STEP-2
+
+● STEP-2
+
+✻ Cogitated for 0s · done 9:45 PM
+
+❯ Reply with exactly: STEP-3
+
+● STEP-3
+
+✻ Sautéed for 0s · done 9:46 PM
+
+❯ Run this bash command and nothing else: touch vjfx-probe.txt
+
+● Creating empty probe file
+  ⎿  $ touch vjfx-probe.txt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Create empty probe file
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch vjfx-probe.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /tmp/vjfx.Apdn9O/work from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

@@ -1,0 +1,274 @@
+import Foundation
+
+/// When a Telegram prompt may reach a session, and the FIFO it waits in otherwise. Pure: the bridge feeds it the
+/// session's state and performs the actions. The VM bridge's prompts.py must decide the same, held to it by
+/// bridge-golden/prompts/gate.json, which the self-test writes from these types.
+enum PromptPhase: String, CaseIterable, Sendable {
+    case starting, working, thinking, waiting, compacting, failed, permission, question, done, ended
+
+    init(_ phase: SessionPhase) {
+        switch phase {
+        case .starting: self = .starting
+        case .working: self = .working
+        case .thinking: self = .thinking
+        case .compacting: self = .compacting
+        case .failed: self = .failed
+        case .waitingInput: self = .waiting
+        case .needsPermission: self = .permission
+        case .answeringQuestion: self = .question
+        case .done: self = .done
+        case .ended: self = .ended
+        }
+    }
+
+    var deliverable: Bool { self == .done || self == .waiting || self == .starting }
+}
+
+enum PromptVerdict: Equatable, Sendable {
+    case prompt(lines: [String])
+    case command
+    case control
+    case blank
+
+    /// A first `/` or `!` runs a Claude command or a shell line, and a control character would be typed as a key.
+    static func of(_ text: String) -> PromptVerdict {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.first(where: { $0 != " " && $0 != "\n" }) else { return .blank }
+        if first == "/" || first == "!" { return .command }
+        if scalars.contains(where: { $0 != "\n" && $0.properties.generalCategory == .control }) { return .control }
+        return .prompt(lines: text.components(separatedBy: "\n"))
+    }
+
+    var word: String {
+        switch self {
+        case .prompt: "prompt"
+        case .command: "command"
+        case .control: "control"
+        case .blank: "blank"
+        }
+    }
+}
+
+struct GateState: Equatable, Sendable {
+    var phase: PromptPhase = .starting
+    var ask = false
+    var topicOpen = true
+    var terminal = true
+}
+
+enum GateDecision: String, Sendable {
+    case deliver, queue, ended
+    case readOnly = "read_only"
+
+    static func decide(_ state: GateState) -> GateDecision {
+        if !state.topicOpen || state.phase == .ended { return .ended }
+        if !state.terminal { return .readOnly }
+        if state.phase.deliverable && !state.ask { return .deliver }
+        return .queue
+    }
+}
+
+enum PromptReply: String, CaseIterable, Sendable {
+    case queued, ended
+    case readOnly = "read_only"
+    case refusedCommand = "refused_command"
+    case refusedControl = "refused_control"
+    case heldDialog = "held_dialog"
+    case heldDraft = "held_draft"
+    case heldCleared = "held_cleared"
+    case heldBusy = "held_busy"
+    case heldUnknown = "held_unknown"
+    case failed
+    case notYet = "not_yet"
+    case dropped
+
+    var text: String {
+        switch self {
+        case .queued: "Claude is busy, so your prompt is queued."
+        case .ended: "This session has ended."
+        case .readOnly: "This session has no terminal VibeJump can type into, so it is read-only from Telegram."
+        case .refusedCommand: "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it."
+        case .refusedControl: "This prompt has a control character VibeJump can't type, so it wasn't sent."
+        case .heldDialog: "Claude is showing a dialog, so your prompt waits."
+        case .heldDraft: "Claude's input box has unsent text, so your prompt waits."
+        case .heldCleared: "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next."
+        case .heldBusy: "Claude is still working, so your prompt waits."
+        case .heldUnknown: "VibeJump can't read Claude's input box, so your prompt waits."
+        case .failed: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
+        case .notYet: "Not yet"
+        case .dropped: "Dropped: VibeJump restarted. Send it again."
+        }
+    }
+
+    /// A prompt that was lost needs the owner's attention; every other reply answers a message they just sent.
+    var silent: Bool { self != .failed && self != .dropped }
+}
+
+/// What a delivery reports. `ready` is S4.1's: the gate let the prompt through, but nothing types it yet.
+enum PromptOutcome: String, CaseIterable, Sendable {
+    case delivered, ready, failed
+    case heldDialog = "held_dialog"
+    case heldDraft = "held_draft"
+    case heldCleared = "held_cleared"
+    case heldBusy = "held_busy"
+    case heldUnknown = "held_unknown"
+
+    var held: PromptReply? {
+        switch self {
+        case .heldDialog: .heldDialog
+        case .heldDraft: .heldDraft
+        case .heldCleared: .heldCleared
+        case .heldBusy: .heldBusy
+        case .heldUnknown: .heldUnknown
+        case .delivered, .ready, .failed: nil
+        }
+    }
+}
+
+enum PromptAction: Equatable, Sendable {
+    /// A reply to the owner's prompt message, by its message id.
+    case reply(Int, PromptReply)
+    case dispatch(Int, lines: [String])
+}
+
+struct QueuedPrompt: Equatable, Sendable {
+    let id: Int
+    let lines: [String]
+}
+
+/// One session's prompts. A prompt goes out only while the gate says deliver, one per move into a deliverable
+/// state: after a delivery the next waits until the session has left that state and come back.
+struct PromptQueue: Sendable {
+    static let retry: TimeInterval = 10
+
+    private(set) var items: [QueuedPrompt] = []
+    private(set) var inflight: QueuedPrompt?
+    private(set) var waitMove = false
+    private(set) var state = GateState()
+    private var retryAt: TimeInterval?
+    private var told: Set<Int> = []
+
+    /// What persists, with no text: the prompt being delivered, then the waiting ones in order.
+    var refs: [Int] { (inflight.map { [$0.id] } ?? []) + items.map(\.id) }
+
+    mutating func setState(_ state: GateState, now: TimeInterval) -> [PromptAction] {
+        self.state = state
+        let decision = GateDecision.decide(state)
+        if decision == .ended || decision == .readOnly {
+            let reply: PromptReply = decision == .ended ? .ended : .readOnly
+            let out = items.map { PromptAction.reply($0.id, reply) }
+            told.subtract(items.map(\.id))
+            items = []
+            retryAt = nil
+            return out
+        }
+        if decision != .deliver { waitMove = false }
+        return drain(now: now)
+    }
+
+    mutating func receive(id: Int, text: String, now: TimeInterval) -> [PromptAction] {
+        let lines: [String]
+        switch PromptVerdict.of(text) {
+        case .blank: return []
+        case .command: return [.reply(id, .refusedCommand)]
+        case .control: return [.reply(id, .refusedControl)]
+        case .prompt(let parsed): lines = parsed
+        }
+        switch GateDecision.decide(state) {
+        case .ended: return [.reply(id, .ended)]
+        case .readOnly: return [.reply(id, .readOnly)]
+        case .deliver, .queue: break
+        }
+        items.append(QueuedPrompt(id: id, lines: lines))
+        var out = drain(now: now)
+        if !out.contains(where: { if case .dispatch(id, _) = $0 { true } else { false } }) {
+            out.append(.reply(id, .queued))
+        }
+        return out
+    }
+
+    mutating func settle(id: Int, outcome: PromptOutcome, now: TimeInterval) -> [PromptAction] {
+        guard let item = inflight, item.id == id else { return [] }
+        inflight = nil
+        var out: [PromptAction] = []
+        switch outcome {
+        case .delivered:
+            waitMove = true
+            told.remove(id)
+        case .ready:
+            told.remove(id)
+            out = [.reply(id, .notYet)]
+        case .failed:
+            told.remove(id)
+            out = [.reply(id, .failed)]
+        case .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldUnknown:
+            switch GateDecision.decide(state) {
+            case .ended:
+                told.remove(id)
+                out = [.reply(id, .ended)]
+            case .readOnly:
+                told.remove(id)
+                out = [.reply(id, .readOnly)]
+            case .deliver, .queue:
+                items.insert(item, at: 0)
+                retryAt = now + Self.retry
+                if let held = outcome.held, !told.contains(id) { out = [.reply(id, held)] }
+                told.insert(id)
+            }
+        }
+        return out + drain(now: now)
+    }
+
+    mutating func tick(now: TimeInterval) -> [PromptAction] { drain(now: now) }
+
+    private mutating func drain(now: TimeInterval) -> [PromptAction] {
+        guard inflight == nil, !waitMove, !items.isEmpty else { return [] }
+        if let retryAt, now < retryAt { return [] }
+        guard GateDecision.decide(state) == .deliver else { return [] }
+        let head = items.removeFirst()
+        inflight = head
+        retryAt = nil
+        return [.dispatch(head.id, lines: head.lines)]
+    }
+}
+
+enum BoxKind: String, Sendable {
+    case empty, draft, dialog, busy, unknown
+}
+
+/// Reads Claude's input box from a plain screen, the only form iTerm2's `contents` gives: no SGR and no cursor,
+/// so a dim placeholder and typed text look the same and a non-blank box is never called empty.
+enum PromptBox {
+    static func classifyPlain(_ screen: String) -> BoxKind {
+        let lines = screen.components(separatedBy: "\n")
+        let marker = lines.indices.last { index in
+            index > 0 && isMarker(lines[index]) && isRule(lines[index - 1])
+        }
+        if let marker, let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) {
+            let footer = lines[(bottom + 1)...].first { !$0.allSatisfy(\.isWhitespace) } ?? ""
+            if footer.contains("esc to interrupt") { return .busy }
+            if footer.lowercased().contains("again to exit") { return .unknown }
+            let text = [String(lines[marker].dropFirst(2))] + lines[(marker + 1)..<bottom]
+            return text.allSatisfy { $0.allSatisfy(\.isWhitespace) } ? .empty : .unknown
+        }
+        return lines.contains(where: isPointer) ? .dialog : .unknown
+    }
+
+    /// A dialog's option pointer, `❯ 1.`, with any spacing around the arrow.
+    private static func isPointer(_ line: String) -> Bool {
+        let afterArrow = line.drop { $0.isWhitespace }
+        guard afterArrow.first == "❯" else { return false }
+        let number = afterArrow.dropFirst().drop { $0.isWhitespace }
+        let digits = number.prefix { $0.isASCII && $0.isNumber }
+        return !digits.isEmpty && number.dropFirst(digits.count).first == "."
+    }
+
+    private static func isRule(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && trimmed.allSatisfy { $0 == "─" }
+    }
+
+    private static func isMarker(_ line: String) -> Bool {
+        line.hasPrefix("❯ ") || line.hasPrefix("❯\u{a0}")
+    }
+}

@@ -195,6 +195,7 @@ extension SelfTest {
         checkTelegramTopics()
         checkTelegramConversation(samplesDir: samplesDir)
         await checkTelegramAsks()
+        await checkTelegramPrompts(samplesDir: samplesDir)
         await checkBridgeNotify()
         await checkRuntimeReadiness()
         await checkTopicListedNames()
@@ -287,7 +288,7 @@ extension SelfTest {
     private static func checkTelegramInbound() {
         let promptUpdate = #"{"update_id":1001,"message":{"message_id":11,"is_topic_message":true,"message_thread_id":60,"chat":{"id":-1005617049053,"type":"supergroup"},"from":{"id":263847120},"text":"line one\nline two","reply_to_message":{"message_id":60}}}"#
         check("a recorded topic message parses as a prompt",
-              inbound(promptUpdate) == .prompt(threadId: 60, text: "line one\nline two"))
+              inbound(promptUpdate) == .prompt(threadId: 60, messageId: 11, text: "line one\nline two"))
 
         let commandUpdate = #"{"update_id":1002,"message":{"message_id":12,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list"}}"#
         check("a recorded General /list parses as a command",
@@ -300,7 +301,7 @@ extension SelfTest {
         check("a ForceReply answer matches the stored message id",
               inbound(forceUpdate, forceReply: 62) == .forceReply(threadId: 60, replyTo: 62, text: "force answer"))
         check("a reply_to_message alone is not a ForceReply answer",
-              inbound(forceUpdate) == .prompt(threadId: 60, text: "force answer"))
+              inbound(forceUpdate) == .prompt(threadId: 60, messageId: 14, text: "force answer"))
 
         let pressUpdate = #"{"update_id":1005,"callback_query":{"id":"cbq-1","from":{"id":263847120},"data":"ask:tok123:1","message":{"message_id":16,"chat":{"id":-1005617049053}}}}"#
         check("a recorded callback press parses",
@@ -322,11 +323,11 @@ extension SelfTest {
               inbound(addressed) == .command(threadId: nil, name: "list", args: ""))
         let unknown = #"{"update_id":1012,"message":{"message_id":23,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/zzzznope"}}"#
         check("an unknown slash command parses as a prompt, not a bridge command",
-              inbound(unknown) == .prompt(threadId: nil, text: "/zzzznope"))
+              inbound(unknown) == .prompt(threadId: nil, messageId: 23, text: "/zzzznope"))
         check("a topic the bot does not own drops as topic",
               inbound(promptUpdate, ownsTopic: { $0 == nil }) == .drop(.topic))
         check("the owned topic parses while the topic map is present",
-              inbound(promptUpdate, ownsTopic: { $0 == 60 }) == .prompt(threadId: 60, text: "line one\nline two"))
+              inbound(promptUpdate, ownsTopic: { $0 == 60 }) == .prompt(threadId: 60, messageId: 11, text: "line one\nline two"))
 
         let conflict = #"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}"#
         check("a 409 is a conflict",

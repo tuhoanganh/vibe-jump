@@ -1,0 +1,50 @@
+  37
+  38
+  39
+  40
+  41
+  42
+  43
+  44
+  45
+  46
+  47
+  48
+  49
+  50
+  51
+  52
+  53
+  54
+  55
+  56
+  57
+  58
+  59
+  60
+
+✻ Baked for 1s · done 9:44 PM
+
+❯ Write about 200 words on why terminals use escape codes.
+
+● Terminals use escape codes because of a basic design constraint: the connection between a program and a terminal is a single stream of bytes. Historically that stream carried only text going out and
+  keystrokes coming in. There was no separate channel for commands like "move the cursor," "clear the screen," or "make this text red."
+
+  Escape codes solve this by embedding control instructions inside the text stream itself. A special byte, ESC (0x1B), signals that the characters following it are not meant to be displayed but
+  interpreted. For example, ESC [ 2 J clears the screen, and ESC [ 31 m switches the foreground color to red. The terminal consumes these sequences, acts on them, and prints only the remaining
+  ordinary text.
+
+  This approach had practical advantages. It worked over slow serial lines and later over network connections like SSH, with no extra protocol needed. It also let programs written for different
+  hardware terminals share a common vocabulary, especially after ANSI standardized the sequences (ECMA-48), building on the popular DEC VT100.
+
+  Keyboards use them too: arrow keys and function keys have no printable character, so terminals send escape sequences to represent them.
+
+  The downside is ambiguity. A lone ESC keypress looks like the start of a sequence, so programs rely on timing heuristics. Despite quirks, the scheme persists because it is simple, compatible, and
+  backed by decades of software that depends on it.
+
+✻ Crunched for 4s · done 9:45 PM
+                                                                                                                                                                ✔ Update installed · Restart to update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ a draft typed while busy
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

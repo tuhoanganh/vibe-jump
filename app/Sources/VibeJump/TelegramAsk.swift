@@ -504,10 +504,17 @@ enum AskText {
     }
 }
 
-/// A posted ask's message, so the next launch can expire it. It holds no text.
+enum PendingKind: String, Sendable {
+    case ask
+    case queuedPrompt
+}
+
+/// A posted ask's message, so the next launch can expire it, or a queued prompt's message, so the next launch can
+/// say it was dropped. It holds no text.
 struct PendingRef: Hashable, Sendable {
     let key: SessionKey
     let messageId: Int
+    var kind: PendingKind = .ask
 }
 
 enum PendingPersistence {
@@ -528,14 +535,19 @@ enum PendingPersistence {
     static func load(from dir: URL) -> [PendingRef] {
         guard let data = try? Data(contentsOf: dir.appendingPathComponent(fileName)),
               let wire = try? JSONDecoder().decode(Wire.self, from: data) else { return [] }
-        return wire.refs.filter { $0.kind == "ask" }
-            .map { PendingRef(key: SessionKey(host: $0.host, sessionId: $0.sessionId), messageId: $0.messageId) }
+        return wire.refs.compactMap { ref in
+            PendingKind(rawValue: ref.kind).map {
+                PendingRef(key: SessionKey(host: ref.host, sessionId: ref.sessionId), messageId: ref.messageId, kind: $0)
+            }
+        }
     }
 
     static func save(_ refs: Set<PendingRef>, to dir: URL) throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let wire = refs.sorted { ($0.key.host, $0.key.sessionId, $0.messageId) < ($1.key.host, $1.key.sessionId, $1.messageId) }
-            .map { WireRef(host: $0.key.host, sessionId: $0.key.sessionId, messageId: $0.messageId, kind: "ask") }
+        let wire = refs.sorted {
+            ($0.key.host, $0.key.sessionId, $0.messageId, $0.kind.rawValue)
+                < ($1.key.host, $1.key.sessionId, $1.messageId, $1.kind.rawValue)
+        }.map { WireRef(host: $0.key.host, sessionId: $0.key.sessionId, messageId: $0.messageId, kind: $0.kind.rawValue) }
         let data = try JSONEncoder().encode(Wire(version: 1, refs: wire))
         try HookInstaller.writeAtomically(data, to: dir.appendingPathComponent(fileName), mode: 0o600)
     }

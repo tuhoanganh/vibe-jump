@@ -49,7 +49,7 @@ struct TopicView: Equatable, Sendable {
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin, opening, probe, message, list, listEdit, ask
+    case create, close, reopen, rename, status, pin, opening, probe, message, list, listEdit, ask, notice
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -75,6 +75,8 @@ enum TopicOp: Equatable, Sendable {
     case postList(SessionKey, threadId: Int, listId: Int, text: String)
     case editList(SessionKey, threadId: Int, messageId: Int, listId: Int, text: String)
     case ask(AskOp)
+    /// A prompt gate reply to the owner's prompt message. `id` keeps two replies to one message apart.
+    case notice(SessionKey, threadId: Int, replyTo: Int, reply: PromptReply, id: Int)
 
     var key: SessionKey {
         switch self {
@@ -83,7 +85,7 @@ enum TopicOp: Equatable, Sendable {
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
              .probeTopic(let key, _, _), .postMessage(let key, _, _),
-             .postList(let key, _, _, _), .editList(let key, _, _, _, _):
+             .postList(let key, _, _, _), .editList(let key, _, _, _, _), .notice(let key, _, _, _, _):
             key
         }
     }
@@ -102,6 +104,7 @@ enum TopicOp: Equatable, Sendable {
         case .postList: .list
         case .editList: .listEdit
         case .ask: .ask
+        case .notice: .notice
         }
     }
 
@@ -111,7 +114,7 @@ enum TopicOp: Equatable, Sendable {
         case .rename(_, let threadId, _, _), .close(_, let threadId, _), .reopen(_, let threadId),
              .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _),
              .probeTopic(_, let threadId, _), .postMessage(_, let threadId, _),
-             .postList(_, let threadId, _, _), .editList(_, let threadId, _, _, _):
+             .postList(_, let threadId, _, _), .editList(_, let threadId, _, _, _), .notice(_, let threadId, _, _, _):
             threadId
         case .ask(let op):
             op.threadId
@@ -124,7 +127,7 @@ enum TopicOp: Equatable, Sendable {
     var opKey: TopicOpKey {
         switch self {
         case .probeTopic: TopicOpKey(kind: .status, topic: key)
-        case .postList(_, _, let listId, _), .editList(_, _, _, let listId, _):
+        case .postList(_, _, let listId, _), .editList(_, _, _, let listId, _), .notice(_, _, _, _, let listId):
             TopicOpKey(kind: kind, topic: key, listId: listId)
         default: TopicOpKey(kind: kind, topic: key)
         }
@@ -146,13 +149,15 @@ enum TopicOp: Equatable, Sendable {
             "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
         case .ask(let op):
             op.queueKey
+        case .notice(_, _, _, _, let id):
+            "notice:\(key.host):\(key.sessionId):\(id)"
         }
     }
 
     var queuePriority: TelegramPriority {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
-        case .postOpening, .editOpening: .notice
+        case .postOpening, .editOpening, .notice: .notice
         case .postMessage(_, _, let post): post.priority
         case .postList, .editList: .reply
         case .create, .rename, .close, .reopen: .lifecycle
@@ -164,7 +169,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
         case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
-             .postMessage, .postList, .editList, .ask: nil
+             .postMessage, .postList, .editList, .ask, .notice: nil
         }
     }
 
@@ -173,7 +178,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: true
         case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage, .postList,
-             .editList, .ask: false
+             .editList, .ask, .notice: false
         }
     }
 
@@ -223,6 +228,11 @@ enum TopicOp: Equatable, Sendable {
                                               "parse_mode": "HTML"])]
         case .ask(let op):
             return op.calls(chatId: chatId)
+        case .notice(_, let threadId, let replyTo, let reply, _):
+            var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": reply.text,
+                                         "reply_parameters": ["message_id": replyTo, "allow_sending_without_reply": true]]
+            if reply.silent { fields["disable_notification"] = true }
+            return [.json("sendMessage", fields)]
         }
     }
 
@@ -573,6 +583,14 @@ final class TelegramBridge {
     private var turnNotices: [SessionKey: TurnNotice] = [:]
     private var echoes = PromptEchoes()
     private var asks: TelegramAsks
+    /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves, so a
+    /// prompt that arrives before the delivered one's hook still waits its turn.
+    private var prompts: [SessionKey: PromptQueue] = [:]
+    /// Queued prompts an earlier launch persisted. Their text is gone, so each gets the dropped reply once.
+    private var promptLeftovers: [PendingRef]
+    private let delivery: @MainActor (SessionKey, [String]) -> PromptOutcome
+    private var noticeSequence = 0
+    private var savedPromptRefs: Set<PendingRef>
 
     private struct TurnNotice {
         var replied = false
@@ -597,6 +615,7 @@ final class TelegramBridge {
          isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
+         delivery: @escaping @MainActor (SessionKey, [String]) -> PromptOutcome = { _, _ in .ready },
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -607,9 +626,13 @@ final class TelegramBridge {
         self.transport = transport
         self.clock = clock
         self.home = home
+        self.delivery = delivery
         self.log = log
         map = TopicPersistence.load(from: supportDir)
-        asks = TelegramAsks(leftovers: PendingPersistence.load(from: supportDir))
+        let pending = PendingPersistence.load(from: supportDir)
+        asks = TelegramAsks(leftovers: pending.filter { $0.kind == .ask })
+        promptLeftovers = pending.filter { $0.kind == .queuedPrompt }
+        savedPromptRefs = Set(promptLeftovers)
     }
 
     func start() {
@@ -636,11 +659,13 @@ final class TelegramBridge {
         case .archived, .names, .renamed, .archiveChanged:
             break
         }
+        refreshPrompts()
         reconcile()
     }
 
     func reconcile() {
         guard running, isEnabled() else { return }
+        dropLeftoverPrompts()
         let views = views()
         let listWork = pendingListOps(views)
         let owed = Set(pending.keys).union(sending.keys).union(listWork.map(\.key)).union(asks.keys)
@@ -655,7 +680,107 @@ final class TelegramBridge {
         }
     }
 
-    /// Phase 4 records the text it delivers, so the prompt echo it causes is not posted back.
+    /// A topic prompt from an allowlisted sender. The poller drops other chats, senders, and topics before this.
+    func prompt(thread: Int, messageId: Int, text: String) {
+        guard running, isEnabled() else { return }
+        guard let key = map.records.first(where: { $0.value.threadId == thread })?.key else {
+            log("tg prompt unowned thread=\(thread)")
+            return
+        }
+        log("tg prompt \(sid8(key)) message=\(messageId) \(PromptVerdict.of(text).word)")
+        let now = clock().timeIntervalSince1970
+        let state = gateState(key)
+        step(key) { $0.setState(state, now: now) + $0.receive(id: messageId, text: text, now: now) }
+    }
+
+    /// A queue hears every change, so a turn that goes working then done between two prompts still counts as a move.
+    private func refreshPrompts() {
+        guard running, isEnabled() else { return }
+        let now = clock().timeIntervalSince1970
+        for key in promptKeys {
+            let state = gateState(key)
+            step(key) { $0.setState(state, now: now) }
+        }
+    }
+
+    private var promptKeys: [SessionKey] {
+        prompts.keys.sorted { ($0.host, $0.sessionId) < ($1.host, $1.sessionId) }
+    }
+
+    private func step(_ key: SessionKey, _ body: (inout PromptQueue) -> [PromptAction]) {
+        var queue = prompts[key] ?? PromptQueue()
+        let actions = body(&queue)
+        prompts[key] = queue
+        perform(actions, for: key)
+    }
+
+    /// The topic counts as open by the rule its view follows, not by its record: a deleted topic has no record
+    /// while it is recreated, and a resumed session's record stays closed until the reopen lands.
+    private func gateState(_ key: SessionKey) -> GateState {
+        let live = store.live.records[key]
+        let phase: PromptPhase = ended.contains(key) ? .ended : live.map { PromptPhase($0.phase) } ?? .ended
+        return GateState(phase: phase, ask: store.held[key] != nil,
+                         topicOpen: phase != .ended && !store.archived.contains(key),
+                         terminal: live.map { !TopicStatus.readOnly($0) } ?? false)
+    }
+
+    /// Runs a queue's actions in order. A dispatch records the echo before delivery, since the prompt's hook can
+    /// arrive before delivery returns, and its outcome's actions run after the ones already listed.
+    private func perform(_ actions: [PromptAction], for key: SessionKey) {
+        var work = actions
+        var index = 0
+        while index < work.count {
+            switch work[index] {
+            case .reply(let id, let reply):
+                notice(key, replyTo: id, reply)
+            case .dispatch(let id, let lines):
+                echoes.remember(lines.joined(separator: "\n"), for: key, at: clock())
+                let outcome = delivery(key, lines)
+                log("tg prompt deliver \(sid8(key)) message=\(id) lines=\(lines.count) \(outcome.rawValue)")
+                if var queue = prompts[key] {
+                    work += queue.settle(id: id, outcome: outcome, now: clock().timeIntervalSince1970)
+                    prompts[key] = queue
+                }
+            }
+            index += 1
+        }
+        if let queue = prompts[key], queue.refs.isEmpty, !queue.waitMove || gateState(key).phase == .ended {
+            prompts[key] = nil
+        }
+        if promptRefs() != savedPromptRefs { savePending() }
+    }
+
+    private func notice(_ key: SessionKey, replyTo: Int, _ reply: PromptReply) {
+        guard let threadId = map[key]?.threadId else {
+            log("tg prompt reply \(sid8(key)) message=\(replyTo) \(reply.rawValue) no topic")
+            return
+        }
+        noticeSequence += 1
+        dispatch(.notice(key, threadId: threadId, replyTo: replyTo, reply: reply, id: noticeSequence))
+    }
+
+    private func dropLeftoverPrompts() {
+        guard !promptLeftovers.isEmpty else { return }
+        let leftovers = promptLeftovers
+        promptLeftovers = []
+        for ref in leftovers { notice(ref.key, replyTo: ref.messageId, .dropped) }
+        savePending()
+    }
+
+    private func promptRefs() -> Set<PendingRef> {
+        var refs = Set(promptLeftovers)
+        for (key, queue) in prompts {
+            for id in queue.refs { refs.insert(PendingRef(key: key, messageId: id, kind: .queuedPrompt)) }
+        }
+        return refs
+    }
+
+    private func savePending() {
+        savedPromptRefs = promptRefs()
+        try? PendingPersistence.save(asks.refs.union(savedPromptRefs), to: supportDir)
+    }
+
+    /// Records text the bridge delivered, so the prompt echo it causes is not posted back.
     func rememberPrompt(_ text: String, for key: SessionKey, at now: Date? = nil) {
         echoes.remember(text, for: key, at: now ?? clock())
     }
@@ -821,7 +946,7 @@ final class TelegramBridge {
             log("tg ask \(part == nil ? "expire" : "close") \(id) message=\(messageId)")
         }
         if let follow { dispatch(.ask(follow)) }
-        try? PendingPersistence.save(asks.refs, to: supportDir)
+        savePending()
         reconcile()
     }
 
@@ -939,6 +1064,7 @@ final class TelegramBridge {
     func tick() {
         guard running, isEnabled() else { return }
         let now = clock()
+        for key in promptKeys { step(key) { $0.tick(now: now.timeIntervalSince1970) } }
         var changed = false
         for key in lists.keys {
             guard var states = lists[key], !states.isEmpty else { continue }
@@ -1087,7 +1213,7 @@ final class TelegramBridge {
         guard apply(op, reply) else { return }
         if let line = line(for: op) { log(line) }
         switch op {
-        case .editStatus, .postOpening, .editOpening, .postMessage:
+        case .editStatus, .postOpening, .editOpening, .postMessage, .notice:
             reconcile()
             return
         default:
@@ -1221,7 +1347,7 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus, .probeTopic, .postMessage, .postList, .editList, .ask:
+        case .pinStatus, .probeTopic, .postMessage, .postList, .editList, .ask, .notice:
             return true
         }
         return true
@@ -1250,6 +1376,8 @@ final class TelegramBridge {
             return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"
         case .postList, .editList, .ask:
             return nil
+        case .notice(_, let threadId, let replyTo, let reply, _):
+            return "tg prompt reply \(id) thread=\(threadId) message=\(replyTo) \(reply.rawValue)"
         }
     }
 
@@ -1344,6 +1472,10 @@ final class TelegramRuntime {
                 let reply = await MainActor.run { bridge.reply(to: messageId, text: text) }
                 await transport.settle()
                 return reply
+            },
+            onPrompt: { [bridge, transport] thread, messageId, text in
+                await MainActor.run { bridge.prompt(thread: thread, messageId: messageId, text: text) }
+                await transport.settle()
             },
             isForceReply: { [forceReplies] messageId in forceReplies.contains(messageId) },
             ownsTopic: { [threads] thread in threads.contains(thread) })

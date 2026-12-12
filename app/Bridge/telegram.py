@@ -577,6 +577,8 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
                   "disable_notification": op.silent}
         if op.thread is not None:
             params["message_thread_id"] = op.thread
+        if op.reply_to is not None:
+            params["reply_parameters"] = {"message_id": op.reply_to, "allow_sending_without_reply": True}
         return (("sendMessage", params),)
     if isinstance(op, PostMessage):
         calls = []
