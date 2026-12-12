@@ -205,6 +205,14 @@ extension SelfTest {
             .state(35, .done),
             .settle(35, 903, .delivered),
         ]),
+        PromptScenario(name: "ended-resets-wait-move", steps: [
+            .state(0, .waiting),
+            .prompt(1, 911, "last before the end"),
+            .settle(1, 911, .delivered),
+            .state(2, .ended),
+            .state(3, .starting),
+            .prompt(4, 912, "first after a resume"),
+        ]),
     ]
 
     private static func actionJSON(_ action: PromptAction) -> [Any] {
@@ -389,6 +397,8 @@ extension SelfTest {
               move[3] == [.reply(902, .queued)] && move[4].isEmpty && move[5].isEmpty
                   && move[7] == [.dispatch(902, lines: ["second"])], "\(move)")
         check("queue: a failed delivery tells the owner", move[8] == [.reply(902, .failed)])
+        check("queue: an end clears the wait for a move, so a resumed session takes its first prompt",
+              scenario("ended-resets-wait-move")[5] == [.dispatch(912, lines: ["first after a resume"])])
         check("queue: a pending ask holds even a done session",
               move[10] == [.reply(903, .queued)] && move[11] == [.dispatch(903, lines: ["behind an ask"])], "\(move)")
     }

@@ -160,6 +160,7 @@ struct PromptQueue: Sendable {
             told.subtract(items.map(\.id))
             items = []
             retryAt = nil
+            waitMove = false
             return out
         }
         if decision != .deliver { waitMove = false }

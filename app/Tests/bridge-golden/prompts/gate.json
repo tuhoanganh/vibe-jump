@@ -1526,6 +1526,101 @@
           ]
         }
       ]
+    },
+    {
+      "name" : "ended-resets-wait-move",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "waiting",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              911,
+              [
+                "last before the end"
+              ]
+            ]
+          ],
+          "id" : 911,
+          "now" : 1,
+          "refs" : [
+            911
+          ],
+          "text" : "last before the end"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 911,
+          "now" : 1,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "ended",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "starting",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              912,
+              [
+                "first after a resume"
+              ]
+            ]
+          ],
+          "id" : 912,
+          "now" : 4,
+          "refs" : [
+            912
+          ],
+          "text" : "first after a resume"
+        }
+      ]
     }
   ],
   "replies" : {

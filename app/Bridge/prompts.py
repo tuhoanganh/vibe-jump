@@ -168,6 +168,7 @@ class PromptQueue:
             self.told -= {item.message_id for item in self.items}
             self.items = []
             self.retry_at = None
+            self.wait_move = False
             return out
         if decision is not Decision.DELIVER:
             self.wait_move = False
