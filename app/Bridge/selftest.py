@@ -3302,10 +3302,12 @@ def _check_hands_prompt(tmp: Path) -> None:
     calls = tmp / "fake-tmux.calls"
     fake = bin_dir / "tmux"
     # Each call is one line of its arguments after the command; load-buffer adds a `stdin` line with what it read.
-    # VJ_FAIL names a command to fail, after VJ_FAIL_AFTER successful calls of it.
+    # VJ_FAIL names a command to fail, after VJ_FAIL_AFTER successful calls of it. With VJ_LATER set, every screen
+    # read after the first shows that fixture instead.
     fake.write_text('#!/bin/sh\ncmd="$1"; shift\n'
-                    'if [ "$cmd" = display-message ]; then cut -d" " -f1,2 "$VJ_FIXTURE.cursor"; '
-                    'cat "$VJ_FIXTURE.ansi.txt"; exit 0; fi\n'
+                    'if [ "$cmd" = display-message ]; then f="$VJ_FIXTURE"; '
+                    'if [ -n "${VJ_LATER:-}" ] && [ -e "$VJ_CALLS.seen" ]; then f="$VJ_LATER"; fi; '
+                    'touch "$VJ_CALLS.seen"; cut -d" " -f1,2 "$f.cursor"; cat "$f.ansi.txt"; exit 0; fi\n'
                     'printf "%s\\n" "$cmd $*" >> "$VJ_CALLS"\n'
                     'if [ "$cmd" = load-buffer ]; then printf "stdin %s\\n" "$(cat)" >> "$VJ_CALLS"; fi\n'
                     'if [ "$cmd" = "${VJ_FAIL:-}" ]; then n="$(cat "$VJ_CALLS.n" 2>/dev/null || echo 0)"; '
@@ -3319,7 +3321,8 @@ def _check_hands_prompt(tmp: Path) -> None:
                        clock=lambda: clock[0], settings=settings)
     lines = ("PROMPT-SENTINEL one", "", "it's \"$(date)\" \\")
     job = model.PromptJob(model.SessionId(SID), model.PaneId("%7"), 51, lines)
-    saved = {name: os.environ.get(name) for name in ("PATH", "VJ_FIXTURE", "VJ_CALLS", "VJ_FAIL", "VJ_FAIL_AFTER")}
+    saved = {name: os.environ.get(name)
+             for name in ("PATH", "VJ_FIXTURE", "VJ_CALLS", "VJ_FAIL", "VJ_FAIL_AFTER", "VJ_LATER")}
     os.environ.update(PATH=f"{bin_dir}{os.pathsep}{saved['PATH']}", VJ_CALLS=str(calls))
 
     def run(name: str) -> prompts.Outcome:
@@ -3333,6 +3336,7 @@ def _check_hands_prompt(tmp: Path) -> None:
         out = calls.read_text().splitlines() if calls.exists() else []
         calls.unlink(missing_ok=True)
         Path(f"{calls}.n").unlink(missing_ok=True)
+        Path(f"{calls}.seen").unlink(missing_ok=True)
         return out
 
     try:
@@ -3380,6 +3384,15 @@ def _check_hands_prompt(tmp: Path) -> None:
         _eq(taken()[-1], "send-keys -t %7 C-c")
         os.environ.pop("VJ_FAIL")
         os.environ.pop("VJ_FAIL_AFTER")
+
+        os.environ["VJ_LATER"] = str(box / "dialog-permission")
+        _eq(run("empty-start"), prompts.Outcome.FAILED)
+        stopped = taken()
+        _eq((stopped[-1], any("Enter" in line or "C-c" in line for line in stopped)), ("send-keys -t %7 -l \\", False))
+        os.environ["VJ_LATER"] = str(box / "busy-mid")
+        _eq(run("empty-start"), prompts.Outcome.FAILED)
+        _eq(any("Enter" in line for line in taken()), False)
+        os.environ.pop("VJ_LATER")
 
         (locks / "pane-7.lock").write_text("0")
         held = os.open(locks / "pane-7.lock", os.O_RDWR)
@@ -3613,7 +3626,8 @@ def main(argv: list[str]) -> int:
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
-             "mode, a draft, or a held lock, and a failed paste is cleaned up", lambda: _check_hands_prompt(tmp)),
+             "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",
+             lambda: _check_hands_prompt(tmp)),
         ]
         for name, check in checks:
             try:

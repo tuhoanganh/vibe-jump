@@ -67,7 +67,7 @@ def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | Locked:
         return Locked.HELD
     try:
         last = float(os.pread(fd, 32, 0))
-    except ValueError:
+    except (ValueError, OSError):
         last = 0.0
     # The stamp is rounded to the millisecond, so a read right after it can come out a hair negative.
     if -1.0 <= time.time() - last < QUIET_S:
@@ -185,22 +185,26 @@ class Hands:
 
     def _type(self, pane: PaneId, lines: tuple[str, ...]) -> bool:
         """S0.4b: each line through its own buffer, a backslash then Enter between lines, one Enter at the end. A
-        failure after the first key clears what went in with C-c, since the box was empty before."""
+        failure after the first key clears what went in with C-c, since the box was empty before. Each Enter waits
+        for a read that shows no dialog and no working turn, because Enter on a dialog picks its first option."""
         reached = False
         for index, line in enumerate(lines):
             if line:
                 if not self._paste(pane, line):
                     break
                 reached = True
-            if index == len(lines) - 1:
-                if self._tmux("send-keys", "-t", pane.value, "Enter") is not None:
-                    return True
-                break
-            if self._tmux("send-keys", "-t", pane.value, "-l", "\\") is None:
-                break
-            reached = True
+            last = index == len(lines) - 1
+            if not last:
+                if self._tmux("send-keys", "-t", pane.value, "-l", "\\") is None:
+                    break
+                reached = True
+            if self._box(pane).kind in (BoxKind.DIALOG, BoxKind.BUSY):
+                self._event("hands prompt stopped before enter")
+                return False
             if self._tmux("send-keys", "-t", pane.value, "Enter") is None:
                 break
+            if last:
+                return True
         if reached:
             self._tmux("send-keys", "-t", pane.value, "C-c")
         self._event("hands prompt failed")

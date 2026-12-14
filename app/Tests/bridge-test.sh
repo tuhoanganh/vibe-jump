@@ -835,6 +835,7 @@ ck "the delivery is a reaction, not a reply message" [ "$(Q replied $T7 7101 $(r
 turn7 "hello from the phone"
 
 THREE=$'three lines, one\nit\'s "quoted" and $(date) \\ here\nthree'
+ECHO_THREE="$(make_echo_len "$THREE")"
 say 6102 "$THREE"
 three_typed() { typed7 2 1 "$THREE"; }
 ck "a three-line prompt with quotes and \$(...) arrives as one prompt, exactly" \
@@ -862,8 +863,9 @@ ck "once the dialog is answered and the turn stops, the first queued prompt is t
   eval 'wait_for "[ \"\$(delivered_ids)\" = \"7101 7102 7103 \" ]" && wait_for "reacted 6103" && wait_for first_typed'
 hook7 UserPromptSubmit '{"prompt": "first queued"}'
 hook7 UserPromptSubmit '{"prompt": "typed by hand"}'
-ck "the echo of a prompt the bridge sent is skipped while a hand-typed one posts" \
-  eval 'wait_for "[ \"\$(Q count-len $(make_echo_len "typed by hand"))\" -ge 1 ]" && [ "$(Q count-len $ECHO_FIRST)" = "$ECHOES_FIRST" ]'
+ck "the echoes of prompts the bridge sent, one line or three, are skipped while a hand-typed one posts" \
+  eval 'wait_for "[ \"\$(Q count-len $(make_echo_len "typed by hand"))\" -ge 1 ]" && [ "$(Q count-len $ECHO_FIRST)" = "$ECHOES_FIRST" ] \
+    && [ "$(Q count-len $ECHO_THREE)" = 0 ]'
 ck "the second waits while the first runs" [ "$(delivered_ids)" = "7101 7102 7103 " ]
 sleep 2
 hook7 Stop '{"last_assistant_message": "done"}'

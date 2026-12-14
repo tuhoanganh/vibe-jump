@@ -128,7 +128,10 @@ extension SelfTest {
         ("mid\\\nlast\\", .prompt(lines: ["mid\\", "last\\ "])),
         ("quote \"x\" and $(date)", .prompt(lines: ["quote \"x\" and $(date)"])),
         ("émoji 👨‍👩‍👧", .prompt(lines: ["émoji 👨‍👩‍👧"])),
-        ("\u{a0}/x", .prompt(lines: ["\u{a0}/x"])),
+        ("\u{a0}/x", .command),
+        ("\u{200b}/x", .command),
+        ("\u{3000}!x", .command),
+        ("\u{200b}hi", .prompt(lines: ["\u{200b}hi"])),
         ("/compact", .command),
         ("  /status", .command),
         ("!ls", .command),
@@ -202,7 +205,16 @@ extension SelfTest {
             .prompt(1, 607, "   "),
             .prompt(1, 608, "\n"),
             .prompt(1, 609, "\u{a0}/x"),
-            .settle(1, 609, .delivered),
+            .prompt(1, 610, "\u{200b}hello"),
+            .settle(1, 610, .delivered),
+        ]),
+        PromptScenario(name: "hook-before-settle", steps: [
+            .state(0, .done),
+            .prompt(1, 1101, "typed"),
+            .state(2, .working),
+            .settle(2, 1101, .delivered),
+            .prompt(3, 1102, "next"),
+            .state(4, .done),
         ]),
         PromptScenario(name: "delivered-marks", steps: [
             .state(0, .working),
@@ -536,8 +548,13 @@ extension SelfTest {
         let refused = scenario("refused")
         check("queue: slash, shell, and control prompts are refused and blank ones ignored",
               replies(refused) == ["601 refused_command", "602 refused_command", "603 refused_command",
-                                   "604 refused_control", "605 refused_control", "606 refused_control", "609 delivered"]
-                  && dispatched(refused) == [609], "\(refused)")
+                                   "604 refused_control", "605 refused_control", "606 refused_control",
+                                   "609 refused_command", "610 delivered"]
+                  && dispatched(refused) == [610], "\(refused)")
+
+        let early = scenario("hook-before-settle")
+        check("queue: a turn whose hook lands before the delivery result still frees the next prompt when it ends",
+              early[5] == [.dispatch(1102, lines: ["next"])], "\(early)")
 
         let marks = scenario("delivered-marks")
         check("queue: a typed prompt is marked delivered and the next waits for a move",

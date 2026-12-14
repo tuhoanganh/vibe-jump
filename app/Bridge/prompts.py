@@ -18,6 +18,9 @@ RETRY_S = 10.0
 DELIVERABLE = frozenset(("done", "waiting", "starting"))
 
 
+_LEADING_BLANK = frozenset(("Zs", "Zl", "Zp", "Cf"))
+
+
 class Verdict(enum.Enum):
     PROMPT = "prompt"
     COMMAND = "command"
@@ -26,9 +29,10 @@ class Verdict(enum.Enum):
 
 
 def verdict(text: str) -> tuple[Verdict, tuple[str, ...]]:
-    """A first `/` or `!` runs a Claude command or a shell, and a control character types as a key. A last line
-    ending in `\\` gets a space, because `\\` then Enter makes a new line in Claude's box, not a submit."""
-    head = next((ch for ch in text if ch not in " \n"), None)
+    """A first `/` or `!` runs a Claude command or a shell, and a control character types as a key. Any Unicode
+    space or invisible format character before the first `/` or `!` still counts as leading. A last line ending in
+    `\\` gets a space, because `\\` then Enter makes a new line in Claude's box, not a submit."""
+    head = next((ch for ch in text if ch != "\n" and unicodedata.category(ch) not in _LEADING_BLANK), None)
     if head is None:
         return Verdict.BLANK, ()
     if head in "/!":
@@ -216,7 +220,8 @@ class PromptQueue:
         self.inflight = None
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
-            self.wait_move = True
+            # A hook read before this result already moved the session on, and that move is the one to wait for.
+            self.wait_move = decide(self.state) is Decision.DELIVER
             self.told.discard(message_id)
             out.append(Respond(message_id, Reply.DELIVERED))
         elif outcome is Outcome.FAILED:

@@ -955,35 +955,154 @@
           "do" : "prompt",
           "expect" : [
             [
-              "dispatch",
+              "reply",
               609,
-              [
-                " /x"
-              ]
+              "refused_command"
             ]
           ],
           "id" : 609,
           "now" : 1,
           "refs" : [
-            609
+
           ],
           "text" : " /x"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              610,
+              [
+                "​hello"
+              ]
+            ]
+          ],
+          "id" : 610,
+          "now" : 1,
+          "refs" : [
+            610
+          ],
+          "text" : "​hello"
         },
         {
           "do" : "settle",
           "expect" : [
             [
               "reply",
-              609,
+              610,
               "delivered"
             ]
           ],
-          "id" : 609,
+          "id" : 610,
           "now" : 1,
           "outcome" : "delivered",
           "refs" : [
 
           ]
+        }
+      ]
+    },
+    {
+      "name" : "hook-before-settle",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1101,
+              [
+                "typed"
+              ]
+            ]
+          ],
+          "id" : 1101,
+          "now" : 1,
+          "refs" : [
+            1101
+          ],
+          "text" : "typed"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "working",
+          "refs" : [
+            1101
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1101,
+              "delivered"
+            ]
+          ],
+          "id" : 1101,
+          "now" : 2,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1102,
+              "queued"
+            ]
+          ],
+          "id" : 1102,
+          "now" : 3,
+          "refs" : [
+            1102
+          ],
+          "text" : "next"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1102,
+              [
+                "next"
+              ]
+            ]
+          ],
+          "now" : 4,
+          "phase" : "done",
+          "refs" : [
+            1102
+          ],
+          "terminal" : true,
+          "topic_open" : true
         }
       ]
     },
@@ -1987,10 +2106,22 @@
       "verdict" : "prompt"
     },
     {
-      "lines" : [
-        " /x"
-      ],
       "text" : " /x",
+      "verdict" : "command"
+    },
+    {
+      "text" : "​/x",
+      "verdict" : "command"
+    },
+    {
+      "text" : "　!x",
+      "verdict" : "command"
+    },
+    {
+      "lines" : [
+        "​hi"
+      ],
+      "text" : "​hi",
       "verdict" : "prompt"
     },
     {

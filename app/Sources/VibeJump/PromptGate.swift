@@ -31,15 +31,24 @@ enum PromptVerdict: Equatable, Sendable {
     case blank
 
     /// A first `/` or `!` runs a Claude command or a shell line, and a control character would be typed as a key.
+    /// Any Unicode space or invisible format character before the first `/` or `!` still counts as leading.
     /// A last line ending in `\` gets a space, because `\` then Enter makes a new line in Claude's box, not a submit.
     static func of(_ text: String) -> PromptVerdict {
         let scalars = text.unicodeScalars
-        guard let first = scalars.first(where: { $0 != " " && $0 != "\n" }) else { return .blank }
+        guard let first = scalars.first(where: { !isLeadingBlank($0) }) else { return .blank }
         if first == "/" || first == "!" { return .command }
         if scalars.contains(where: { $0 != "\n" && $0.properties.generalCategory == .control }) { return .control }
         var lines = text.components(separatedBy: "\n")
         if let last = lines.last, last.hasSuffix("\\") { lines[lines.count - 1] = last + " " }
         return .prompt(lines: lines)
+    }
+
+    private static func isLeadingBlank(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar == "\n" { return true }
+        switch scalar.properties.generalCategory {
+        case .spaceSeparator, .lineSeparator, .paragraphSeparator, .format: return true
+        default: return false
+        }
     }
 
     var word: String {
@@ -219,7 +228,8 @@ struct PromptQueue: Sendable {
         var out: [PromptAction] = []
         switch outcome {
         case .delivered:
-            waitMove = true
+            // A hook read before this result already moved the session on, and that move is the one to wait for.
+            waitMove = GateDecision.decide(state) == .deliver
             told.remove(id)
             out = [.reply(id, .delivered)]
         case .failed:
