@@ -182,6 +182,8 @@ struct PromptQueue: Sendable {
     /// Set after a delivery while the session still reads deliverable: no prompt goes before a move or this time.
     private(set) var moveDeadline: TimeInterval?
     private(set) var state = GateState()
+    /// The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
+    private var movedInFlight = false
     private var retryAt: TimeInterval?
     private var told: Set<Int> = []
 
@@ -200,7 +202,10 @@ struct PromptQueue: Sendable {
             moveDeadline = nil
             return out
         }
-        if decision != .deliver { moveDeadline = nil }
+        if decision != .deliver {
+            moveDeadline = nil
+            if inflight != nil { movedInFlight = true }
+        }
         return drain(now: now)
     }
 
@@ -232,8 +237,8 @@ struct PromptQueue: Sendable {
         var out: [PromptAction] = []
         switch outcome {
         case .delivered:
-            // A hook read before this result already moved the session on, and that move is the one to wait for.
-            moveDeadline = GateDecision.decide(state) == .deliver ? now + Self.moveWait : nil
+            // A move seen while the prompt was typed is the one to wait for: still under way, or already over.
+            moveDeadline = GateDecision.decide(state) == .deliver && !movedInFlight ? now + Self.moveWait : nil
             told.remove(id)
             out = [.reply(id, .delivered)]
         case .failed:
@@ -266,6 +271,7 @@ struct PromptQueue: Sendable {
         guard GateDecision.decide(state) == .deliver else { return [] }
         let head = items.removeFirst()
         inflight = head
+        movedInFlight = false
         retryAt = nil
         return [.dispatch(head.id, lines: head.lines)]
     }
@@ -281,8 +287,9 @@ enum BoxKind: String, Sendable {
 /// Claude's startup placeholder is the one box text taken as empty; any other text is a draft.
 enum PromptBox {
     /// The box from iTerm2's API, where Claude's prompt suggestion and startup placeholder are faint and the owner's
-    /// text, a Tab-accepted suggestion included, is not. The box is empty only with the cursor right after the
-    /// marker, where every measured empty box put it.
+    /// text, a Tab-accepted suggestion included, is not. The box is empty only when it is blank once faint cells are
+    /// blanked, so text the owner typed that looks like the placeholder is a draft, and only with the cursor right
+    /// after the marker, where every measured empty box put it.
     static func classify(_ screen: StyledScreen, vim: Bool = false) -> BoxKind {
         var lines = screen.lines
         guard let (marker, bottom) = box(in: lines) else { return classifyPlain(lines.joined(separator: "\n"), vim: vim) }
@@ -293,7 +300,8 @@ enum PromptBox {
         }
         let kind = classifyPlain(lines.joined(separator: "\n"), vim: vim)
         guard kind == .empty else { return kind }
-        return screen.cursor == StyledScreen.Cursor(x: 2, row: marker) ? .empty : .draft
+        let blank = lines[marker].dropFirst(2).allSatisfy(\.isWhitespace)
+        return blank && screen.cursor == StyledScreen.Cursor(x: 2, row: marker) ? .empty : .draft
     }
 
     static func classifyPlain(_ screen: String, vim: Bool = false) -> BoxKind {

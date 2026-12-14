@@ -228,6 +228,14 @@ extension SelfTest {
             .prompt(3, 1102, "next"),
             .state(4, .done),
         ]),
+        PromptScenario(name: "turn-before-settle", steps: [
+            .state(0, .done),
+            .prompt(1, 1301, "a fast turn"),
+            .state(2, .working),
+            .state(3, .done),
+            .settle(3, 1301, .delivered),
+            .prompt(4, 1302, "next"),
+        ]),
         PromptScenario(name: "delivered-marks", steps: [
             .state(0, .working),
             .prompt(1, 701, "first"),
@@ -613,6 +621,9 @@ extension SelfTest {
         let early = scenario("hook-before-settle")
         check("queue: a turn whose hook lands before the delivery result still frees the next prompt when it ends",
               early[5] == [.dispatch(1102, lines: ["next"])], "\(early)")
+        let fast = scenario("turn-before-settle")
+        check("queue: a whole turn seen before the delivery result is the move, so the next prompt goes at once",
+              fast[4] == [.reply(1301, .delivered)] && fast[5] == [.dispatch(1302, lines: ["next"])], "\(fast)")
 
         let marks = scenario("delivered-marks")
         check("queue: a typed prompt is marked delivered and the next waits for a move",

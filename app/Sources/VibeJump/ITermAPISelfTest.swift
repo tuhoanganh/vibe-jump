@@ -8,7 +8,7 @@ private final class FakeAPIServer: @unchecked Sendable {
     private var frame: (masked: Bool, payload: [UInt8])?
     private let done = DispatchSemaphore(value: 0)
 
-    init(status: Int, frames: [[UInt8]], linger: TimeInterval = 0) {
+    init(status: Int, frames: [[UInt8]], linger: TimeInterval = 0, dribble: TimeInterval = 0) {
         path = NSTemporaryDirectory() + "vj-api-\(UUID().uuidString.prefix(8)).sock"
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
@@ -56,13 +56,20 @@ private final class FakeAPIServer: @unchecked Sendable {
             let mask = masked ? Array(input[at..<at + 4]) : [0, 0, 0, 0]
             let body = input[(total - length)..<total].enumerated().map { $0.element ^ mask[$0.offset % 4] }
             lock.withLock { frame = (masked, body) }
-            for out in frames { send(fd, out) }
+            if dribble > 0 {
+                for byte in frames.joined() {
+                    Thread.sleep(forTimeInterval: dribble)
+                    guard send(fd, [byte]) else { return }
+                }
+            } else {
+                for out in frames { send(fd, out) }
+            }
             Thread.sleep(forTimeInterval: linger)
         }
     }
 
-    private func send(_ fd: Int32, _ bytes: [UInt8]) {
-        _ = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    @discardableResult private func send(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == bytes.count
     }
 
     func waitForClient() -> (headers: String, frame: (masked: Bool, payload: [UInt8])?) {
@@ -74,8 +81,11 @@ private final class FakeAPIServer: @unchecked Sendable {
         var out: [UInt8] = [(last ? 0x80 : 0) | opcode]
         if payload.count < 126 {
             out.append(UInt8(payload.count))
-        } else {
+        } else if payload.count < 65536 {
             out += [126, UInt8(payload.count >> 8), UInt8(payload.count & 0xff)]
+        } else {
+            out.append(127)
+            for shift in stride(from: 56, through: 0, by: -8) { out.append(UInt8((payload.count >> shift) & 0xff)) }
         }
         return out + payload
     }
@@ -127,6 +137,16 @@ extension SelfTest {
         moved.cursor.x = 5
         check("iterm api: a blank box with the cursor away from the marker is not empty",
               PromptBox.classify(moved) == .draft)
+        func marked(_ text: String, faint: Bool) -> StyledScreen {
+            var screen = suggestion
+            screen.rows[56] = Array(suggestion.rows[56].prefix(2))
+                + text.map { StyledScreen.Cell(text: String($0), faint: faint) }
+            return screen
+        }
+        check("iterm api: the owner's own Try \"…\" text with the cursor moved home is a draft",
+              PromptBox.classify(marked("Try \"npm test\"", faint: false)) == .draft)
+        check("iterm api: a faint Try \"…\" placeholder is empty",
+              PromptBox.classify(marked("Try \"npm test\"", faint: true)) == .empty)
         if let wide = try? ITermBuffer.screen(apiFixture(samplesDir, "draft-wide")).get() {
             check("iterm api: wide characters and a 2-unit emoji keep one cell per column",
                   wide.rows[56].map(\.text) == ["❯", "\u{a0}", "日", "", "本", "", " ", "👍", "", " ", "é", " ", "o", "k"]
@@ -191,6 +211,8 @@ extension SelfTest {
         }
         check("iterm api: a cookie reply that isn't two words is refused",
               ITermCookie("one") == nil && ITermCookie("a b c") == nil)
+        check("iterm api: a cookie reply's trailing newline is not part of the key",
+              ITermCookie("COOKIE-SENTINEL KEY-SENTINEL\n")?.key == "KEY-SENTINEL")
         let request = ITermBuffer.request(session: "637FAEA7-70E8-4C79-B9BD-68BFD7719091")
         let got = ITermAPISocket(path: server.path).exchange(request, cookie: cookie)
         let seen = server.waitForClient()
@@ -218,15 +240,28 @@ extension SelfTest {
         check("iterm api: a dropped connection is closed", failure(FakeAPIServer(status: 101, frames: [])) == "closed")
         check("iterm api: no socket is a connect failure",
               failure(nil, path: NSTemporaryDirectory() + "vj-api-missing.sock") == "connect=\(ENOENT)")
-        let silent = FakeAPIServer(status: 101, frames: [], linger: 1)
-        let start = Date()
-        var stalled = ITermAPISocket(path: silent.path)
-        stalled.timeout = 0.3
-        let late = stalled.exchange(request, cookie: cookie)
-        check("iterm api: a server that never answers times out", {
-            if case .failure(.io(EAGAIN)) = late { return Date().timeIntervalSince(start) < 2 }
-            return false
-        }(), "\(late)")
-        _ = silent.waitForClient()
+        let wide = (0..<70_000).map { UInt8($0 & 0xff) }
+        let wideServer = FakeAPIServer(status: 101, frames: [FakeAPIServer.frame(0x2, wide)])
+        let wideGot = ITermAPISocket(path: wideServer.path).exchange(request, cookie: cookie)
+        _ = wideServer.waitForClient()
+        check("iterm api: a reply frame with a 64-bit length decodes", (try? wideGot.get()) == wide, "\(wideGot.map(\.count))")
+
+        func timed(_ server: FakeAPIServer) -> (word: String, seconds: TimeInterval) {
+            let start = DispatchTime.now().uptimeNanoseconds
+            var socket = ITermAPISocket(path: server.path)
+            socket.timeout = 0.5
+            let result = socket.exchange(request, cookie: cookie)
+            let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+            _ = server.waitForClient()
+            if case .failure(let failure) = result { return (failure.word, seconds) }
+            return ("ok", seconds)
+        }
+        let silent = timed(FakeAPIServer(status: 101, frames: [], linger: 1))
+        check("iterm api: a server that never answers times out",
+              silent.word == "io=\(ETIMEDOUT)" && silent.seconds < 0.9, "\(silent)")
+        let dribbled = timed(FakeAPIServer(status: 101, frames: [FakeAPIServer.frame(0x2, Array(repeating: 7, count: 58))],
+                                           dribble: 0.05))
+        check("iterm api: a server that dribbles its reply byte by byte times out at the one deadline",
+              dribbled.word == "io=\(ETIMEDOUT)" && dribbled.seconds < 0.9, "\(dribbled)")
     }
 }

@@ -1104,6 +1104,105 @@
       ]
     },
     {
+      "name" : "turn-before-settle",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1301,
+              [
+                "a fast turn"
+              ]
+            ]
+          ],
+          "id" : 1301,
+          "now" : 1,
+          "refs" : [
+            1301
+          ],
+          "text" : "a fast turn"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "working",
+          "refs" : [
+            1301
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "done",
+          "refs" : [
+            1301
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1301,
+              "delivered"
+            ]
+          ],
+          "id" : 1301,
+          "now" : 3,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1302,
+              [
+                "next"
+              ]
+            ]
+          ],
+          "id" : 1302,
+          "now" : 4,
+          "refs" : [
+            1302
+          ],
+          "text" : "next"
+        }
+      ]
+    },
+    {
       "name" : "delivered-marks",
       "steps" : [
         {

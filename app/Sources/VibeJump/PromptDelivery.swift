@@ -37,8 +37,8 @@ struct ITermUnavailable: ITermScripting {
 /// newlines, which arrives as one multi-line prompt, then Enter. It types only into a box that reads empty. The plain
 /// screen is read first, then the styled one, which alone tells Claude's faint suggestion from the owner's text; the
 /// AppleScript then compares the plain screen again in the same handler right before it types. What that compare
-/// can't see is a change of style alone, a Tab that accepts the suggestion, landing between the styled read and the
-/// write: one Apple event round trip.
+/// can't see is a change that leaves the plain screen as it was, landing between the styled read and the write, one
+/// Apple event round trip: Tab or right-arrow accepting all or part of the suggestion, or a paste of the same text.
 @MainActor struct MacPromptDelivery {
     let script: ITermScripting
     var vim: () -> Bool = { ClaudeSettings.vimMode() }
@@ -139,8 +139,9 @@ enum ClaudeSettings {
     end vjtype
 
     on vjcookie(appName)
+      if application "iTerm2" is not running then return ""
       tell application "iTerm2"
-        with timeout of 10 seconds
+        with timeout of 2 seconds
           return request cookie and key for app named appName
         end timeout
       end tell

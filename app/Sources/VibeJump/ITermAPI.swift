@@ -53,7 +53,7 @@ struct ITermCookie: Sendable {
     let key: String
 
     init?(_ reply: String) {
-        let words = reply.split(separator: " ")
+        let words = reply.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
         guard words.count == 2 else { return nil }
         cookie = String(words[0])
         key = String(words[1])
@@ -211,7 +211,8 @@ enum ITermBuffer {
 /// error 53 (measured 2026-12-14 and 2026-12-15).
 struct ITermAPISocket: Sendable {
     var path = NSHomeDirectory() + "/Library/Application Support/iTerm2/private/socket"
-    var timeout: TimeInterval = 2
+    /// One budget for the whole exchange, from connect to the reply's last byte.
+    var timeout: TimeInterval = 1.5
     /// Shown in iTerm2's script console; the API needs some name.
     var advisoryName = "VibeJump"
     private static let messageCap = 8 << 20
@@ -220,11 +221,9 @@ struct ITermAPISocket: Sendable {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(.connect(errno)) }
         defer { close(fd) }
-        var wait = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - timeout.rounded(.down)) * 1_000_000))
         var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        guard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) == 0 else { return .failure(.connect(errno)) }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
@@ -238,9 +237,19 @@ struct ITermAPISocket: Sendable {
                 connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else { return .failure(.connect(errno)) }
-        var stream = Stream(fd: fd)
+        let connectError = connected == 0 ? 0 : errno
+        guard connectError == 0 || connectError == EINPROGRESS || connectError == EINTR else {
+            return .failure(.connect(connectError))
+        }
+        var stream = Stream(fd: fd, deadline: DispatchTime.now().uptimeNanoseconds + UInt64(timeout * 1e9))
         do {
+            if connectError != 0 {
+                try stream.wait(POLLOUT)
+                var pending: Int32 = 0
+                var size = socklen_t(MemoryLayout<Int32>.size)
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &size)
+                guard pending == 0 else { return .failure(.connect(pending)) }
+            }
             try stream.write(Array(upgrade(cookie).utf8))
             let status = try stream.headerStatus()
             guard status == 101 else { return .failure(.handshake(status)) }
@@ -281,25 +290,52 @@ struct ITermAPISocket: Sendable {
         return out + mask + payload.enumerated().map { $0.element ^ mask[$0.offset % 4] }
     }
 
+    /// A non-blocking socket that polls before every read and write, so a server that dribbles bytes can't stretch
+    /// the exchange past its one deadline.
     private struct Stream {
         let fd: Int32
+        /// DispatchTime nanoseconds, which don't jump with the wall clock.
+        let deadline: UInt64
         var buffer: [UInt8] = []
+
+        func wait(_ events: Int32) throws {
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { throw ITermAPIFailure.io(ETIMEDOUT) }
+                var watch = pollfd(fd: fd, events: Int16(events), revents: 0)
+                let ready = poll(&watch, 1, Int32(clamping: (deadline - now + 999_999) / 1_000_000))
+                if ready > 0 { return }
+                if ready < 0, errno != EINTR { throw ITermAPIFailure.io(errno) }
+            }
+        }
 
         func write(_ bytes: [UInt8]) throws {
             var sent = 0
             while sent < bytes.count {
+                try wait(POLLOUT)
                 let count = bytes[sent...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-                guard count > 0 else { throw ITermAPIFailure.io(count == 0 ? EPIPE : errno) }
-                sent += count
+                if count > 0 {
+                    sent += count
+                    continue
+                }
+                let code = count == 0 ? EPIPE : errno
+                guard code == EINTR || code == EAGAIN else { throw ITermAPIFailure.io(code) }
             }
         }
 
         mutating func fill() throws {
             var chunk = [UInt8](repeating: 0, count: 65536)
-            let count = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-            guard count != 0 else { throw ITermAPIFailure.closed }
-            guard count > 0 else { throw ITermAPIFailure.io(errno) }
-            buffer += chunk[..<count]
+            while true {
+                try wait(POLLIN)
+                let count = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+                if count > 0 {
+                    buffer += chunk[..<count]
+                    return
+                }
+                guard count < 0 else { throw ITermAPIFailure.closed }
+                let code = errno
+                guard code == EINTR || code == EAGAIN else { throw ITermAPIFailure.io(code) }
+            }
         }
 
         mutating func take(_ count: Int) throws -> [UInt8] {

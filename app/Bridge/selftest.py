@@ -3415,6 +3415,19 @@ def _check_hands_prompt(tmp: Path) -> None:
                 os.environ[name] = value
 
 
+def _check_box_wrapped() -> None:
+    rule = "─" * 40
+    footer = "  -- INSERT --"
+
+    def box(first: str, second: str) -> prompts.BoxKind:
+        return prompts.classify_box("\n".join(["", rule, "❯ " + first, "  " + second, rule, footer]), 2, 2).kind
+
+    dim = "\x1b[2m{}\x1b[0m"
+    _eq(box(dim.format("a suggestion long enough"), dim.format("to wrap onto a second row")), prompts.BoxKind.EMPTY)
+    _eq(box(dim.format("a suggestion long enough"), "the owner's wrapped draft"), prompts.BoxKind.DRAFT)
+    _eq(box('Try "npm test"', ""), prompts.BoxKind.DRAFT)
+
+
 def _check_box_fixtures(root: Path) -> tuple[int, int]:
     folder = root.parent / "fixtures" / "claude-2.1.345" / "box"
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
@@ -3631,6 +3644,8 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_prompt_dialog(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
+            ("a wrapped dim suggestion is an empty box, while wrapped plain text or a plain Try \"…\" is a draft",
+             _check_box_wrapped),
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
              "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",
              lambda: _check_hands_prompt(tmp)),

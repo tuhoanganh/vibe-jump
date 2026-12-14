@@ -159,6 +159,8 @@ class PromptQueue:
     items: list[Dispatch] = field(default_factory=list)
     inflight: Dispatch | None = None
     move_deadline: float | None = None
+    # The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
+    moved_in_flight: bool = False
     retry_at: float | None = None
     told: set[int] = field(default_factory=set)
 
@@ -175,6 +177,7 @@ class PromptQueue:
         if decide(self.state) is not Decision.DELIVER:
             return []
         self.inflight = self.items.pop(0)
+        self.moved_in_flight = False
         self.retry_at = None
         return [self.inflight]
 
@@ -190,7 +193,7 @@ class PromptQueue:
             self.move_deadline = None
             return out
         if decision is not Decision.DELIVER:
-            self.move_deadline = None
+            self._moved()
         return self.drain(now)
 
     def observe(self, state: GateState) -> None:
@@ -198,7 +201,12 @@ class PromptQueue:
         as the move a delivered prompt waits for."""
         self.state = state
         if decide(state) is Decision.QUEUE:
-            self.move_deadline = None
+            self._moved()
+
+    def _moved(self) -> None:
+        self.move_deadline = None
+        if self.inflight is not None:
+            self.moved_in_flight = True
 
     def receive(self, message_id: int, text: str, now: float) -> list[Action]:
         kind, lines = verdict(text)
@@ -225,8 +233,9 @@ class PromptQueue:
         self.inflight = None
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
-            # A hook read before this result already moved the session on, and that move is the one to wait for.
-            self.move_deadline = now + MOVE_WAIT_S if decide(self.state) is Decision.DELIVER else None
+            # A move seen while the prompt was typed is the one to wait for: still under way, or already over.
+            moved = self.moved_in_flight or decide(self.state) is not Decision.DELIVER
+            self.move_deadline = None if moved else now + MOVE_WAIT_S
             self.told.discard(message_id)
             out.append(Respond(message_id, Reply.DELIVERED))
         elif outcome is Outcome.FAILED:
@@ -305,12 +314,8 @@ def _rule(text: str) -> bool:
     return bool(stripped) and all(ch == "─" for ch in stripped)
 
 
-def _blank(cells: list[tuple[str, bool]]) -> bool:
-    return all(ch.isspace() for ch, _ in cells)
-
-
 def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False) -> Box:
-    """Empty only when the cursor sits right after the marker and every cell right of it is blank or dim:
+    """Empty only when the cursor sits right after the marker and every box cell right of it is blank or dim:
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
     cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
     `-- INSERT --` means normal mode."""
@@ -335,8 +340,7 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False) -
         return Box(BoxKind.NORMAL)
     first = rows[top][2:]
     rest = rows[top + 1:bottom]
-    if cursor_y == top and cursor_x == 2 and all(ch.isspace() or dim for ch, dim in first) \
-            and all(_blank(cells) for cells in rest):
+    if cursor_y == top and cursor_x == 2 and all(ch.isspace() or dim for cells in [first, *rest] for ch, dim in cells):
         return Box(BoxKind.EMPTY)
     text = "\n".join(line.rstrip() for line in plain[top:bottom])
     digest = hashlib.sha256(f"{cursor_x},{cursor_y}\n{text}".encode()).hexdigest()
