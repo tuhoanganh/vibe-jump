@@ -216,6 +216,10 @@ elif op == "replied":
     tid, to, n = (int(x) for x in sys.argv[3:6])
     print("yes" if any(r.get("method") == "sendMessage" and r.get("ok") and r.get("thread") == tid
                        and r.get("reply_to") == to and r.get("text_len") == n for r in rows) else "no")
+elif op == "reacted":
+    mid = int(sys.argv[3])
+    print("yes" if any(r.get("method") == "setMessageReaction" and r.get("ok") and r.get("message_id") == mid
+                       and r.get("reaction") == ["👍"] for r in rows) else "no")
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -768,9 +772,9 @@ ck "every Bot API call logs its method, latency, outcome, and connection" \
   grep -Eq '^\S+ tg call method=sendMessage ms=[0-9]+ outcome=ok conn=(fresh|reused|redial)$' "$D/bridge.log"
 ck "the call lines carry no token" [ -z "$(grep -F "$TOKEN" "$D/bridge.log")" ]
 
-# The prompt gate on a live pane. The stub draws Claude 2.1.345's input box with its dim placeholder, a draft
-# from <N>.draft, a busy footer while <N>.busy exists, and a permission dialog from <N>.dialog. S4.1 types no
-# prompt, so a prompt whose box checks free replies Not yet.
+# Prompt gate and delivery on a live pane. The stub draws Claude 2.1.345's input box with its dim placeholder, a
+# draft from <N>.draft, a busy footer while <N>.busy exists, and a permission dialog from <N>.dialog. Keys join the
+# draft, a backslash then Enter starts a new line, and Enter submits the box as one JSON line in <N>.prompts.
 SID7=91503308-0000-4000-8000-000000000007
 SCRATCH7="$H/vjprobe-prompt"; mkdir -p "$SCRATCH7"
 STUB7="$T/stub7"; mkdir -p "$STUB7"
@@ -792,12 +796,31 @@ print(json.dumps([{"update_id": int(sys.argv[1]), "message": {"message_id": 1000
 }
 reply_len() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import prompts; print(len(prompts.Reply(sys.argv[2]).text.encode()))' "$ROOT/app/Bridge" "$1"; }
 replied() { [ "$(Q replied $T7 $((1000 + $1)) $(reply_len $2))" = yes ]; }   # <update id> <reply key>
+reacted() { [ "$(Q reacted $((1000 + $1)))" = yes ]; }   # <update id>
 delivered_ids() { grep -o 'tg prompt deliver sid=91503308 msg=[0-9]*' "$D/bridge.log" | sed 's/.*msg=//' | tr '\n' ' '; }
 phases7() { grep -c 'spool phase sid=91503308' "$D/bridge.log"; }
+keys7() { cat "$STUB7/$N7.keys" 2>/dev/null | wc -l | tr -d ' '; }
+typed7() {   # <count> [<index> <text>]: the stub took <count> prompts, and prompt <index> is exactly <text>
+  python3 -I -c 'import json, sys
+try:
+    rows = [json.loads(line)["prompt"] for line in open(sys.argv[1], encoding="utf-8")]
+except FileNotFoundError:
+    rows = []
+sys.exit(0 if len(rows) == int(sys.argv[2]) and (len(sys.argv) < 5 or rows[int(sys.argv[3])] == sys.argv[4]) else 1)' \
+    "$STUB7/$N7.prompts" "$@"
+}
+prompt_json() { python3 -I -c 'import json, sys; print(json.dumps({"prompt": sys.argv[1]}))' "$1"; }
 working7() {   # <prompt>: a UserPromptSubmit, applied before the next message arrives, so that message sees Claude busy
   local before; before="$(phases7)"
-  hook7 UserPromptSubmit "{\"prompt\": \"$1\"}"
+  hook7 UserPromptSubmit "$(prompt_json "$1")"
   wait_for "[ \"\$(phases7)\" -gt $before ]"
+}
+turn7() {   # <prompt>: Claude runs the prompt and stops, the move a typed prompt waits for before the next goes
+  local before; before="$(phases7)"
+  hook7 UserPromptSubmit "$(prompt_json "$1")"
+  hook7 Stop '{"last_assistant_message": "done"}'
+  wait_for "[ \"\$(phases7)\" -ge $((before + 2)) ]"
+  sleep 2   # a real turn outlasts the 2 s quiet window the typed keys stamped on the pane
 }
 P_CREATES="$(Q count createForumTopic)"
 hook7 SessionStart '{"source": "startup"}'
@@ -806,76 +829,117 @@ T7="$(Q created | awk '{print $NF}')"
 ck "the prompt topic posts its opening and status" wait_thread $T7 2
 
 say 6101 "hello from the phone"
-ck "a prompt to a starting session checks the box, finds the placeholder free, and replies Not yet" \
-  wait_for "replied 6101 not_yet"
+ck "a prompt to a starting session is typed past the placeholder and marked with a reaction" \
+  eval 'wait_for "reacted 6101" && typed7 1 0 "hello from the phone"'
+ck "the delivery is a reaction, not a reply message" [ "$(Q replied $T7 7101 $(reply_len delivered))" = no ]
+turn7 "hello from the phone"
+
+THREE=$'three lines, one\nit\'s "quoted" and $(date) \\ here\nthree'
+say 6102 "$THREE"
+three_typed() { typed7 2 1 "$THREE"; }
+ck "a three-line prompt with quotes and \$(...) arrives as one prompt, exactly" \
+  eval 'wait_for "reacted 6102" && wait_for three_typed'
+ck "no Escape reaches the pane" [ -z "$(grep "$(printf '\033')" "$STUB7/$N7.keys")" ]
+ck "no tmux buffer is left behind" [ -z "$(tmux list-buffers 2>/dev/null)" ]
+turn7 "$THREE"
+
 working7 "typed at the terminal"
-say 6102 "first queued"
-ck "a prompt while Claude works is queued with a reply to it" wait_for "replied 6102 queued"
-say 6103 "second queued"
-ck "a second prompt queues behind it" wait_for "replied 6103 queued"
+say 6103 "first queued"
+ck "a prompt while Claude works is queued with a reply to it" wait_for "replied 6103 queued"
+say 6104 "second queued"
+ck "a second prompt queues behind it" wait_for "replied 6104 queued"
 printf 'python3 -c "print(7)"\n' > "$STUB7/$N7.dialog"
 hook7 PermissionRequest '{"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print(7)\""}, "permission_suggestions": []}'
 sleep 2
-ck "a dialog that appears while prompts wait delivers nothing" [ "$(delivered_ids)" = "7101 " ]
+ck "a dialog that appears while prompts wait types nothing" eval '[ "$(delivered_ids)" = "7101 7102 " ] && typed7 2'
 tmux send-keys -t "$PANE7" 1
 wait_until "[ ! -e \"$STUB7/$N7.dialog\" ]" 50
 ECHO_FIRST="$(make_echo_len 'first queued')"; ECHOES_FIRST="$(Q count-len $ECHO_FIRST)"
 hook7 PostToolUse '{"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print(7)\""}}'
 hook7 Stop '{"last_assistant_message": "done"}'
-ck "once the dialog is answered and the turn stops, the queue leaves in order" \
-  wait_for "[ \"\$(delivered_ids)\" = '7101 7102 7103 ' ]"
-ck "each reaches the checked box and replies Not yet" eval 'wait_for "replied 6102 not_yet" && wait_for "replied 6103 not_yet"'
+first_typed() { typed7 3 2 "first queued"; }
+ck "once the dialog is answered and the turn stops, the first queued prompt is typed and marked" \
+  eval 'wait_for "[ \"\$(delivered_ids)\" = \"7101 7102 7103 \" ]" && wait_for "reacted 6103" && wait_for first_typed'
 hook7 UserPromptSubmit '{"prompt": "first queued"}'
 hook7 UserPromptSubmit '{"prompt": "typed by hand"}'
 ck "the echo of a prompt the bridge sent is skipped while a hand-typed one posts" \
   eval 'wait_for "[ \"\$(Q count-len $(make_echo_len "typed by hand"))\" -ge 1 ]" && [ "$(Q count-len $ECHO_FIRST)" = "$ECHOES_FIRST" ]'
+ck "the second waits while the first runs" [ "$(delivered_ids)" = "7101 7102 7103 " ]
+sleep 2
 hook7 Stop '{"last_assistant_message": "done"}'
+second_typed() { typed7 4 3 "second queued"; }
+ck "the next move into done types the second, in order" eval 'wait_for "reacted 6104" && wait_for second_typed'
+turn7 "second queued"
 
 printf 'python3 -c "print(8)"\n' > "$STUB7/$N7.dialog"
 sleep 1
-say 6104 "the hooks say done but a dialog shows"
+K7="$(keys7)"
+say 6105 "the hooks say done but a dialog shows"
 ck "a dialog on screen with no hook holds the prompt with one reply and sends no key" \
-  eval 'wait_for "replied 6104 held_dialog" && [ -z "$(tr -d "\n" < "$STUB7/$N7.keys" | tr -d 1)" ]'
+  eval 'wait_for "replied 6105 held_dialog" && [ "$(keys7)" = "$K7" ]'
 tmux send-keys -t "$PANE7" 1
-ck "the held prompt is checked again after 10 s and goes out" wait_long "replied 6104 not_yet"
+ck "the held prompt is checked again after 10 s and typed" wait_long "reacted 6105"
+turn7 "the hooks say done but a dialog shows"
 
 printf 'half typed' > "$STUB7/$N7.draft"
 sleep 1
-say 6105 "after the draft"
-ck "a stable draft is cleared with C-c and the owner hears it" wait_for "replied 6105 held_cleared"
-ck "the clear was one C-c and no Escape" [ "$(grep -c "$(printf '\003')" "$STUB7/$N7.keys")" = 1 ]
-ck "the box is empty after the clear" [ ! -e "$STUB7/$N7.draft" ]
-ck "the prompt goes out on the next check" wait_long "replied 6105 not_yet"
+say 6106 "after the draft"
+ck "a stable draft is cleared with C-c and the owner hears it" wait_for "replied 6106 held_cleared"
+ck "the clear was one C-c and no Escape" \
+  eval '[ "$(grep -c "$(printf "\003")" "$STUB7/$N7.keys")" = 1 ] && [ -z "$(grep "$(printf "\033")" "$STUB7/$N7.keys")" ]'
+draft_typed() { typed7 6 5 "after the draft"; }
+ck "the prompt goes out on the next check, alone in the box" eval 'wait_long "reacted 6106" && wait_for draft_typed'
+turn7 "after the draft"
 
 touch "$STUB7/$N7.busy"
 sleep 1
-say 6106 "while the screen still works"
-ck "a busy footer holds the prompt even when the hooks say done" wait_for "replied 6106 held_busy"
+say 6107 "while the screen still works"
+ck "a busy footer holds the prompt even when the hooks say done" wait_for "replied 6107 held_busy"
 rm -f "$STUB7/$N7.busy"
-ck "and it goes out once the footer clears" wait_long "replied 6106 not_yet"
+ck "and it is typed once the footer clears" eval 'wait_long "reacted 6107" && wait_for "typed7 7"'
+turn7 "while the screen still works"
 
-say 6107 "/compact"
-ck "a prompt that starts with / is refused" wait_for "replied 6107 refused_command"
-say 6108 "!ls"
-ck "a prompt that starts with ! is refused" wait_for "replied 6108 refused_command"
+say 6108 "/compact"
+ck "a prompt that starts with / is refused" wait_for "replied 6108 refused_command"
+say 6109 "!ls"
+ck "a prompt that starts with ! is refused" wait_for "replied 6109 refused_command"
 
 working7 "a long turn"
-say 6109 "queued across a restart"
-ck "a prompt queues before the restart" wait_for "replied 6109 queued"
+say 6110 "queued across a restart"
+ck "a prompt queues before the restart" wait_for "replied 6110 queued"
 ck "state.json holds its ref and not its text" \
-  eval 'grep -q "\"prompts\":\[\[\"$SID7\",7109\]\]" "$D/state.json" && ! grep -q "queued across a restart" "$D/state.json"'
+  eval 'grep -q "\"prompts\":\[\[\"$SID7\",7110\]\]" "$D/state.json" && ! grep -q "queued across a restart" "$D/state.json"'
 kill $BR 2>/dev/null; wait $BR 2>/dev/null
-HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
+# From here the bridge's tmux fails paste-buffer while $T/fail-paste exists, so a delivery can fail mid-way.
+mkdir -p "$T/failtmux"
+printf '#!/bin/sh\nif [ "$1" = paste-buffer ] && [ -e "%s/fail-paste" ]; then exit 1; fi\nexec "%s" "$@"\n' \
+  "$T" "$(command -v tmux)" > "$T/failtmux/tmux"
+chmod 755 "$T/failtmux/tmux"
+PATH="$T/failtmux:$PATH" HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" VJ_BRIDGE_TICK_S=1 VJ_BRIDGE_TG_BUDGET=64 \
+  "${BRIDGE_LAUNCH[@]}" run >/dev/null 2>&1 &
 BR=$!
-ck "a restart drops the queued prompt with a reply" wait_for "replied 6109 dropped"
+ck "a restart drops the queued prompt with a reply" wait_for "replied 6110 dropped"
+ck "and never types it" typed7 7
+
+before7="$(phases7)"
+hook7 Stop '{"last_assistant_message": "done"}'
+wait_for "[ \"\$(phases7)\" -gt $before7 ]"
+touch "$T/fail-paste"
+K7="$(keys7)"
+say 6111 "PROMPT-FAIL never typed"
+ck "a paste that fails replies that the prompt wasn't sent" wait_for "replied 6111 failed"
+ck "and leaves no prompt, no key, and no buffer" \
+  eval 'typed7 7 && [ "$(keys7)" = "$K7" ] && [ ! -e "$STUB7/$N7.draft" ] && [ -z "$(tmux list-buffers 2>/dev/null)" ]'
+rm -f "$T/fail-paste"
 
 hook7 SessionEnd '{"reason": "exit"}'
 ck "the prompt topic closes" wait_long "[ \"\$(Q thread-op closeForumTopic $T7)\" = yes ]"
-say 6110 "too late"
+say 6112 "too late"
 ck "a prompt in a closed topic replies that the session has ended and reopens nothing" \
-  eval 'wait_for "replied 6110 ended" && [ "$(Q thread-op reopenForumTopic $T7)" = no ]'
+  eval 'wait_for "replied 6112 ended" && [ "$(Q thread-op reopenForumTopic $T7)" = no ]'
 ck "no prompt text reaches the bridge log" \
-  [ -z "$(grep -F -e 'hello from the phone' -e 'first queued' -e 'half typed' -e 'queued across' "$D/bridge.log")" ]
+  [ -z "$(grep -F -e 'hello from the phone' -e 'quoted' -e 'first queued' -e 'half typed' -e 'after the draft' \
+          -e 'queued across' -e 'PROMPT-FAIL' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-prompt'
 
 kill $BR $SRV 2>/dev/null

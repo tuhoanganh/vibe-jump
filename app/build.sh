@@ -34,7 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>NSHighResolutionCapable</key><true/>
 	<key>VJUninstall</key><integer>1</integer>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSAppleEventsUsageDescription</key><string>VibeJump opens and focuses iTerm2 tabs for your Claude sessions.</string>
+	<key>NSAppleEventsUsageDescription</key><string>VibeJump opens and focuses iTerm2 tabs for your Claude sessions, and types the prompts you send from Telegram.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

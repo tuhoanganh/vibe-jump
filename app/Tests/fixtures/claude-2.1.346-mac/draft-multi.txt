@@ -1,0 +1,60 @@
+ 
+ ▐▛███▛█   Claude Code v2.1.346 
+▝▜██████▀  claude-combo-opus-5-5 with high effort · API Usage Billing 
+ ▝▝   ▝▝   /private/tmp/vj-s42-claude.6eupOx 
+ 
+ 
+❯ Reply with just the word ok.                                                                                                                                                                                   
+ 
+⏺ ok 
+ 
+✻ Cooked for 1s · done 11:10 PM 
+ 
+❯ Write the numbers 1 to 300 as words, one per line. Do not use tools.                                                                                                                                           
+ 
+⏺ one 
+  two 
+  three 
+  four 
+  five 
+  six 
+  seven 
+  eight 
+  nine 
+  ten 
+  eleven 
+  twelve 
+  thirteen 
+  fourteen 
+  fifteen 
+  sixteen 
+  seventeen 
+  eighteen 
+  nineteen 
+  twenty 
+  twenty-one 
+  twenty-two 
+  twenty-three 
+  twenty-four 
+  twenty-five 
+  twenty-six 
+  twenty-seven 
+  twenty-eight 
+  twenty-nine 
+  thirty 
+  thirty-one 
+  thirty-two 
+  thirty-three 
+  thirty-four 
+  thirty-five 
+  thirty-six 
+  thirty-seven 
+  thirty-eight                                                                               Jump to bottom (click) ↓  
+                                                                                                                                                                                          ctrl+g to edit in Vim 
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Reply with the word alpha 
+  then the word beta 
+  then the word gamma, nothing else. 
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) 
+

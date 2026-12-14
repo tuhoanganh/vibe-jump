@@ -3214,8 +3214,15 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     echo = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1",
                                       prompt="fix the build\nthen run the tests")])], 1002.0)
     _eq(_messages(echo), [])
-    ready = _settle(core, done, prompts.Outcome.READY, 1003.0)
-    _eq((_prompt_notes(ready), core.snapshot().prompts, ready.commit), ([(prompts.Reply.NOT_YET.text, 11)], [], True))
+    typed = _settle(core, done, prompts.Outcome.DELIVERED, 1003.0)
+    _eq((_prompt_notes(typed), core.snapshot().prompts, typed.commit), ([(prompts.Reply.DELIVERED.text, 11)], [], True))
+    mark = next(op for op in typed.ops if isinstance(op, model.SendNote))
+    _eq(telegram.calls_for(mark, CHAT), (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
+                                                                 "reaction": [{"type": "emoji", "emoji": "👍"}]}),))
+    path = tmp / "reaction-state.json"
+    store.save_state(path, core.snapshot())
+    reloaded = core_module.Core.start(store.load_state(path)).notes
+    _eq((reloaded, [note.reply_to for note in reloaded.values() if note.reaction]), (core.notes, [11]))
     texts = [fields for name, fields in log.events if name.startswith("tg prompt")]
     _eq(any("fix the build" in str(value) for fields in texts for value in fields.values()), False)
     _eq(_prompt_notes(_say(core, 12, "/compact")), [(prompts.Reply.REFUSED_COMMAND.text, 12)])
@@ -3292,18 +3299,28 @@ def _check_hands_prompt(tmp: Path) -> None:
         return
     bin_dir = tmp / "fake-tmux-bin"
     bin_dir.mkdir(exist_ok=True)
-    keys = tmp / "fake-tmux.keys"
+    calls = tmp / "fake-tmux.calls"
     fake = bin_dir / "tmux"
-    fake.write_text('#!/bin/sh\nif [ "$1" = send-keys ]; then echo "$4" >> "$VJ_KEYS"; exit 0; fi\n'
-                    'cut -d" " -f1,2 "$VJ_FIXTURE.cursor"\ncat "$VJ_FIXTURE.ansi.txt"\n')
+    # Each call is one line of its arguments after the command; load-buffer adds a `stdin` line with what it read.
+    # VJ_FAIL names a command to fail, after VJ_FAIL_AFTER successful calls of it.
+    fake.write_text('#!/bin/sh\ncmd="$1"; shift\n'
+                    'if [ "$cmd" = display-message ]; then cut -d" " -f1,2 "$VJ_FIXTURE.cursor"; '
+                    'cat "$VJ_FIXTURE.ansi.txt"; exit 0; fi\n'
+                    'printf "%s\\n" "$cmd $*" >> "$VJ_CALLS"\n'
+                    'if [ "$cmd" = load-buffer ]; then printf "stdin %s\\n" "$(cat)" >> "$VJ_CALLS"; fi\n'
+                    'if [ "$cmd" = "${VJ_FAIL:-}" ]; then n="$(cat "$VJ_CALLS.n" 2>/dev/null || echo 0)"; '
+                    'echo $((n + 1)) > "$VJ_CALLS.n"; [ "$n" -ge "${VJ_FAIL_AFTER:-0}" ] && exit 1; fi\n'
+                    'exit 0\n')
     fake.chmod(0o755)
     clock = [100.0]
     locks = tmp / "locks"
+    settings = tmp / "claude-settings.json"
     hands = tmux.Hands(queue.Queue(), queue.Queue(), locks=locks, sleep=lambda seconds: None,
-                       clock=lambda: clock[0])
-    job = model.PromptJob(model.SessionId(SID), model.PaneId("%7"), 51, ("hi",))
-    saved = {name: os.environ.get(name) for name in ("PATH", "VJ_FIXTURE", "VJ_KEYS")}
-    os.environ.update(PATH=f"{bin_dir}{os.pathsep}{saved['PATH']}", VJ_KEYS=str(keys))
+                       clock=lambda: clock[0], settings=settings)
+    lines = ("PROMPT-SENTINEL one", "", "it's \"$(date)\" \\")
+    job = model.PromptJob(model.SessionId(SID), model.PaneId("%7"), 51, lines)
+    saved = {name: os.environ.get(name) for name in ("PATH", "VJ_FIXTURE", "VJ_CALLS", "VJ_FAIL", "VJ_FAIL_AFTER")}
+    os.environ.update(PATH=f"{bin_dir}{os.pathsep}{saved['PATH']}", VJ_CALLS=str(calls))
 
     def run(name: str) -> prompts.Outcome:
         os.environ["VJ_FIXTURE"] = str(box / name)
@@ -3312,20 +3329,58 @@ def _check_hands_prompt(tmp: Path) -> None:
             lock.write_text("0")
         return hands.do(job).outcome
 
+    def taken() -> list[str]:
+        out = calls.read_text().splitlines() if calls.exists() else []
+        calls.unlink(missing_ok=True)
+        Path(f"{calls}.n").unlink(missing_ok=True)
+        return out
+
     try:
-        _eq(run("empty-start"), prompts.Outcome.READY)
-        _eq(run("busy-mid"), prompts.Outcome.HELD_BUSY)
-        _eq(run("dialog-permission"), prompts.Outcome.HELD_DIALOG)
-        _eq(run("armed-after-clear"), prompts.Outcome.HELD_UNKNOWN)
-        _eq(keys.exists(), False)
+        for name, held in (("busy-mid", prompts.Outcome.HELD_BUSY), ("dialog-permission", prompts.Outcome.HELD_DIALOG),
+                           ("armed-after-clear", prompts.Outcome.HELD_UNKNOWN)):
+            _eq((name, run(name)), (name, held))
+        _eq(taken(), [])
+
+        _eq(run("empty-start"), prompts.Outcome.DELIVERED)
+        typed = taken()
+        names = [line.split()[2] for line in typed if line.startswith("load-buffer")]
+        _eq([line.replace(names[0], "B1").replace(names[-1], "B2") for line in typed],
+            ["load-buffer -b B1 -", "stdin PROMPT-SENTINEL one", "paste-buffer -d -b B1 -t %7",
+             "send-keys -t %7 -l \\", "send-keys -t %7 Enter",
+             "send-keys -t %7 -l \\", "send-keys -t %7 Enter",
+             "load-buffer -b B2 -", "stdin it's \"$(date)\" \\", "paste-buffer -d -b B2 -t %7",
+             "send-keys -t %7 Enter"])
+        _eq((len(set(names)), all(name.startswith("vj-prompt-") for name in names)), (2, True))
+        _eq([line for line in typed if not line.startswith("stdin") and "SENTINEL" in line], [])
+        _eq(hands.do(job).outcome, prompts.Outcome.HELD_QUIET)
+        _eq(taken(), [])
+
         _eq(run("draft-one"), prompts.Outcome.HELD_CLEARED)
-        _eq(keys.read_text().split(), ["C-c"])
-        _eq(hands.do(job).outcome, prompts.Outcome.HELD_DIALOG)
+        _eq(taken(), ["send-keys -t %7 C-c"])
+        _eq(hands.do(job).outcome, prompts.Outcome.HELD_QUIET)
         clock[0] += 9.0
         _eq(run("draft-one"), prompts.Outcome.HELD_DRAFT)
         clock[0] += 1.0
         _eq(run("draft-multi"), prompts.Outcome.HELD_CLEARED)
-        _eq(keys.read_text().split(), ["C-c", "C-c"])
+        _eq(taken(), ["send-keys -t %7 C-c"])
+
+        settings.write_text('{"editorMode": "vim"}')
+        _eq(run("empty-start"), prompts.Outcome.HELD_NORMAL)
+        settings.write_text("{broken")
+        _eq(run("empty-start"), prompts.Outcome.HELD_NORMAL)
+        settings.unlink()
+        _eq(taken(), [])
+
+        os.environ["VJ_FAIL"] = "paste-buffer"
+        _eq(run("empty-start"), prompts.Outcome.FAILED)
+        failed = taken()
+        _eq((failed[-1].startswith("delete-buffer -b vj-prompt-"), any("C-c" in line for line in failed)), (True, False))
+        os.environ.update(VJ_FAIL="load-buffer", VJ_FAIL_AFTER="1")
+        _eq(run("empty-start"), prompts.Outcome.FAILED)
+        _eq(taken()[-1], "send-keys -t %7 C-c")
+        os.environ.pop("VJ_FAIL")
+        os.environ.pop("VJ_FAIL_AFTER")
+
         (locks / "pane-7.lock").write_text("0")
         held = os.open(locks / "pane-7.lock", os.O_RDWR)
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -3334,6 +3389,7 @@ def _check_hands_prompt(tmp: Path) -> None:
             _eq(hands.do(job).outcome, prompts.Outcome.HELD_DIALOG)
         finally:
             os.close(held)
+        _eq(taken(), [])
     finally:
         for name, value in saved.items():
             if value is None:
@@ -3548,7 +3604,7 @@ def main(argv: list[str]) -> int:
             ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
              _check_answer_labels),
             ("answer.py's output parses at the boundary", _check_hands_parse),
-            ("a prompt queues while busy, goes out on Stop, skips its echo, and replies Not yet when ready",
+            ("a prompt queues while busy, goes out on Stop, skips its echo, and is marked with a durable reaction",
              lambda: _check_core_prompt_gate(tmp)),
             ("queued prompts leave in order, one per move into a deliverable state",
              lambda: _check_core_prompt_fifo(tmp)),
@@ -3556,8 +3612,8 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_prompt_dialog(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
-            ("the prompt check reads the box, clears a stable draft with C-c at most once per 10 s, and yields the lock",
-             lambda: _check_hands_prompt(tmp)),
+            ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
+             "mode, a draft, or a held lock, and a failed paste is cleaned up", lambda: _check_hands_prompt(tmp)),
         ]
         for name, check in checks:
             try:

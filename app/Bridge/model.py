@@ -530,7 +530,7 @@ class ReopenTopic:
 @dataclass(frozen=True)
 class SendNote:
     """A message that is an event, not derivable from state. Its note id indexes the durable outbox. reply_to is
-    the owner's message a prompt reply answers."""
+    the owner's message a prompt reply answers; with reaction set, html is an emoji put on that message instead."""
     session_id: str | None
     thread: int | None
     note: int
@@ -538,6 +538,7 @@ class SendNote:
     silent: bool
     priority: Priority
     reply_to: int | None = None
+    reaction: bool = False
 
 
 @dataclass(frozen=True)

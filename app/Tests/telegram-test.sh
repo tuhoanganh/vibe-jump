@@ -930,8 +930,8 @@ hasnt "the finished id is not dropped as a stranger" "$LOG3" "tg drop reason=sen
 print -r -- '[]' > "$T/idle-updates.json"
 same "ready is logged once" "$(grep -c 'tg ready' "$LOG3")" "1"
 
-# The prompt gate: a busy session queues a topic prompt and answers it on its next move into done; with no typing
-# yet (S4.1) the answer is Not yet. A session with no iTerm2 tab is read-only.
+# The prompt gate: a busy session queues a topic prompt and delivers it on its next move into done. A test serve
+# has no iTerm2 writer, so that delivery fails with a reply. A session with no iTerm2 tab is read-only.
 post_iterm() {
   python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["body"],sys.stdout)' "$1" |
     curl -sS -K "$HOOK_DIR/hook.curlrc" -H "X-VJ-Iterm: w0t0p0:S41-TAB" --data-binary @- >/dev/null 2>&1
@@ -953,6 +953,7 @@ until_reply() {
 }
 QUEUED_TEXT="Claude is busy, so your prompt is queued."
 READ_ONLY_TEXT="This session has no terminal VibeJump can type into, so it is read-only from Telegram."
+FAILED_TEXT="VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
 BUSY_THREAD="$(topic_of 33f2544e)"
 IDLE_THREAD="$(topic_of 44f2544e)"
 post_iterm "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
@@ -962,8 +963,8 @@ until_reply 32 "${#QUEUED_TEXT}" && pass "a prompt while Claude works is queued,
   || fail "a prompt while Claude works is queued, in a reply to it" "$(reply_len 32)"
 print -r -- '[]' > "$T/idle-updates.json"
 post_iterm "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
-until_reply 32 "${#QUEUED_TEXT} 7" && pass "the queued prompt goes out on the next done and, untyped in S4.1, gets Not yet" \
-  || fail "the queued prompt goes out on the next done and, untyped in S4.1, gets Not yet" "$(reply_len 32)"
+until_reply 32 "${#QUEUED_TEXT} ${#FAILED_TEXT}" && pass "the queued prompt goes out on the next done, and a failed delivery replies" \
+  || fail "the queued prompt goes out on the next done, and a failed delivery replies" "$(reply_len 32)"
 print -r -- "[{\"update_id\":910003,\"message\":{\"message_id\":33,\"is_topic_message\":true,\"message_thread_id\":${IDLE_THREAD:-0},\"chat\":{\"id\":-1005617049053},\"from\":{\"id\":263847120},\"text\":\"S41-READONLY-SENTINEL\"}}]" > "$T/idle-updates.json"
 until_reply 33 "${#READ_ONLY_TEXT}" && pass "a session with no iTerm2 tab answers read-only" \
   || fail "a session with no iTerm2 tab answers read-only" "$(reply_len 33)"

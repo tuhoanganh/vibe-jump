@@ -78,13 +78,15 @@ class Session:
 
 @dataclass(frozen=True)
 class Note:
-    """One durable outbox entry. Persisted as [id, session_id, html, silent, priority, reply_to] until
-    Telegram confirms it. This is the only reply text state.json holds."""
+    """One durable outbox entry. Persisted as [id, session_id, html, silent, priority, reply_to, reaction] until
+    Telegram confirms it. This is the only reply text state.json holds. A reaction note puts html, an emoji, on
+    the reply_to message."""
     session_id: str | None
     html: str
     silent: bool
     priority: Priority
     reply_to: int | None = None
+    reaction: bool = False
 
 
 @dataclass(frozen=True)
@@ -283,7 +285,7 @@ class Core:
         archived = [str(sid) for sid, s in self.sessions.items() if s.archived]
         panes = {str(sid): s.pane.value for sid, s in self.sessions.items() if s.pane is not None}
         panes_gone = [str(sid) for sid, s in self.sessions.items() if s.pane_gone]
-        notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to]
+        notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to, note.reaction]
                  for nid, note in self.notes.items()]
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
                      held.post.html, int(held.post.priority)]
@@ -703,7 +705,8 @@ class Core:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
 
     def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
-        self._add_note(str(session_id), reply.text, reply.silent, Priority.NOTICE, message_id)
+        self._add_note(str(session_id), reply.text, reply.silent, Priority.NOTICE, message_id,
+                       reaction=reply is prompts.Reply.DELIVERED)
         self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
 
     def _prompt_refs(self) -> list[list]:
@@ -721,10 +724,10 @@ class Core:
                        Priority.NOTICE)
 
     def _add_note(self, session_id: str | None, html: str, silent: bool, priority: Priority,
-                  reply_to: int | None = None) -> None:
+                  reply_to: int | None = None, reaction: bool = False) -> None:
         note_id = self.next_note
         self.next_note += 1
-        self.notes[note_id] = Note(session_id, html, silent, priority, reply_to)
+        self.notes[note_id] = Note(session_id, html, silent, priority, reply_to, reaction)
 
     def _topic_by_thread(self, thread: int) -> tuple[SessionId | None, TopicRecord | None]:
         for session_id, record in self.topics.items():
@@ -1020,7 +1023,7 @@ class Core:
                     continue
                 thread = record.thread_id
             ops.append(SendNote(note.session_id, thread, note_id, note.html, note.silent,
-                                note.priority, note.reply_to))
+                                note.priority, note.reply_to, note.reaction))
         for message_id in sorted(self.messages):
             if ("message", message_id) in self.inflight:
                 continue
@@ -1192,11 +1195,14 @@ def _opening_to(opening: OpeningOwed | OpeningAwaitingFill | None) -> str | int 
 
 
 def _note_from(item: object) -> tuple[int, Note] | None:
-    if not isinstance(item, list) or len(item) not in (5, 6):
+    if not isinstance(item, list) or len(item) not in (5, 6, 7):
         return None
     note_id, session_id, html, silent, priority = item[:5]
-    reply_to = item[5] if len(item) == 6 else None
+    reply_to = item[5] if len(item) >= 6 else None
+    reaction = item[6] if len(item) == 7 else False
     if reply_to is not None and (isinstance(reply_to, bool) or not isinstance(reply_to, int)):
+        return None
+    if not isinstance(reaction, bool) or (reaction and reply_to is None):
         return None
     if isinstance(note_id, bool) or not isinstance(note_id, int):
         return None
@@ -1210,7 +1216,7 @@ def _note_from(item: object) -> tuple[int, Note] | None:
         level = Priority(priority)
     except ValueError:
         return None
-    return note_id, Note(session_id, html, silent, level, reply_to)
+    return note_id, Note(session_id, html, silent, level, reply_to, reaction)
 
 
 def _held_from(item: object) -> tuple[int, HeldMessage] | None:

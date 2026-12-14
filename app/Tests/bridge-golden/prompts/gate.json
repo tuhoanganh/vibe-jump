@@ -223,7 +223,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              101,
+              "delivered"
+            ]
           ],
           "id" : 101,
           "now" : 1,
@@ -304,7 +308,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              102,
+              "delivered"
+            ]
           ],
           "id" : 102,
           "now" : 5,
@@ -379,7 +387,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              103,
+              "delivered"
+            ]
           ],
           "id" : 103,
           "now" : 9,
@@ -530,7 +542,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              201,
+              "delivered"
+            ]
           ],
           "id" : 201,
           "now" : 14,
@@ -700,7 +716,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              402,
+              "delivered"
+            ]
           ],
           "id" : 402,
           "now" : 3,
@@ -955,12 +975,12 @@
             [
               "reply",
               609,
-              "not_yet"
+              "delivered"
             ]
           ],
           "id" : 609,
           "now" : 1,
-          "outcome" : "ready",
+          "outcome" : "delivered",
           "refs" : [
 
           ]
@@ -968,7 +988,7 @@
       ]
     },
     {
-      "name" : "ready-not-yet",
+      "name" : "delivered-marks",
       "steps" : [
         {
           "ask" : false,
@@ -1044,8 +1064,34 @@
             [
               "reply",
               701,
-              "not_yet"
-            ],
+              "delivered"
+            ]
+          ],
+          "id" : 701,
+          "now" : 2,
+          "outcome" : "delivered",
+          "refs" : [
+            702
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "working",
+          "refs" : [
+            702
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
             [
               "dispatch",
               702,
@@ -1054,12 +1100,13 @@
               ]
             ]
           ],
-          "id" : 701,
-          "now" : 2,
-          "outcome" : "ready",
+          "now" : 4,
+          "phase" : "done",
           "refs" : [
             702
-          ]
+          ],
+          "terminal" : true,
+          "topic_open" : true
         },
         {
           "do" : "settle",
@@ -1067,12 +1114,12 @@
             [
               "reply",
               702,
-              "not_yet"
+              "failed"
             ]
           ],
           "id" : 702,
-          "now" : 2,
-          "outcome" : "ready",
+          "now" : 4,
+          "outcome" : "failed",
           "refs" : [
 
           ]
@@ -1083,7 +1130,7 @@
           "expect" : [
 
           ],
-          "now" : 3,
+          "now" : 5,
           "phase" : "starting",
           "refs" : [
 
@@ -1103,7 +1150,7 @@
             ]
           ],
           "id" : 703,
-          "now" : 4,
+          "now" : 6,
           "refs" : [
             703
           ],
@@ -1115,14 +1162,189 @@
             [
               "reply",
               703,
-              "not_yet"
+              "delivered"
             ]
           ],
           "id" : 703,
-          "now" : 4,
-          "outcome" : "ready",
+          "now" : 6,
+          "outcome" : "delivered",
           "refs" : [
 
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "held-quiet",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1001,
+              [
+                "right after an answer"
+              ]
+            ]
+          ],
+          "id" : 1001,
+          "now" : 0,
+          "refs" : [
+            1001
+          ],
+          "text" : "right after an answer"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1001,
+              "held_quiet"
+            ]
+          ],
+          "id" : 1001,
+          "now" : 0,
+          "outcome" : "held_quiet",
+          "refs" : [
+            1001
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1001,
+              [
+                "right after an answer"
+              ]
+            ]
+          ],
+          "now" : 10,
+          "refs" : [
+            1001
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1001,
+          "now" : 10,
+          "outcome" : "held_normal",
+          "refs" : [
+            1001
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1001,
+              [
+                "right after an answer"
+              ]
+            ]
+          ],
+          "now" : 20,
+          "refs" : [
+            1001
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1001,
+              "delivered"
+            ]
+          ],
+          "id" : 1001,
+          "now" : 20,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 21,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 22,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1002,
+              [
+                "vim normal mode"
+              ]
+            ]
+          ],
+          "id" : 1002,
+          "now" : 22,
+          "refs" : [
+            1002
+          ],
+          "text" : "vim normal mode"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1002,
+              "held_normal"
+            ]
+          ],
+          "id" : 1002,
+          "now" : 22,
+          "outcome" : "held_normal",
+          "refs" : [
+            1002
           ]
         }
       ]
@@ -1235,7 +1457,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              801,
+              "delivered"
+            ]
           ],
           "id" : 801,
           "now" : 20,
@@ -1364,7 +1590,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              901,
+              "delivered"
+            ]
           ],
           "id" : 901,
           "now" : 1,
@@ -1516,7 +1746,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              903,
+              "delivered"
+            ]
           ],
           "id" : 903,
           "now" : 35,
@@ -1565,7 +1799,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              911,
+              "delivered"
+            ]
           ],
           "id" : 911,
           "now" : 1,
@@ -1624,6 +1862,10 @@
     }
   ],
   "replies" : {
+    "delivered" : {
+      "silent" : true,
+      "text" : "👍"
+    },
     "dropped" : {
       "silent" : false,
       "text" : "Dropped: VibeJump restarted. Send it again."
@@ -1652,13 +1894,17 @@
       "silent" : true,
       "text" : "Claude's input box has unsent text, so your prompt waits."
     },
+    "held_normal" : {
+      "silent" : true,
+      "text" : "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode."
+    },
+    "held_quiet" : {
+      "silent" : true,
+      "text" : "A key was just sent to Claude's terminal, so your prompt waits a few seconds."
+    },
     "held_unknown" : {
       "silent" : true,
       "text" : "VibeJump can't read Claude's input box, so your prompt waits."
-    },
-    "not_yet" : {
-      "silent" : true,
-      "text" : "Not yet"
     },
     "queued" : {
       "silent" : true,
@@ -1709,6 +1955,21 @@
         ""
       ],
       "text" : "trailing\n",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "ends in a backslash\\ "
+      ],
+      "text" : "ends in a backslash\\",
+      "verdict" : "prompt"
+    },
+    {
+      "lines" : [
+        "mid\\",
+        "last\\ "
+      ],
+      "text" : "mid\\\nlast\\",
       "verdict" : "prompt"
     },
     {

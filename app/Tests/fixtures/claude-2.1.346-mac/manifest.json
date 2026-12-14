@@ -1,0 +1,15 @@
+{
+  "measured": "Claude Code 2.1.346 on the Mac, 2026-12-12, in a new iTerm2 window made for the probe and closed after it, running claude --settings {\"disableAllHooks\":true} in a mktemp dir. Each <name>.txt is AppleScript `contents` of that session. The owner's settings have editorMode vim, so the footer shows `-- INSERT --` in insert mode and no mode word in normal mode.",
+  "notes": {
+    "placeholder": "A fresh session shows `Try \"<example>\"` in the box; no text appeared in the box after a turn, even 20 s later.",
+    "busy": "While Claude streams text the box reads empty and the footer has no `esc to interrupt`, so on the Mac the hook phase is the busy guard.",
+    "normal": "Escape in an idle box leaves the placeholder drawn and drops `-- INSERT --` from the footer."
+  },
+  "screens": {
+    "start-placeholder": {"vim": "empty", "plain": "empty"},
+    "after-turn": {"vim": "empty", "plain": "empty"},
+    "busy-streaming": {"vim": "empty", "plain": "empty"},
+    "draft-multi": {"vim": "draft", "plain": "draft"},
+    "normal-mode": {"vim": "normal", "plain": "empty"}
+  }
+}

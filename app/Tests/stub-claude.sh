@@ -14,8 +14,10 @@
 # <N>.empty. Each key goes to <N>.qkeys, and the outcome, the answers or {"declined": why}, is appended to
 # <N>.answered. With "deaf": true the dialog drops typed text.
 # The prompt box is drawn as 2.1.345 draws it (fixtures/claude-2.1.345/box): `❯` and a no-break space, a dim
-# placeholder, and the cursor right after the marker. <N>.draft holds typed text drawn in the box with the cursor
-# after it, and C-c clears it. While <N>.busy exists the footer reads `esc to interrupt`, as a working turn's does.
+# placeholder, and the cursor right after the marker. <N>.draft holds the box's text, drawn with the cursor after
+# it: typed text joins it, a backslash then Enter starts a new line, Enter submits it as one JSON line in
+# <N>.prompts, and C-c clears it. Enter is logged to <N>.keys as `Enter`. While <N>.busy exists the footer reads
+# `esc to interrupt`, as a working turn's does.
 trap 'exit 0' TERM INT HUP
 draft=
 busy=
@@ -212,45 +214,104 @@ while True:
         text(chars)
     draw()
 '
+BOX_PY='
+import codecs, json, os, select, subprocess, sys
+
+p, question = sys.argv[1], sys.argv[2]
+RULE = "─" * 29
+
+
+def read(suffix):
+    try:
+        with open(p + suffix, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def write(suffix, text):
+    with open(p + suffix, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def remove(suffix):
+    try:
+        os.remove(p + suffix)
+    except FileNotFoundError:
+        pass
+
+
+def out(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def draw_box(draft, busy):
+    lines = draft.split("\n")
+    text = "\033[2J\033[H VibeJump bridge test stub\n\n" + RULE + "\n"
+    if draft:
+        text += "❯ " + lines[0] + "\n" + "".join("  " + line + "\n" for line in lines[1:])
+    else:
+        text += "❯ \033[2mTry \"fix lint errors\"\033[0m\n"
+    text += RULE + "\n" + ("  esc to interrupt\n" if busy else " ? for shortcuts\n")
+    out(text + "\033[%d;%dH" % (4 + len(lines) - 1, 3 + (len(lines[-1]) if draft else 0)))
+
+
+def draw_dialog(command):
+    out("\033[2J\033[H" + RULE + "\n Bash command\n\n %s\n\n Do you want to proceed?\n" % command.rstrip("\n")
+        + " ❯ 1. Yes\n   2. Yes, and don’t ask again for: python3 *\n"
+        + "   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n   4. No\n\n"
+        + " Esc to cancel · Tab to amend\n")
+
+
+def key(ch):
+    global shown, drawn
+    with open(p + ".keys", "a", encoding="utf-8") as f:
+        f.write(("Enter" if ch in "\r\n" else ch) + "\n")
+    if shown:
+        if ch in "123456789":
+            remove(".dialog")
+            shown, drawn = False, None
+        return
+    draft = read(".draft") or ""
+    if ch == "\x03":
+        remove(".draft")
+    elif ch in "\r\n":
+        if draft.endswith("\\"):
+            write(".draft", draft[:-1] + "\n")
+        elif draft:
+            with open(p + ".prompts", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"prompt": draft}, ensure_ascii=False) + "\n")
+            remove(".draft")
+    elif ch != "\x1b":
+        write(".draft", draft + ch)
+
+
+decoder = codecs.getincrementaldecoder("utf-8")("replace")
+shown, drawn = False, None
+while True:
+    if read(".question"):
+        subprocess.run([sys.executable, "-I", "-c", question, p])
+        drawn = None
+        continue
+    if not shown:
+        dialog = read(".dialog")
+        state = (read(".draft") or "", os.path.exists(p + ".busy"))
+        if dialog and dialog.strip():
+            draw_dialog(dialog)
+            shown = True
+        elif state != drawn:
+            draw_box(*state)
+            drawn = state
+    ready, _, _ = select.select([0], [], [], 0.05)
+    if ready:
+        for ch in decoder.decode(os.read(0, 4096)):
+            key(ch)
+'
 box
 dir="${1:-}"
 if [ -z "$dir" ]; then
   while :; do sleep 1; done
 fi
-p="$dir/${TMUX_PANE#%}"
 stty -icanon -echo -isig min 0 time 2
-shown=
-drawn=
-ctrl_c="$(printf '\003')"
-while :; do
-  if [ -s "$p.question" ]; then
-    python3 -I -c "$QUESTION_PY" "$p"
-    box
-    continue
-  fi
-  if [ -z "$shown" ]; then
-    draft="$(cat "$p.draft" 2>/dev/null)"
-    busy=; [ -e "$p.busy" ] && busy=1
-    if [ "$draft|$busy" != "$drawn" ]; then box; drawn="$draft|$busy"; fi
-  fi
-  if [ -z "$shown" ] && [ -s "$p.dialog" ]; then
-    printf '\033[2J\033[H'
-    printf '─────────────────────────────\n'
-    printf ' Bash command\n\n'
-    printf ' %s\n\n' "$(cat "$p.dialog")"
-    printf ' Do you want to proceed?\n'
-    printf ' ❯ 1. Yes\n'
-    printf '   2. Yes, and don’t ask again for: python3 *\n'
-    printf '   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n'
-    printf '   4. No\n\n'
-    printf ' Esc to cancel · Tab to amend\n'
-    shown=1
-  fi
-  k=$(dd bs=1 count=1 2>/dev/null)
-  [ -n "$k" ] || continue
-  printf '%s\n' "$k" >> "$p.keys"
-  case "$k" in
-    [1-9]) if [ -n "$shown" ]; then rm -f "$p.dialog"; shown=; drawn=; fi ;;
-    "$ctrl_c") [ -z "$shown" ] && rm -f "$p.draft" ;;
-  esac
-done
+exec python3 -I -c "$BOX_PY" "$dir/${TMUX_PANE#%}" "$QUESTION_PY"

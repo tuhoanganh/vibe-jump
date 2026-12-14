@@ -228,6 +228,9 @@ enum TopicOp: Equatable, Sendable {
                                               "parse_mode": "HTML"])]
         case .ask(let op):
             return op.calls(chatId: chatId)
+        case .notice(_, _, let replyTo, .delivered, _):
+            return [.json("setMessageReaction", ["chat_id": chatId, "message_id": replyTo,
+                                                 "reaction": [["type": "emoji", "emoji": PromptReply.delivered.text]]])]
         case .notice(_, let threadId, let replyTo, let reply, _):
             var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": reply.text,
                                          "reply_parameters": ["message_id": replyTo, "allow_sending_without_reply": true]]
@@ -615,7 +618,7 @@ final class TelegramBridge {
          isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
-         delivery: @escaping @MainActor (SessionKey, [String]) -> PromptOutcome = { _, _ in .ready },
+         delivery: @escaping @MainActor (SessionKey, [String]) -> PromptOutcome = { _, _ in .failed },
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -693,6 +696,13 @@ final class TelegramBridge {
         step(key) { $0.setState(state, now: now) + $0.receive(id: messageId, text: text, now: now) }
     }
 
+    /// Sends a held prompt again once its retry time has passed.
+    func tickPrompts() {
+        guard running, isEnabled() else { return }
+        let now = clock().timeIntervalSince1970
+        for key in promptKeys { step(key) { $0.tick(now: now) } }
+    }
+
     /// A queue hears every change, so a turn that goes working then done between two prompts still counts as a move.
     private func refreshPrompts() {
         guard running, isEnabled() else { return }
@@ -725,7 +735,8 @@ final class TelegramBridge {
     }
 
     /// Runs a queue's actions in order. A dispatch records the echo before delivery, since the prompt's hook can
-    /// arrive before delivery returns, and its outcome's actions run after the ones already listed.
+    /// arrive before delivery returns, and its outcome's actions run after the ones already listed. The prompt's ref
+    /// is on disk before it is typed, so a crash mid-delivery reports it dropped and never types it again.
     private func perform(_ actions: [PromptAction], for key: SessionKey) {
         var work = actions
         var index = 0
@@ -735,10 +746,15 @@ final class TelegramBridge {
                 notice(key, replyTo: id, reply)
             case .dispatch(let id, let lines):
                 echoes.remember(lines.joined(separator: "\n"), for: key, at: clock())
-                let outcome = delivery(key, lines)
+                if promptRefs() != savedPromptRefs { savePending() }
+                let gate = gateState(key)
+                let free = GateDecision.decide(gate) == .deliver
+                let outcome: PromptOutcome = free ? delivery(key, lines) : (gate.ask ? .heldDialog : .heldBusy)
                 log("tg prompt deliver \(sid8(key)) message=\(id) lines=\(lines.count) \(outcome.rawValue)")
                 if var queue = prompts[key] {
-                    work += queue.settle(id: id, outcome: outcome, now: clock().timeIntervalSince1970)
+                    let now = clock().timeIntervalSince1970
+                    if !free { work += queue.setState(gate, now: now) }
+                    work += queue.settle(id: id, outcome: outcome, now: now)
                     prompts[key] = queue
                 }
             }
@@ -1064,7 +1080,6 @@ final class TelegramBridge {
     func tick() {
         guard running, isEnabled() else { return }
         let now = clock()
-        for key in promptKeys { step(key) { $0.tick(now: now.timeIntervalSince1970) } }
         var changed = false
         for key in lists.keys {
             guard var states = lists[key], !states.isEmpty else { continue }
@@ -1376,6 +1391,8 @@ final class TelegramBridge {
             return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"
         case .postList, .editList, .ask:
             return nil
+        case .notice(_, let threadId, let replyTo, .delivered, _):
+            return "tg prompt react \(id) thread=\(threadId) message=\(replyTo)"
         case .notice(_, let threadId, let replyTo, let reply, _):
             return "tg prompt reply \(id) thread=\(threadId) message=\(replyTo) \(reply.rawValue)"
         }
@@ -1395,6 +1412,7 @@ final class TelegramRuntime {
     private let supportDir: URL
     private let tokenOverride: String?
     private let notifier: BridgeNotifying
+    private let iterm: ITermScripting
     private let log: @Sendable (String) -> Void
 
     let threads = TopicThreads()
@@ -1402,6 +1420,7 @@ final class TelegramRuntime {
     private var bridge: TelegramBridge?
     private var poller: TelegramPoller?
     private var tickTimer: Timer?
+    private var promptTimer: Timer?
     private var changeSink: AnyCancellable?
     private var usageSink: AnyCancellable?
     private var settingsSink: AnyCancellable?
@@ -1410,12 +1429,14 @@ final class TelegramRuntime {
 
     init(settings: TelegramSettings, store: SessionStore, supportDir: URL, tokenOverride: String? = nil,
          notifier: BridgeNotifying = EngineBridgeNotifier(engine: .resolve()),
+         iterm: ITermScripting? = nil,
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.settings = settings
         self.store = store
         self.supportDir = supportDir
         self.tokenOverride = tokenOverride
         self.notifier = notifier
+        self.iterm = iterm ?? ITermUnavailable()
         self.log = log
         settings.storePins(in: supportDir)
     }
@@ -1425,10 +1446,15 @@ final class TelegramRuntime {
     func start(polling: Bool = true) {
         guard bridge == nil else { return }
         let transport = QueueTopicTransport(bot: { [weak self] in await self?.bot() })
+        let typing = MacPromptDelivery(script: iterm, log: log)
         let bridge = TelegramBridge(
             store: store, supportDir: supportDir, threads: threads, forceReplies: forceReplies,
             isEnabled: { [weak self] in self?.readiness == .ready },
-            transport: transport, log: log)
+            transport: transport,
+            delivery: { [store] key, lines in
+                typing.deliver(place: store.live.records[key]?.place, lines: lines, sid8: String(key.sessionId.prefix(8)))
+            },
+            log: log)
         self.bridge = bridge
         bridge.start()
         readinessChanged()
@@ -1436,6 +1462,10 @@ final class TelegramRuntime {
         tickTimer = Timer.scheduledTimer(withTimeInterval: AgentListTick.interval, repeats: true) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.bridge?.tick() }
+        }
+        // A held prompt retries PromptQueue.retry after its hold; with no prompt waiting this is a dictionary read.
+        promptTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bridge?.tickPrompts() }
         }
         // objectWillChange fires before the new value is stored, so read readiness on the next turn.
         settingsSink = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -1492,6 +1522,8 @@ final class TelegramRuntime {
         settingsSink = nil
         tickTimer?.invalidate()
         tickTimer = nil
+        promptTimer?.invalidate()
+        promptTimer = nil
         poller?.stop()
         poller = nil
     }

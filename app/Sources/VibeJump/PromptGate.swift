@@ -31,12 +31,15 @@ enum PromptVerdict: Equatable, Sendable {
     case blank
 
     /// A first `/` or `!` runs a Claude command or a shell line, and a control character would be typed as a key.
+    /// A last line ending in `\` gets a space, because `\` then Enter makes a new line in Claude's box, not a submit.
     static func of(_ text: String) -> PromptVerdict {
         let scalars = text.unicodeScalars
         guard let first = scalars.first(where: { $0 != " " && $0 != "\n" }) else { return .blank }
         if first == "/" || first == "!" { return .command }
         if scalars.contains(where: { $0 != "\n" && $0.properties.generalCategory == .control }) { return .control }
-        return .prompt(lines: text.components(separatedBy: "\n"))
+        var lines = text.components(separatedBy: "\n")
+        if let last = lines.last, last.hasSuffix("\\") { lines[lines.count - 1] = last + " " }
+        return .prompt(lines: lines)
     }
 
     var word: String {
@@ -78,9 +81,12 @@ enum PromptReply: String, CaseIterable, Sendable {
     case heldCleared = "held_cleared"
     case heldBusy = "held_busy"
     case heldUnknown = "held_unknown"
+    case heldQuiet = "held_quiet"
+    case heldNormal = "held_normal"
     case failed
-    case notYet = "not_yet"
     case dropped
+    /// Not a message: the bridge marks the owner's prompt with this reaction once it is typed.
+    case delivered
 
     var text: String {
         switch self {
@@ -94,9 +100,11 @@ enum PromptReply: String, CaseIterable, Sendable {
         case .heldCleared: "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next."
         case .heldBusy: "Claude is still working, so your prompt waits."
         case .heldUnknown: "VibeJump can't read Claude's input box, so your prompt waits."
+        case .heldQuiet: "A key was just sent to Claude's terminal, so your prompt waits a few seconds."
+        case .heldNormal: "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode."
         case .failed: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
-        case .notYet: "Not yet"
         case .dropped: "Dropped: VibeJump restarted. Send it again."
+        case .delivered: "👍"
         }
     }
 
@@ -104,14 +112,17 @@ enum PromptReply: String, CaseIterable, Sendable {
     var silent: Bool { self != .failed && self != .dropped }
 }
 
-/// What a delivery reports. `ready` is S4.1's: the gate let the prompt through, but nothing types it yet.
+/// What a delivery reports. A held outcome typed nothing and retries; `heldQuiet` is answer.py's quiet window after
+/// a key, which only the VM has.
 enum PromptOutcome: String, CaseIterable, Sendable {
-    case delivered, ready, failed
+    case delivered, failed
     case heldDialog = "held_dialog"
     case heldDraft = "held_draft"
     case heldCleared = "held_cleared"
     case heldBusy = "held_busy"
     case heldUnknown = "held_unknown"
+    case heldQuiet = "held_quiet"
+    case heldNormal = "held_normal"
 
     var held: PromptReply? {
         switch self {
@@ -120,7 +131,21 @@ enum PromptOutcome: String, CaseIterable, Sendable {
         case .heldCleared: .heldCleared
         case .heldBusy: .heldBusy
         case .heldUnknown: .heldUnknown
-        case .delivered, .ready, .failed: nil
+        case .heldQuiet: .heldQuiet
+        case .heldNormal: .heldNormal
+        case .delivered, .failed: nil
+        }
+    }
+
+    /// The outcome of finding the box in this state at delivery, for every state but empty.
+    init?(holding box: BoxKind) {
+        switch box {
+        case .empty: return nil
+        case .draft: self = .heldDraft
+        case .dialog: self = .heldDialog
+        case .busy: self = .heldBusy
+        case .unknown: self = .heldUnknown
+        case .normal: self = .heldNormal
         }
     }
 }
@@ -196,13 +221,11 @@ struct PromptQueue: Sendable {
         case .delivered:
             waitMove = true
             told.remove(id)
-        case .ready:
-            told.remove(id)
-            out = [.reply(id, .notYet)]
+            out = [.reply(id, .delivered)]
         case .failed:
             told.remove(id)
             out = [.reply(id, .failed)]
-        case .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldUnknown:
+        case .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldUnknown, .heldQuiet, .heldNormal:
             switch GateDecision.decide(state) {
             case .ended:
                 told.remove(id)
@@ -235,24 +258,34 @@ struct PromptQueue: Sendable {
 
 enum BoxKind: String, Sendable {
     case empty, draft, dialog, busy, unknown
+    /// Vim mode with the box out of insert mode, where typed letters run vim commands.
+    case normal
 }
 
-/// Reads Claude's input box from a plain screen, the only form iTerm2's `contents` gives: no SGR and no cursor,
-/// so a dim placeholder and typed text look the same and a non-blank box is never called empty.
+/// Reads Claude's input box from a plain screen, the only form iTerm2's `contents` gives: no SGR and no cursor.
+/// Claude's startup placeholder is the one box text taken as empty; any other text is a draft.
 enum PromptBox {
-    static func classifyPlain(_ screen: String) -> BoxKind {
+    static func classifyPlain(_ screen: String, vim: Bool = false) -> BoxKind {
         let lines = screen.components(separatedBy: "\n")
         let marker = lines.indices.last { index in
             index > 0 && isMarker(lines[index]) && isRule(lines[index - 1])
         }
         if let marker, let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) {
-            let footer = lines[(bottom + 1)...].first { !$0.allSatisfy(\.isWhitespace) } ?? ""
-            if footer.contains("esc to interrupt") { return .busy }
-            if footer.lowercased().contains("again to exit") { return .unknown }
-            let text = [String(lines[marker].dropFirst(2))] + lines[(marker + 1)..<bottom]
-            return text.allSatisfy { $0.allSatisfy(\.isWhitespace) } ? .empty : .unknown
+            let footer = lines[(bottom + 1)...].filter { !$0.allSatisfy(\.isWhitespace) }
+            if footer.first?.contains("esc to interrupt") == true { return .busy }
+            if footer.first?.lowercased().contains("again to exit") == true { return .unknown }
+            if vim && !footer.contains(where: { $0.contains("-- INSERT --") }) { return .normal }
+            let first = String(lines[marker].dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            let rest = lines[(marker + 1)..<bottom]
+            guard rest.allSatisfy({ $0.allSatisfy(\.isWhitespace) }) else { return .draft }
+            return first.isEmpty || isPlaceholder(first) ? .empty : .draft
         }
         return lines.contains(where: isPointer) ? .dialog : .unknown
+    }
+
+    /// Claude Code's startup hint, `Try "<example>"`, measured on 2.1.337 and 2.1.346 (fixtures/claude-2.1.346-mac).
+    private static func isPlaceholder(_ text: String) -> Bool {
+        text.range(of: #"^Try "[^"]+"$"#, options: .regularExpression) != nil
     }
 
     /// A dialog's option pointer, `❯ 1.`, with any spacing around the arrow.

@@ -7,16 +7,20 @@ and a Mac answer to one dialog never both send keys. A press runs with the scree
 only that dialog. The request text and a question's answers go on stdin, never in an argument vector, and no
 output text reaches the log.
 
-A prompt check takes the same pane lock, reads the screen and the cursor, and reports whether the input box is
-free. A draft is cleared with C-c, never Escape (which leaves the draft and interrupts a turn), and only when it is
-the same in two reads 1 s apart, at most once per pane per 10 s.
+A prompt takes the same pane lock, reads the screen and the cursor, and is typed only into an input box that reads
+empty, still under the lock: each line goes through a named tmux buffer loaded from stdin and pasted without -p,
+a backslash then Enter joins the lines, and one Enter submits (S0.4b). A draft is cleared with C-c, never Escape (which
+leaves the draft and interrupts a turn), and only when it is the same in two reads 1 s apart, at most once per pane
+per 10 s; the prompt then goes on the next check.
 """
 from __future__ import annotations
 
+import enum
 import fcntl
 import json
 import os
 import queue
+import secrets
 import subprocess
 import sys
 import time
@@ -41,20 +45,26 @@ QUIET_S = 2.0
 DRAFT_GAP_S = 1.0
 CLEAR_EVERY_S = 10.0
 TMUX_TIMEOUT_S = 5
-_HELD = {BoxKind.EMPTY: Outcome.READY, BoxKind.DRAFT: Outcome.HELD_DRAFT, BoxKind.DIALOG: Outcome.HELD_DIALOG,
-         BoxKind.BUSY: Outcome.HELD_BUSY, BoxKind.UNKNOWN: Outcome.HELD_UNKNOWN}
+SETTINGS = Path.home() / ".claude" / "settings.json"
+_HELD = {BoxKind.DRAFT: Outcome.HELD_DRAFT, BoxKind.DIALOG: Outcome.HELD_DIALOG, BoxKind.BUSY: Outcome.HELD_BUSY,
+         BoxKind.UNKNOWN: Outcome.HELD_UNKNOWN, BoxKind.NORMAL: Outcome.HELD_NORMAL}
 
 
-def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | None:
-    """The lock answer.py takes for this pane, or None while an answer holds it or keyed the pane within QUIET_S.
-    The file holds the time of the pane's last key."""
+class Locked(enum.Enum):
+    """Why the pane lock was not taken: another answer holds it, or a key went in less than QUIET_S ago."""
+    HELD = "held"
+    QUIET = "quiet"
+
+
+def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | Locked:
+    """The lock answer.py takes for this pane. The file holds the time of the pane's last key."""
     locks.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(locks / f"pane-{pane.value[1:]}.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
-        return None
+        return Locked.HELD
     try:
         last = float(os.pread(fd, 32, 0))
     except ValueError:
@@ -62,8 +72,20 @@ def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | None:
     # The stamp is rounded to the millisecond, so a read right after it can come out a hair negative.
     if -1.0 <= time.time() - last < QUIET_S:
         os.close(fd)
-        return None
+        return Locked.QUIET
     return fd
+
+
+def vim_mode(path: Path = SETTINGS) -> bool:
+    """Whether Claude's editorMode is vim. A settings file that exists but can't be read counts as vim, which only
+    holds prompts."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return isinstance(settings, dict) and settings.get("editorMode") == "vim"
 
 
 def _stamp(fd: int) -> None:
@@ -99,7 +121,7 @@ def parse_probe(stdout: str) -> tuple[bool | None, str | None]:
 
 class Hands:
     def __init__(self, jobs: "queue.Queue", inbox: "queue.Queue", path: Path = ANSWER_PY, log=None,
-                 locks: Path = LOCKS, sleep=time.sleep, clock=time.monotonic) -> None:
+                 locks: Path = LOCKS, sleep=time.sleep, clock=time.monotonic, settings: Path = SETTINGS) -> None:
         self._jobs = jobs
         self._inbox = inbox
         self._path = path
@@ -107,6 +129,7 @@ class Hands:
         self._locks = locks
         self._sleep = sleep
         self._clock = clock
+        self._settings = settings
         self._cleared: dict[str, float] = {}
 
     def run(self) -> None:
@@ -114,7 +137,7 @@ class Hands:
             self._inbox.put(self.do(self._jobs.get()))
 
     def do(self, job: AnswerJob | QuestionJob | ProbeJob | PromptJob) -> AnswerDone | ProbeDone | PromptDone:
-        """Every job gets its result, so no ask waits on a press forever and no prompt waits on a check."""
+        """Every job gets its result, so no ask waits on a press forever and no prompt waits on a delivery."""
         try:
             if isinstance(job, AnswerJob):
                 return AnswerDone(job, self.answer(job))
@@ -125,15 +148,19 @@ class Hands:
             return ProbeDone(job, *self.probe(job))
         except Exception:
             self._event("hands failed")
+            # The prompt may already be typed, and a retry would type it twice.
             if isinstance(job, PromptJob):
-                return PromptDone(job, Outcome.HELD_UNKNOWN)
+                return PromptDone(job, Outcome.FAILED)
             return ProbeDone(job, None) if isinstance(job, ProbeJob) else AnswerDone(job, AnswerUnknown())
 
     def prompt(self, job: PromptJob) -> Outcome:
-        """READY when the box is free. A lock another answer holds means a dialog is being answered."""
+        """Types the prompt when the box reads empty under the pane lock. A lock another answer holds means a
+        dialog is being answered."""
         fd = pane_lock(job.pane, self._locks)
-        if fd is None:
+        if fd is Locked.HELD:
             return Outcome.HELD_DIALOG
+        if fd is Locked.QUIET:
+            return Outcome.HELD_QUIET
         try:
             box = self._box(job.pane)
             if box.kind is BoxKind.DRAFT:
@@ -148,9 +175,46 @@ class Hands:
                     self._event("hands prompt cleared")
                     return Outcome.HELD_CLEARED
                 box = again
-            return _HELD[box.kind]
+            if box.kind is not BoxKind.EMPTY:
+                return _HELD[box.kind]
+            typed = self._type(job.pane, job.lines)
+            _stamp(fd)
+            return Outcome.DELIVERED if typed else Outcome.FAILED
         finally:
             os.close(fd)
+
+    def _type(self, pane: PaneId, lines: tuple[str, ...]) -> bool:
+        """S0.4b: each line through its own buffer, a backslash then Enter between lines, one Enter at the end. A
+        failure after the first key clears what went in with C-c, since the box was empty before."""
+        reached = False
+        for index, line in enumerate(lines):
+            if line:
+                if not self._paste(pane, line):
+                    break
+                reached = True
+            if index == len(lines) - 1:
+                if self._tmux("send-keys", "-t", pane.value, "Enter") is not None:
+                    return True
+                break
+            if self._tmux("send-keys", "-t", pane.value, "-l", "\\") is None:
+                break
+            reached = True
+            if self._tmux("send-keys", "-t", pane.value, "Enter") is None:
+                break
+        if reached:
+            self._tmux("send-keys", "-t", pane.value, "C-c")
+        self._event("hands prompt failed")
+        return False
+
+    def _paste(self, pane: PaneId, line: str) -> bool:
+        """The line reaches tmux on stdin and lives in a buffer only this paste uses, which -d deletes."""
+        name = f"vj-prompt-{os.getpid()}-{secrets.token_hex(4)}"
+        if self._tmux("load-buffer", "-b", name, "-", stdin=line) is None:
+            return False
+        if self._tmux("paste-buffer", "-d", "-b", name, "-t", pane.value) is None:
+            self._tmux("delete-buffer", "-b", name)
+            return False
+        return True
 
     def _box(self, pane: PaneId) -> Box:
         """One tmux call reads the cursor and the screen together, so the two cannot come from different draws."""
@@ -161,12 +225,12 @@ class Hands:
             x, y = (int(part) for part in head.split())
         except ValueError:
             return Box(BoxKind.UNKNOWN)
-        return classify_box(screen, x, y)
+        return classify_box(screen, x, y, vim=vim_mode(self._settings))
 
-    def _tmux(self, *args: str) -> str | None:
+    def _tmux(self, *args: str, stdin: str | None = None) -> str | None:
         try:
-            done = subprocess.run(["tmux", *args], capture_output=True, encoding="utf-8", errors="replace",
-                                  timeout=TMUX_TIMEOUT_S)
+            done = subprocess.run(["tmux", *args], input=stdin, capture_output=True, encoding="utf-8",
+                                  errors="replace", timeout=TMUX_TIMEOUT_S)
         except (OSError, subprocess.SubprocessError):
             return None
         return done.stdout if done.returncode == 0 else None

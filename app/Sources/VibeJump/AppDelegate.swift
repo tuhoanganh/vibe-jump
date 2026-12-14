@@ -442,7 +442,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func startTelegram() {
-        let runtime = TelegramRuntime(settings: telegramSettings, store: store, supportDir: supportDir)
+        let runtime = TelegramRuntime(settings: telegramSettings, store: store, supportDir: supportDir,
+                                      iterm: ITermAppleScript())
         telegramRuntime = runtime
         runtime.start()
     }

@@ -15,6 +15,9 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
 @MainActor private final class Deliveries {
     var next: PromptOutcome = .delivered
     var lines: [[String]] = []
+    /// telegram-pending.json as it stood at each delivery.
+    var pendingAtDelivery: [String] = []
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 /// A store and bridge wired as TelegramRuntime wires them, with one session's topic settled in thread 55.
@@ -33,11 +36,17 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
         self.dir = dir
         let log = self.log
         let deliveries = self.deliveries
+        let pending = dir.appendingPathComponent(PendingPersistence.fileName)
+        let clock: @Sendable () -> Date = { MainActor.assumeIsolated { deliveries.now } }
         bridge = delivering
-            ? TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder,
-                             delivery: { _, lines in deliveries.lines.append(lines); return deliveries.next },
+            ? TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder, clock: clock,
+                             delivery: { _, lines in
+                                 deliveries.lines.append(lines)
+                                 deliveries.pendingAtDelivery.append((try? String(contentsOf: pending, encoding: .utf8)) ?? "")
+                                 return deliveries.next
+                             },
                              log: { log.append($0) })
-            : TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder,
+            : TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder, clock: clock,
                              log: { log.append($0) })
         bridge.start()
         sink = store.changeFeed.sink { [bridge] change in MainActor.assumeIsolated { bridge.handle(change) } }
@@ -67,6 +76,35 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
     }
 }
 
+/// Stands in for iTerm2: answers one screen and records every read and write, so no test addresses a real tab.
+@MainActor private final class FakeITerm: ITermScripting {
+    struct Typed: Equatable {
+        let session: String
+        let expected: String
+        let text: String
+    }
+
+    private let answer: ITermScreen
+    private let typing: ITermTyping
+    private(set) var reads: [String] = []
+    private(set) var typed: [Typed] = []
+
+    init(screen: ITermScreen, typing: ITermTyping) {
+        answer = screen
+        self.typing = typing
+    }
+
+    func screen(session: String) -> ITermScreen {
+        reads.append(session)
+        return answer
+    }
+
+    func type(session: String, expected: String, text: String) -> ITermTyping {
+        typed.append(Typed(session: session, expected: expected, text: text))
+        return typing
+    }
+}
+
 /// A golden queue step. Python replays the same steps against prompts.py and compares the actions and refs.
 private enum PromptStep {
     case state(TimeInterval, PromptPhase, ask: Bool = false, open: Bool = true, terminal: Bool = true)
@@ -86,6 +124,8 @@ extension SelfTest {
         ("two\nlines", .prompt(lines: ["two", "lines"])),
         ("line\n/mid\n!mid", .prompt(lines: ["line", "/mid", "!mid"])),
         ("trailing\n", .prompt(lines: ["trailing", ""])),
+        ("ends in a backslash\\", .prompt(lines: ["ends in a backslash\\ "])),
+        ("mid\\\nlast\\", .prompt(lines: ["mid\\", "last\\ "])),
         ("quote \"x\" and $(date)", .prompt(lines: ["quote \"x\" and $(date)"])),
         ("émoji 👨‍👩‍👧", .prompt(lines: ["émoji 👨‍👩‍👧"])),
         ("\u{a0}/x", .prompt(lines: ["\u{a0}/x"])),
@@ -162,18 +202,33 @@ extension SelfTest {
             .prompt(1, 607, "   "),
             .prompt(1, 608, "\n"),
             .prompt(1, 609, "\u{a0}/x"),
-            .settle(1, 609, .ready),
+            .settle(1, 609, .delivered),
         ]),
-        PromptScenario(name: "ready-not-yet", steps: [
+        PromptScenario(name: "delivered-marks", steps: [
             .state(0, .working),
             .prompt(1, 701, "first"),
             .prompt(1, 702, "second"),
             .state(2, .done),
-            .settle(2, 701, .ready),
-            .settle(2, 702, .ready),
-            .state(3, .starting),
-            .prompt(4, 703, "a fresh session"),
-            .settle(4, 703, .ready),
+            .settle(2, 701, .delivered),
+            .state(3, .working),
+            .state(4, .done),
+            .settle(4, 702, .failed),
+            .state(5, .starting),
+            .prompt(6, 703, "a fresh session"),
+            .settle(6, 703, .delivered),
+        ]),
+        PromptScenario(name: "held-quiet", steps: [
+            .state(0, .done),
+            .prompt(0, 1001, "right after an answer"),
+            .settle(0, 1001, .heldQuiet),
+            .tick(10),
+            .settle(10, 1001, .heldNormal),
+            .tick(20),
+            .settle(20, 1001, .delivered),
+            .state(21, .working),
+            .state(22, .done),
+            .prompt(22, 1002, "vim normal mode"),
+            .settle(22, 1002, .heldNormal),
         ]),
         PromptScenario(name: "held-told-once", steps: [
             .state(0, .done),
@@ -296,10 +351,110 @@ extension SelfTest {
         checkPromptDecisions()
         checkPromptScenarios()
         checkPromptBoxFixtures(samplesDir: samplesDir)
+        checkMacBoxFixtures(samplesDir: samplesDir)
+        checkMacDelivery(samplesDir: samplesDir)
         checkPendingKinds()
         await checkPromptBridge()
         await checkPromptBridgeRestart()
+        checkPromptRetryTick()
         checkPromptArchive()
+    }
+
+    private static func macFixture(_ samplesDir: URL, _ name: String) -> String {
+        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-mac")
+        return (try? String(contentsOf: dir.appendingPathComponent("\(name).txt"), encoding: .utf8)) ?? ""
+    }
+
+    private static func checkMacBoxFixtures(samplesDir: URL) {
+        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-mac")
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
+              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let screens = manifest["screens"] as? [String: [String: String]] else {
+            check("mac box: the fixture manifest reads", false, dir.path)
+            return
+        }
+        for name in screens.keys.sorted() {
+            let screen = macFixture(samplesDir, name)
+            for (mode, vim) in [("vim", true), ("plain", false)] {
+                let got = PromptBox.classifyPlain(screen, vim: vim).rawValue
+                check("mac box: \(name) reads as \(screens[name]?[mode] ?? "?") with \(mode) settings",
+                      !screen.isEmpty && got == screens[name]?[mode], got)
+            }
+        }
+        check("mac box: every measured screen was read", screens.count == 5, "\(screens.count)")
+    }
+
+    private static func checkMacDelivery(samplesDir: URL) {
+        let empty = macFixture(samplesDir, "after-turn")
+        let start = macFixture(samplesDir, "start-placeholder")
+        let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
+        func run(_ screen: ITermScreen, typing: ITermTyping = .sent, place: SessionPlace? = place, vim: Bool = true,
+                 lines: [String] = ["PROMPT-SENTINEL line one", "line two"]) -> (PromptOutcome, FakeITerm, [String]) {
+            let fake = FakeITerm(screen: screen, typing: typing)
+            var logged: [String] = []
+            let outcome = MacPromptDelivery(script: fake, vim: { vim }, log: { logged.append($0) })
+                .deliver(place: place, lines: lines, sid8: "b6f2544e")
+            return (outcome, fake, logged)
+        }
+
+        let (typed, fake, typedLog) = run(.text(empty))
+        check("mac delivery: an empty box gets the prompt once, as one write with its lines joined",
+              typed == .delivered && fake.typed.count == 1 && fake.typed.first?.text == "PROMPT-SENTINEL line one\nline two",
+              "\(typed) \(fake.typed)")
+        check("mac delivery: it addresses the session's iTerm2 unique ID and the screen it checked",
+              fake.reads == ["637FAEA7-70E8-4C79-B9BD-68BFD7719091"] && fake.typed.first?.session == fake.reads.first
+                  && fake.typed.first?.expected == empty)
+        check("mac delivery: no prompt text reaches the log", !typedLog.contains { $0.contains("SENTINEL") })
+        check("mac delivery: Claude's startup placeholder counts as an empty box", run(.text(start)).0 == .delivered)
+
+        let held: [(String, String, PromptOutcome, Bool)] = [
+            ("a draft", macFixture(samplesDir, "draft-multi"), .heldDraft, true),
+            ("vim normal mode", macFixture(samplesDir, "normal-mode"), .heldNormal, true),
+            ("a permission dialog", boxFixture(samplesDir, "dialog-permission"), .heldDialog, false),
+            ("a busy footer", boxFixture(samplesDir, "busy-mid"), .heldBusy, false),
+            ("an armed exit", boxFixture(samplesDir, "armed-after-clear"), .heldUnknown, false),
+        ]
+        for (what, screen, want, vim) in held {
+            let (outcome, fake, _) = run(.text(screen), vim: vim)
+            check("mac delivery: \(what) holds the prompt and types nothing",
+                  !screen.isEmpty && outcome == want && fake.typed.isEmpty, "\(outcome)")
+        }
+        check("mac delivery: with vim off, a box with no INSERT word is not normal mode",
+              run(.text(macFixture(samplesDir, "normal-mode")), vim: false).0 == .delivered)
+
+        let changed = run(.text(empty), typing: .changed)
+        check("mac delivery: a screen that changed before the write holds the prompt", changed.0 == .heldBusy)
+        let denied = run(.failed(-1743))
+        check("mac delivery: a refused Apple event fails, types nothing, and logs only its number",
+              denied.0 == .failed && denied.1.typed.isEmpty && denied.2 == ["tg prompt iterm b6f2544e read-failed code=-1743"],
+              "\(denied.2)")
+        check("mac delivery: a closed tab fails", run(.gone).0 == .failed)
+        check("mac delivery: a failed write fails", run(.text(empty), typing: .failed(-1712)).0 == .failed)
+        for (what, other) in [("no place", nil), ("a tmux pane", SessionPlace.pane(host: "vm", pane: "%1")),
+                              ("an iTerm2 value that is not a UUID", SessionPlace.iterm("w0t0p0:S41-TAB"))] as [(String, SessionPlace?)] {
+            let (outcome, fake, _) = run(.text(empty), place: other)
+            check("mac delivery: \(what) fails without any Apple event",
+                  outcome == .failed && fake.reads.isEmpty && fake.typed.isEmpty, "\(outcome)")
+        }
+
+        let home = promptDir("vim")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        try? FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let missing = ClaudeSettings.vimMode(home: home.path)
+        try? Data(#"{"editorMode": "vim"}"#.utf8).write(to: settings)
+        let vim = ClaudeSettings.vimMode(home: home.path)
+        try? Data(#"{"editorMode": "normal"}"#.utf8).write(to: settings)
+        let plain = ClaudeSettings.vimMode(home: home.path)
+        try? Data("{not json".utf8).write(to: settings)
+        let broken = ClaudeSettings.vimMode(home: home.path)
+        check("mac delivery: vim mode comes from editorMode, and an unreadable settings file counts as vim",
+              !missing && vim && !plain && broken, "\(missing) \(vim) \(plain) \(broken)")
+    }
+
+    private static func boxFixture(_ samplesDir: URL, _ name: String) -> String {
+        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.345/box")
+        return (try? String(contentsOf: dir.appendingPathComponent("\(name).txt"), encoding: .utf8)) ?? ""
     }
 
     /// The topic's close is still in flight here, so this proves the gate follows the view, not the record.
@@ -354,7 +509,9 @@ extension SelfTest {
     private static func checkPromptScenarios() {
         let fifo = scenario("fifo")
         check("queue: FIFO sends one prompt per move into a deliverable state, in order",
-              dispatched(fifo) == [101, 102, 103] && replies(fifo) == ["102 queued", "103 queued"], "\(fifo)")
+              dispatched(fifo) == [101, 102, 103]
+                  && replies(fifo) == ["101 delivered", "102 queued", "103 queued", "102 delivered", "103 delivered"],
+              "\(fifo)")
         check("queue: done to done is not a move", fifo[8].isEmpty && fifo[6] == [.dispatch(102, lines: ["second"])])
         check("queue: a multi-line prompt keeps its lines", fifo[11] == [.dispatch(103, lines: ["third", "with two lines"])])
 
@@ -379,17 +536,25 @@ extension SelfTest {
         let refused = scenario("refused")
         check("queue: slash, shell, and control prompts are refused and blank ones ignored",
               replies(refused) == ["601 refused_command", "602 refused_command", "603 refused_command",
-                                   "604 refused_control", "605 refused_control", "606 refused_control", "609 not_yet"]
+                                   "604 refused_control", "605 refused_control", "606 refused_control", "609 delivered"]
                   && dispatched(refused) == [609], "\(refused)")
 
-        let ready = scenario("ready-not-yet")
-        check("queue: S4.1's ready replies Not yet and sends the next at once",
-              ready[4] == [.reply(701, .notYet), .dispatch(702, lines: ["second"])]
-                  && ready[5] == [.reply(702, .notYet)] && ready[7] == [.dispatch(703, lines: ["a fresh session"])],
-              "\(ready)")
+        let marks = scenario("delivered-marks")
+        check("queue: a typed prompt is marked delivered and the next waits for a move",
+              marks[4] == [.reply(701, .delivered)] && marks[5].isEmpty && marks[6] == [.dispatch(702, lines: ["second"])],
+              "\(marks)")
+        check("queue: a failed delivery is told and a fresh session takes the next prompt at once",
+              marks[7] == [.reply(702, .failed)] && marks[9] == [.dispatch(703, lines: ["a fresh session"])]
+                  && marks[10] == [.reply(703, .delivered)], "\(marks)")
+
+        let quiet = scenario("held-quiet")
+        check("queue: the quiet window after a key has its own reply, told once per prompt",
+              replies(quiet) == ["1001 held_quiet", "1001 delivered", "1002 held_normal"]
+                  && dispatched(quiet) == [1001, 1001, 1001, 1002], "\(quiet)")
 
         let told = scenario("held-told-once")
-        check("queue: a held prompt is told once", replies(told) == ["801 held_draft", "802 queued", "802 ended"]
+        check("queue: a held prompt is told once",
+              replies(told) == ["801 held_draft", "801 delivered", "802 queued", "802 ended"]
                   && dispatched(told) == [801, 801, 801, 802], "\(told)")
 
         let move = scenario("wait-move")
@@ -447,8 +612,25 @@ extension SelfTest {
         _ = rig.recorder.take()
 
         rig.bridge.prompt(thread: 55, messageId: 40, text: "PROMPT-SENTINEL one")
-        check("bridge: an idle session's prompt goes straight to delivery with no reply",
-              rig.deliveries.lines == [["PROMPT-SENTINEL one"]] && rig.notices().isEmpty, "\(rig.deliveries.lines)")
+        let marked = rig.recorder.take()
+        check("bridge: an idle session's prompt goes straight to delivery and is marked delivered",
+              rig.deliveries.lines == [["PROMPT-SENTINEL one"]]
+                  && marked.compactMap { if case .notice(_, _, let to, let reply, _) = $0 { "\(to) \(reply.rawValue)" } else { nil } }
+                  == ["40 delivered"], "\(rig.deliveries.lines) \(marked)")
+        if let op = marked.first {
+            let call = op.calls(chatId: -100).first
+            let fields = (try? JSONSerialization.jsonObject(with: call?.body ?? Data())) as? [String: Any] ?? [:]
+            let reaction = (fields["reaction"] as? [[String: Any]])?.first ?? [:]
+            check("bridge: delivery is a reaction on the owner's message, not a message",
+                  call?.method == "setMessageReaction" && fields["message_id"] as? Int == 40
+                      && reaction["type"] as? String == "emoji" && reaction["emoji"] as? String == PromptReply.delivered.text
+                      && fields["text"] == nil, "\(fields)")
+        }
+        check("bridge: the prompt's ref is on disk before it is typed",
+              rig.deliveries.pendingAtDelivery.first?.contains("\"messageId\":40") == true
+                  && rig.deliveries.pendingAtDelivery.first?.contains("queuedPrompt") == true,
+              rig.deliveries.pendingAtDelivery.first ?? "")
+        check("bridge: the typed prompt's ref leaves the file", !rig.pendingFile.contains("\"messageId\":40"), rig.pendingFile)
         rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL one"))
         check("bridge: the delivered prompt's echo is skipped", rig.echoes() == 0)
 
@@ -504,9 +686,30 @@ extension SelfTest {
 
         let fresh = PromptRig(dir: promptDir("default"), delivering: false)
         fresh.bridge.prompt(thread: 55, messageId: 50, text: "PROMPT-SENTINEL seven")
-        check("bridge: with no typing yet, a deliverable prompt gets Not yet",
-              fresh.notices().map(\.1) == [.notYet] && !fresh.pendingFile.contains("\"messageId\":50"), fresh.pendingFile)
+        check("bridge: a bridge with no terminal writer tells the owner the prompt failed",
+              fresh.notices().map(\.1) == [.failed] && !fresh.pendingFile.contains("\"messageId\":50"), fresh.pendingFile)
         try? FileManager.default.removeItem(at: fresh.dir)
+    }
+
+    /// The Mac retries a held prompt on its 1 s prompt tick, 10 s after the hold, as the VM does.
+    private static func checkPromptRetryTick() {
+        let dir = promptDir("tick")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = PromptRig(dir: dir)
+        rig.deliveries.next = .heldDraft
+        rig.bridge.prompt(thread: 55, messageId: 80, text: "PROMPT-SENTINEL held")
+        check("tick: a draft at delivery holds the prompt with one reply", rig.notices().map(\.1) == [.heldDraft])
+        rig.deliveries.next = .delivered
+        rig.deliveries.now += 9.5
+        rig.bridge.tickPrompts()
+        check("tick: nothing is typed before the 10 s retry", rig.deliveries.lines.count == 1)
+        rig.deliveries.now += 0.5
+        rig.bridge.tickPrompts()
+        check("tick: the prompt tick types it at 10 s and marks it",
+              rig.deliveries.lines.count == 2 && rig.notices().map(\.1) == [.delivered])
+        rig.deliveries.now += 30
+        rig.bridge.tick()
+        check("tick: the 60 s list tick no longer drives prompts", rig.deliveries.lines.count == 2)
     }
 
     private static func checkPromptBridgeRestart() async {

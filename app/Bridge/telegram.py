@@ -572,6 +572,9 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
         return tuple(calls)
     if isinstance(op, ReopenTopic):
         return (("reopenForumTopic", {"chat_id": chat_id, "message_thread_id": op.thread}),)
+    if isinstance(op, SendNote) and op.reaction:
+        return (("setMessageReaction", {"chat_id": chat_id, "message_id": op.reply_to,
+                                        "reaction": [{"type": "emoji", "emoji": op.html}]}),)
     if isinstance(op, SendNote):
         params = {"chat_id": chat_id, "text": op.html, "parse_mode": "HTML",
                   "disable_notification": op.silent}

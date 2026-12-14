@@ -26,7 +26,8 @@ class Verdict(enum.Enum):
 
 
 def verdict(text: str) -> tuple[Verdict, tuple[str, ...]]:
-    """A first `/` or `!` runs a Claude command or a shell, and a control character types as a key."""
+    """A first `/` or `!` runs a Claude command or a shell, and a control character types as a key. A last line
+    ending in `\\` gets a space, because `\\` then Enter makes a new line in Claude's box, not a submit."""
     head = next((ch for ch in text if ch not in " \n"), None)
     if head is None:
         return Verdict.BLANK, ()
@@ -34,7 +35,10 @@ def verdict(text: str) -> tuple[Verdict, tuple[str, ...]]:
         return Verdict.COMMAND, ()
     if any(ch != "\n" and unicodedata.category(ch) == "Cc" for ch in text):
         return Verdict.CONTROL, ()
-    return Verdict.PROMPT, tuple(text.split("\n"))
+    lines = text.split("\n")
+    if lines[-1].endswith("\\"):
+        lines[-1] += " "
+    return Verdict.PROMPT, tuple(lines)
 
 
 class Decision(enum.Enum):
@@ -73,9 +77,12 @@ class Reply(enum.Enum):
     HELD_CLEARED = "held_cleared"
     HELD_BUSY = "held_busy"
     HELD_UNKNOWN = "held_unknown"
+    HELD_QUIET = "held_quiet"
+    HELD_NORMAL = "held_normal"
     FAILED = "failed"
-    NOT_YET = "not_yet"
     DROPPED = "dropped"
+    # Not a message: the bridge marks the owner's prompt with this reaction once it is typed.
+    DELIVERED = "delivered"
 
     @property
     def text(self) -> str:
@@ -97,22 +104,26 @@ _REPLY_TEXT = {
     Reply.HELD_CLEARED: "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next.",
     Reply.HELD_BUSY: "Claude is still working, so your prompt waits.",
     Reply.HELD_UNKNOWN: "VibeJump can't read Claude's input box, so your prompt waits.",
+    Reply.HELD_QUIET: "A key was just sent to Claude's terminal, so your prompt waits a few seconds.",
+    Reply.HELD_NORMAL: "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode.",
     Reply.FAILED: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent.",
-    Reply.NOT_YET: "Not yet",
     Reply.DROPPED: "Dropped: VibeJump restarted. Send it again.",
+    Reply.DELIVERED: "👍",
 }
 
 
 class Outcome(enum.Enum):
-    """What a delivery reports. READY means the box was verified free and nothing typed it (S4.1)."""
+    """What a delivery reports. A held outcome typed nothing and retries; HELD_QUIET is answer.py's quiet window
+    after a key, which only the VM has."""
     DELIVERED = "delivered"
-    READY = "ready"
     FAILED = "failed"
     HELD_DIALOG = "held_dialog"
     HELD_DRAFT = "held_draft"
     HELD_CLEARED = "held_cleared"
     HELD_BUSY = "held_busy"
     HELD_UNKNOWN = "held_unknown"
+    HELD_QUIET = "held_quiet"
+    HELD_NORMAL = "held_normal"
 
     @property
     def held(self) -> bool:
@@ -207,9 +218,7 @@ class PromptQueue:
         if outcome is Outcome.DELIVERED:
             self.wait_move = True
             self.told.discard(message_id)
-        elif outcome is Outcome.READY:
-            self.told.discard(message_id)
-            out.append(Respond(message_id, Reply.NOT_YET))
+            out.append(Respond(message_id, Reply.DELIVERED))
         elif outcome is Outcome.FAILED:
             self.told.discard(message_id)
             out.append(Respond(message_id, Reply.FAILED))
@@ -236,6 +245,8 @@ class BoxKind(enum.Enum):
     DIALOG = "dialog"
     BUSY = "busy"
     UNKNOWN = "unknown"
+    # Vim mode with the box out of insert mode, where typed letters run vim commands.
+    NORMAL = "normal"
 
 
 @dataclass(frozen=True)
@@ -288,10 +299,11 @@ def _blank(cells: list[tuple[str, bool]]) -> bool:
     return all(ch.isspace() for ch, _ in cells)
 
 
-def classify_box(screen: str, cursor_x: int, cursor_y: int) -> Box:
+def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False) -> Box:
     """Empty only when the cursor sits right after the marker and every cell right of it is blank or dim:
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
-    cursor is a dialog when a numbered pointer shows, else unreadable."""
+    cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
+    `-- INSERT --` means normal mode."""
     rows = [_cells(line) for line in screen.split("\n")]
     plain = [_plain(cells) for cells in rows]
     if not 0 <= cursor_y < len(rows):
@@ -304,11 +316,13 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int) -> Box:
     bottom = next((i for i in range(top + 1, len(plain)) if _rule(plain[i])), None)
     if bottom is None or cursor_y >= bottom:
         return Box(BoxKind.UNKNOWN)
-    footer = next((line for line in plain[bottom + 1:] if line.strip()), "")
-    if "esc to interrupt" in footer:
+    footer = [line for line in plain[bottom + 1:] if line.strip()]
+    if footer and "esc to interrupt" in footer[0]:
         return Box(BoxKind.BUSY)
-    if "again to exit" in footer.lower():
+    if footer and "again to exit" in footer[0].lower():
         return Box(BoxKind.UNKNOWN)
+    if vim and not any("-- INSERT --" in line for line in footer):
+        return Box(BoxKind.NORMAL)
     first = rows[top][2:]
     rest = rows[top + 1:bottom]
     if cursor_y == top and cursor_x == 2 and all(ch.isspace() or dim for ch, dim in first) \

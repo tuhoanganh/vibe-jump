@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
          "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
-         "answerCallbackQuery", "deleteMessage", "setMyProfilePhoto"}
+         "answerCallbackQuery", "deleteMessage", "setMyProfilePhoto", "setMessageReaction"}
 MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
 
@@ -332,8 +332,11 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(result, dict):
                 entry["got"] = len(result.get("result") or [])
             entry["offset"] = params.get("offset")
-        if method in ("pinChatMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage") and "message_id" in params:
+        if method in ("pinChatMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage",
+                      "setMessageReaction") and "message_id" in params:
             entry["message_id"] = params["message_id"]
+        if method == "setMessageReaction":
+            entry["reaction"] = [r.get("emoji") for r in params.get("reaction") or [] if isinstance(r, dict)]
         markup = params.get("reply_markup")
         if isinstance(markup, dict):
             keys = [b for row in markup.get("inline_keyboard") or [] for b in row]

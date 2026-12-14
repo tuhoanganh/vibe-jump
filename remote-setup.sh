@@ -1,5 +1,5 @@
 #!/bin/sh
-VJ_VERSION=30
+VJ_VERSION=31
 # vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
@@ -1065,7 +1065,8 @@ def lock(pane):
         last = float(os.pread(fd, 32, 0))
     except ValueError:
         last = 0.0
-    if 0 <= time.time() - last < QUIET_S:
+    # The stamp is rounded to the millisecond, so a read right after it can come out a hair negative.
+    if -1.0 <= time.time() - last < QUIET_S:
         os.close(fd)
         return None
     return fd
