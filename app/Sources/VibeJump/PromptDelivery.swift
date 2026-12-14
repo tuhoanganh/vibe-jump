@@ -18,9 +18,10 @@ enum ITermTyping: Equatable, Sendable {
     case failed(Int)
 }
 
-/// The two Apple events Mac delivery needs. The prompt text is an event parameter, never script source.
+/// What Mac delivery asks of iTerm2. The prompt text is an Apple event parameter, never script source.
 @MainActor protocol ITermScripting {
     func screen(session: String) -> ITermScreen
+    func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure>
     /// Types `text` and then Enter, only while the session's screen still equals `expected`.
     func type(session: String, expected: String, text: String) -> ITermTyping
 }
@@ -28,12 +29,16 @@ enum ITermTyping: Equatable, Sendable {
 /// For a test instance and the self-test: no iTerm2 is ever addressed.
 struct ITermUnavailable: ITermScripting {
     func screen(session: String) -> ITermScreen { .failed(0) }
+    func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure> { .failure(.cookie(0)) }
     func type(session: String, expected: String, text: String) -> ITermTyping { .failed(0) }
 }
 
 /// Types a Telegram prompt into a Mac session's iTerm2 tab (S0.3): one `write text` with the lines joined by
-/// newlines, which arrives as one multi-line prompt, then Enter. It types only into a box that reads empty, and
-/// the AppleScript compares the screen again in the same handler right before it types.
+/// newlines, which arrives as one multi-line prompt, then Enter. It types only into a box that reads empty. The plain
+/// screen is read first, then the styled one, which alone tells Claude's faint suggestion from the owner's text; the
+/// AppleScript then compares the plain screen again in the same handler right before it types. What that compare
+/// can't see is a change of style alone, a Tab that accepts the suggestion, landing between the styled read and the
+/// write: one Apple event round trip.
 @MainActor struct MacPromptDelivery {
     let script: ITermScripting
     var vim: () -> Bool = { ClaudeSettings.vimMode() }
@@ -54,7 +59,14 @@ struct ITermUnavailable: ITermScripting {
             log("tg prompt iterm \(sid8) read-failed code=\(code)")
             return .failed
         }
-        if let held = PromptOutcome(holding: PromptBox.classifyPlain(screen, vim: vim())) { return held }
+        let box: BoxKind
+        switch script.styledScreen(session: session) {
+        case .success(let styled): box = PromptBox.classify(styled, vim: vim())
+        case .failure(let failure):
+            log("tg prompt iterm \(sid8) api=\(failure.word)")
+            box = PromptBox.classifyPlain(screen, vim: vim())
+        }
+        if let held = PromptOutcome(holding: box) { return held }
         switch script.type(session: session, expected: screen, text: lines.joined(separator: "\n")) {
         case .sent: return .delivered
         case .changed: return .heldBusy
@@ -81,8 +93,8 @@ enum ClaudeSettings {
     }
 }
 
-/// The real iTerm2 scripting, in process. One compiled script, two handlers; the session id, the expected screen,
-/// and the prompt reach them as Apple event parameters.
+/// The real iTerm2 scripting, in process. The session id, the expected screen, and the prompt reach the handlers as
+/// Apple event parameters. A cookie opens one API connection only (measured: a second got HTTP 401).
 @MainActor final class ITermAppleScript: ITermScripting {
     private static let source = """
     on vjscreen(sessionId)
@@ -125,6 +137,14 @@ enum ClaudeSettings {
       end tell
       return "gone"
     end vjtype
+
+    on vjcookie(appName)
+      tell application "iTerm2"
+        with timeout of 10 seconds
+          return request cookie and key for app named appName
+        end timeout
+      end tell
+    end vjcookie
     """
 
     private var compiled: NSAppleScript?
@@ -136,6 +156,17 @@ enum ClaudeSettings {
             return .text(reply.atIndex(2)?.stringValue ?? "")
         case .failure(let error):
             return .failed(error.code)
+        }
+    }
+
+    func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure> {
+        let socket = ITermAPISocket()
+        switch call("vjcookie", [socket.advisoryName]) {
+        case .success(let reply):
+            guard let cookie = reply.stringValue.flatMap(ITermCookie.init) else { return .failure(.cookie(0)) }
+            return socket.exchange(ITermBuffer.request(session: session), cookie: cookie).flatMap(ITermBuffer.screen)
+        case .failure(let error):
+            return .failure(.cookie(error.code))
         }
     }
 

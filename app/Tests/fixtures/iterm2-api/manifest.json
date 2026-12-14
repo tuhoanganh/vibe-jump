@@ -1,0 +1,18 @@
+{
+  "measured": "iTerm2 3.7.9 and Claude Code 2.1.346 on the Mac, 2026-12-15, in a new iTerm2 window made for the probe and closed after it, running claude --permission-mode default --settings {\"disableAllHooks\":true} in a mktemp dir. Each <name>.bin is the whole ServerOriginatedMessage iTerm2's API sent for one GetBufferRequest{session, screen_contents_only, include_styles}, read by ITermAPISocket. The owner's settings have editorMode vim, so the footer shows `-- INSERT --`.",
+  "notes": {
+    "suggestion": "After a focus-in (ESC[I) and a turn, Claude drew its next-prompt suggestion in the box: faint cells, cursor at x=2 on the marker row.",
+    "tab-accepted": "Tab on the suggestion: the same text, no longer faint, cursor at its end.",
+    "draft-wide": "num_code_points counts UTF-16 units: 👍 is 2 and the right half of a wide character is 0.",
+    "session-not-found": "A session id iTerm2 doesn't know: status 1, nothing else.",
+    "cookie": "A cookie from `request cookie and key` opened one connection; a second connection with it got HTTP 401."
+  },
+  "screens": {
+    "start-placeholder": {"box": "empty", "row": 56, "cursor": [2, 56]},
+    "draft": {"box": "draft", "row": 56, "cursor": [13, 56]},
+    "after-turn": {"box": "empty", "row": 56, "cursor": [2, 56]},
+    "suggestion": {"box": "empty", "row": 56, "cursor": [2, 56]},
+    "tab-accepted": {"box": "draft", "row": 56, "cursor": [39, 56]},
+    "draft-wide": {"box": "draft", "row": 56, "cursor": [14, 56]}
+  }
+}

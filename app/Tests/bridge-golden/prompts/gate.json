@@ -184,6 +184,7 @@
       "topic_open" : false
     }
   ],
+  "move_wait_s" : 15,
   "queues" : [
     {
       "name" : "fifo",
@@ -486,11 +487,7 @@
         {
           "do" : "settle",
           "expect" : [
-            [
-              "reply",
-              201,
-              "held_dialog"
-            ]
+
           ],
           "id" : 201,
           "now" : 4,
@@ -1757,7 +1754,7 @@
           "expect" : [
 
           ],
-          "now" : 30,
+          "now" : 15,
           "refs" : [
             902
           ]
@@ -1873,6 +1870,145 @@
           ],
           "id" : 903,
           "now" : 35,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "move-timeout",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1201,
+              [
+                "typed, and no hook follows"
+              ]
+            ]
+          ],
+          "id" : 1201,
+          "now" : 1,
+          "refs" : [
+            1201
+          ],
+          "text" : "typed, and no hook follows"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1201,
+              "delivered"
+            ]
+          ],
+          "id" : 1201,
+          "now" : 1,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1202,
+              "queued"
+            ]
+          ],
+          "id" : 1202,
+          "now" : 2,
+          "refs" : [
+            1202
+          ],
+          "text" : "next"
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 15,
+          "refs" : [
+            1202
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1202,
+              [
+                "next"
+              ]
+            ]
+          ],
+          "now" : 16,
+          "refs" : [
+            1202
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1202,
+          "now" : 16,
+          "outcome" : "held_quiet",
+          "refs" : [
+            1202
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1202,
+              [
+                "next"
+              ]
+            ]
+          ],
+          "now" : 26,
+          "refs" : [
+            1202
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1202,
+              "delivered"
+            ]
+          ],
+          "id" : 1202,
+          "now" : 26,
           "outcome" : "delivered",
           "refs" : [
 

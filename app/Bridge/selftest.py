@@ -19,7 +19,7 @@ Python side never writes them.
       {"case": "...", "steps": [{"kind": "call|start|stop|turn", ...}], "texts": [null, "..."]}
 
     bridge-golden/prompts/gate.json
-      {"case": "gate", "retry_s": 10, "replies": {"<key>": {"text": "...", "silent": true}},
+      {"case": "gate", "retry_s": 10, "move_wait_s": 15, "replies": {"<key>": {"text": "...", "silent": true}},
        "texts": [{"text": "...", "verdict": "...", "lines": [...]}], "decisions": [{"phase": "...", ...}],
        "queues": [{"name": "...", "steps": [{"do": "state|prompt|settle|tick", "expect": [...], "refs": [...]}]}]}
 
@@ -3255,6 +3255,10 @@ def _check_core_prompt_fifo(tmp: Path) -> None:
     third = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="step 22"),
                                  _hook("Stop", SID, pane="%1")])], 1006.0)
     _eq(_prompt_jobs(third), [(23, ("step 23",))])
+    _say(core, 24, "step 24", 1006.5)
+    _settle(core, third, prompts.Outcome.DELIVERED, 1007.0)
+    _eq(_prompt_jobs(core.handle([], 1007.0 + prompts.MOVE_WAIT_S - 0.1)), [])
+    _eq(_prompt_jobs(core.handle([], 1007.0 + prompts.MOVE_WAIT_S)), [(24, ("step 24",))])
 
 
 def _check_core_prompt_dialog(tmp: Path) -> None:
@@ -3267,7 +3271,7 @@ def _check_core_prompt_dialog(tmp: Path) -> None:
                                 _hook("Stop", SID, pane="%1")])], 1002.0)
     _eq(_prompt_jobs(done), [(31, ("after the dialog",))])
     held = _settle(core, done, prompts.Outcome.HELD_DIALOG, 1003.0)
-    _eq((_prompt_notes(held), _prompt_jobs(held)), ([(prompts.Reply.HELD_DIALOG.text, 31)], []))
+    _eq((_prompt_notes(held), _prompt_jobs(held)), ([], []))
     _eq(_prompt_jobs(core.handle([], 1012.9)), [])
     retry = core.handle([], 1013.0)
     _eq(_prompt_jobs(retry), [(31, ("after the dialog",))])
@@ -3475,6 +3479,7 @@ def _check_golden_prompts(root: Path) -> tuple[int, int]:
             ("replies", lambda: _eq({reply.value: {"text": reply.text, "silent": reply.silent}
                                      for reply in prompts.Reply}, document["replies"])),
             ("retry", lambda: _eq(prompts.RETRY_S, float(document["retry_s"]))),
+            ("move wait", lambda: _eq(prompts.MOVE_WAIT_S, float(document["move_wait_s"]))),
             ("texts", texts),
             ("decisions", decisions),
         ]
@@ -3621,7 +3626,8 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_prompt_gate(tmp)),
             ("queued prompts leave in order, one per move into a deliverable state",
              lambda: _check_core_prompt_fifo(tmp)),
-            ("a dialog holds a queued prompt, a held check retries after 10 s, and an end drains the queue",
+            ("a dialog holds a queued prompt with no second reply, a held check retries after 10 s, and an end "
+             "drains the queue",
              lambda: _check_core_prompt_dialog(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),

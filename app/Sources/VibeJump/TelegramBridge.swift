@@ -586,8 +586,8 @@ final class TelegramBridge {
     private var turnNotices: [SessionKey: TurnNotice] = [:]
     private var echoes = PromptEchoes()
     private var asks: TelegramAsks
-    /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves, so a
-    /// prompt that arrives before the delivered one's hook still waits its turn.
+    /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves or the
+    /// move wait passes, so a prompt that arrives before the delivered one's hook still waits its turn.
     private var prompts: [SessionKey: PromptQueue] = [:]
     /// Queued prompts an earlier launch persisted. Their text is gone, so each gets the dropped reply once.
     private var promptLeftovers: [PendingRef]
@@ -760,7 +760,7 @@ final class TelegramBridge {
             }
             index += 1
         }
-        if let queue = prompts[key], queue.refs.isEmpty, !queue.waitMove || gateState(key).phase == .ended {
+        if let queue = prompts[key], queue.refs.isEmpty, queue.moveDeadline == nil || gateState(key).phase == .ended {
             prompts[key] = nil
         }
         if promptRefs() != savedPromptRefs { savePending() }

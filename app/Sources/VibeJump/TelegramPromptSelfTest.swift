@@ -76,7 +76,8 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
     }
 }
 
-/// Stands in for iTerm2: answers one screen and records every read and write, so no test addresses a real tab.
+/// Stands in for iTerm2: answers one screen, plain and styled, and records every read and write in order, so no
+/// test addresses a real tab.
 @MainActor private final class FakeITerm: ITermScripting {
     struct Typed: Equatable {
         let session: String
@@ -85,22 +86,33 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
     }
 
     private let answer: ITermScreen
+    private let styled: Result<StyledScreen, ITermAPIFailure>
     private let typing: ITermTyping
     private(set) var reads: [String] = []
     private(set) var typed: [Typed] = []
+    private(set) var calls: [String] = []
 
-    init(screen: ITermScreen, typing: ITermTyping) {
+    init(screen: ITermScreen, styled: Result<StyledScreen, ITermAPIFailure> = .failure(.cookie(-1743)),
+         typing: ITermTyping) {
         answer = screen
+        self.styled = styled
         self.typing = typing
     }
 
     func screen(session: String) -> ITermScreen {
         reads.append(session)
+        calls.append("screen")
         return answer
+    }
+
+    func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure> {
+        calls.append("styled \(session)")
+        return styled
     }
 
     func type(session: String, expected: String, text: String) -> ITermTyping {
         typed.append(Typed(session: session, expected: expected, text: text))
+        calls.append("type")
         return typing
     }
 }
@@ -263,7 +275,7 @@ extension SelfTest {
             .settle(1, 901, .delivered),
             .prompt(2, 902, "second"),
             .state(3, .waiting),
-            .tick(30),
+            .tick(15),
             .state(31, .permission, ask: true),
             .state(32, .waiting),
             .settle(32, 902, .failed),
@@ -271,6 +283,17 @@ extension SelfTest {
             .prompt(34, 903, "behind an ask"),
             .state(35, .done),
             .settle(35, 903, .delivered),
+        ]),
+        PromptScenario(name: "move-timeout", steps: [
+            .state(0, .done),
+            .prompt(1, 1201, "typed, and no hook follows"),
+            .settle(1, 1201, .delivered),
+            .prompt(2, 1202, "next"),
+            .tick(15),
+            .tick(16),
+            .settle(16, 1202, .heldQuiet),
+            .tick(26),
+            .settle(26, 1202, .delivered),
         ]),
         PromptScenario(name: "ended-resets-wait-move", steps: [
             .state(0, .waiting),
@@ -345,8 +368,8 @@ extension SelfTest {
              "decision": GateDecision.decide($0).rawValue]
         }
         let queues: [[String: Any]] = promptScenarios.map { ["name": $0.name, "steps": replay($0).steps] }
-        let document: [String: Any] = ["case": "gate", "retry_s": PromptQueue.retry, "replies": replies, "texts": texts,
-                                       "decisions": decisions, "queues": queues]
+        let document: [String: Any] = ["case": "gate", "retry_s": PromptQueue.retry, "move_wait_s": PromptQueue.moveWait,
+                                       "replies": replies, "texts": texts, "decisions": decisions, "queues": queues]
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
             let data = try JSONSerialization.data(withJSONObject: document,
@@ -365,6 +388,8 @@ extension SelfTest {
         checkPromptBoxFixtures(samplesDir: samplesDir)
         checkMacBoxFixtures(samplesDir: samplesDir)
         checkMacDelivery(samplesDir: samplesDir)
+        checkStyledDelivery(samplesDir: samplesDir)
+        checkITermAPI(samplesDir: samplesDir)
         checkPendingKinds()
         await checkPromptBridge()
         await checkPromptBridgeRestart()
@@ -464,6 +489,39 @@ extension SelfTest {
               !missing && vim && !plain && broken, "\(missing) \(vim) \(plain) \(broken)")
     }
 
+    private static func checkStyledDelivery(samplesDir: URL) {
+        let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
+        func styled(_ name: String) -> StyledScreen? { try? ITermBuffer.screen(apiFixture(samplesDir, name)).get() }
+        guard let suggestion = styled("suggestion"), let accepted = styled("tab-accepted") else {
+            check("styled delivery: the suggestion and tab-accepted captures decode", false)
+            return
+        }
+        func run(_ screen: StyledScreen, api: Bool = true) -> (PromptOutcome, FakeITerm, [String]) {
+            let plain = screen.lines.joined(separator: "\n")
+            let fake = FakeITerm(screen: .text(plain), styled: api ? .success(screen) : .failure(.connect(ENOENT)),
+                                 typing: .sent)
+            var logged: [String] = []
+            let outcome = MacPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
+                .deliver(place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
+            return (outcome, fake, logged)
+        }
+
+        let (typed, fake, typedLog) = run(suggestion)
+        check("styled delivery: a box showing only Claude's suggestion gets the prompt",
+              typed == .delivered && fake.typed.map(\.text) == ["PROMPT-SENTINEL"], "\(typed)")
+        check("styled delivery: it reads plain, then styled, then types against the plain screen",
+              fake.calls == ["screen", "styled 637FAEA7-70E8-4C79-B9BD-68BFD7719091", "type"]
+                  && fake.typed.first?.expected == suggestion.lines.joined(separator: "\n") && typedLog.isEmpty,
+              "\(fake.calls) \(typedLog)")
+        let (held, heldFake, _) = run(accepted)
+        check("styled delivery: a Tab-accepted suggestion is the owner's draft and holds the prompt",
+              held == .heldDraft && heldFake.typed.isEmpty, "\(held)")
+        let (fallback, fallbackFake, fallbackLog) = run(suggestion, api: false)
+        check("styled delivery: with the API unreachable the suggestion reads as plain text and holds",
+              fallback == .heldDraft && fallbackFake.typed.isEmpty
+                  && fallbackLog == ["tg prompt iterm b6f2544e api=connect=\(ENOENT)"], "\(fallback) \(fallbackLog)")
+    }
+
     private static func boxFixture(_ samplesDir: URL, _ name: String) -> String {
         let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.345/box")
         return (try? String(contentsOf: dir.appendingPathComponent("\(name).txt"), encoding: .utf8)) ?? ""
@@ -529,8 +587,8 @@ extension SelfTest {
 
         let dialog = scenario("dialog-between")
         check("queue: a prompt waits while a permission is pending", dialog[2].isEmpty && dialog[3].isEmpty)
-        check("queue: a dialog seen at delivery holds the prompt and tells the owner",
-              dialog[5] == [.reply(201, .heldDialog)], "\(dialog[5])")
+        check("queue: a queued prompt that a dialog then holds gets no second reply",
+              dialog[5].isEmpty && replies(dialog) == ["201 queued", "201 delivered"], "\(dialog)")
         check("queue: the held prompt retries only after 10 s", dialog[6].isEmpty && dialog[7].isEmpty
                   && dialog[8] == [.dispatch(201, lines: ["after the dialog"])], "\(dialog)")
 
@@ -573,6 +631,13 @@ extension SelfTest {
         check("queue: a held prompt is told once",
               replies(told) == ["801 held_draft", "801 delivered", "802 queued", "802 ended"]
                   && dispatched(told) == [801, 801, 801, 802], "\(told)")
+
+        let timeout = scenario("move-timeout")
+        check("queue: with no move after a delivery the next prompt goes 15 s later",
+              timeout[3] == [.reply(1202, .queued)] && timeout[4].isEmpty
+                  && timeout[5] == [.dispatch(1202, lines: ["next"])], "\(timeout)")
+        check("queue: a queued prompt that is then held keeps its one reply",
+              timeout[6].isEmpty && replies(timeout) == ["1201 delivered", "1202 queued", "1202 delivered"], "\(timeout)")
 
         let move = scenario("wait-move")
         check("queue: after a delivery the next prompt waits for a move",

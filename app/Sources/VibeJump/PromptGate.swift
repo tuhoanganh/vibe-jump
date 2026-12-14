@@ -171,13 +171,16 @@ struct QueuedPrompt: Equatable, Sendable {
 }
 
 /// One session's prompts. A prompt goes out only while the gate says deliver, one per move into a deliverable
-/// state: after a delivery the next waits until the session has left that state and come back.
+/// state: after a delivery the next waits until the session has left that state and come back, or until
+/// `moveWait` has passed with no move seen. Each prompt gets at most one waiting reply, queued or held, over its life.
 struct PromptQueue: Sendable {
     static let retry: TimeInterval = 10
+    static let moveWait: TimeInterval = 15
 
     private(set) var items: [QueuedPrompt] = []
     private(set) var inflight: QueuedPrompt?
-    private(set) var waitMove = false
+    /// Set after a delivery while the session still reads deliverable: no prompt goes before a move or this time.
+    private(set) var moveDeadline: TimeInterval?
     private(set) var state = GateState()
     private var retryAt: TimeInterval?
     private var told: Set<Int> = []
@@ -194,10 +197,10 @@ struct PromptQueue: Sendable {
             told.subtract(items.map(\.id))
             items = []
             retryAt = nil
-            waitMove = false
+            moveDeadline = nil
             return out
         }
-        if decision != .deliver { waitMove = false }
+        if decision != .deliver { moveDeadline = nil }
         return drain(now: now)
     }
 
@@ -218,6 +221,7 @@ struct PromptQueue: Sendable {
         var out = drain(now: now)
         if !out.contains(where: { if case .dispatch(id, _) = $0 { true } else { false } }) {
             out.append(.reply(id, .queued))
+            told.insert(id)
         }
         return out
     }
@@ -229,7 +233,7 @@ struct PromptQueue: Sendable {
         switch outcome {
         case .delivered:
             // A hook read before this result already moved the session on, and that move is the one to wait for.
-            waitMove = GateDecision.decide(state) == .deliver
+            moveDeadline = GateDecision.decide(state) == .deliver ? now + Self.moveWait : nil
             told.remove(id)
             out = [.reply(id, .delivered)]
         case .failed:
@@ -256,7 +260,8 @@ struct PromptQueue: Sendable {
     mutating func tick(now: TimeInterval) -> [PromptAction] { drain(now: now) }
 
     private mutating func drain(now: TimeInterval) -> [PromptAction] {
-        guard inflight == nil, !waitMove, !items.isEmpty else { return [] }
+        if let moveDeadline, now >= moveDeadline { self.moveDeadline = nil }
+        guard inflight == nil, moveDeadline == nil, !items.isEmpty else { return [] }
         if let retryAt, now < retryAt { return [] }
         guard GateDecision.decide(state) == .deliver else { return [] }
         let head = items.removeFirst()
@@ -275,12 +280,25 @@ enum BoxKind: String, Sendable {
 /// Reads Claude's input box from a plain screen, the only form iTerm2's `contents` gives: no SGR and no cursor.
 /// Claude's startup placeholder is the one box text taken as empty; any other text is a draft.
 enum PromptBox {
+    /// The box from iTerm2's API, where Claude's prompt suggestion and startup placeholder are faint and the owner's
+    /// text, a Tab-accepted suggestion included, is not. The box is empty only with the cursor right after the
+    /// marker, where every measured empty box put it.
+    static func classify(_ screen: StyledScreen, vim: Bool = false) -> BoxKind {
+        var lines = screen.lines
+        guard let (marker, bottom) = box(in: lines) else { return classifyPlain(lines.joined(separator: "\n"), vim: vim) }
+        for row in marker..<bottom {
+            lines[row] = screen.rows[row].enumerated().map { column, cell in
+                cell.faint && (row > marker || column >= 2) ? " " : cell.text
+            }.joined()
+        }
+        let kind = classifyPlain(lines.joined(separator: "\n"), vim: vim)
+        guard kind == .empty else { return kind }
+        return screen.cursor == StyledScreen.Cursor(x: 2, row: marker) ? .empty : .draft
+    }
+
     static func classifyPlain(_ screen: String, vim: Bool = false) -> BoxKind {
         let lines = screen.components(separatedBy: "\n")
-        let marker = lines.indices.last { index in
-            index > 0 && isMarker(lines[index]) && isRule(lines[index - 1])
-        }
-        if let marker, let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) {
+        if let (marker, bottom) = box(in: lines) {
             let footer = lines[(bottom + 1)...].filter { !$0.allSatisfy(\.isWhitespace) }
             if footer.first?.contains("esc to interrupt") == true { return .busy }
             if footer.first?.lowercased().contains("again to exit") == true { return .unknown }
@@ -291,6 +309,12 @@ enum PromptBox {
             return first.isEmpty || isPlaceholder(first) ? .empty : .draft
         }
         return lines.contains(where: isPointer) ? .dialog : .unknown
+    }
+
+    private static func box(in lines: [String]) -> (marker: Int, bottom: Int)? {
+        guard let marker = lines.indices.last(where: { $0 > 0 && isMarker(lines[$0]) && isRule(lines[$0 - 1]) }),
+              let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) else { return nil }
+        return (marker, bottom)
     }
 
     /// Claude Code's startup hint, `Try "<example>"`, measured on 2.1.337 and 2.1.346 (fixtures/claude-2.1.346-mac).

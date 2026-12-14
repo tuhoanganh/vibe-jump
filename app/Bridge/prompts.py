@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Union
 
 RETRY_S = 10.0
+MOVE_WAIT_S = 15.0
 DELIVERABLE = frozenset(("done", "waiting", "starting"))
 
 
@@ -151,12 +152,13 @@ Action = Union[Respond, Dispatch]
 
 @dataclass
 class PromptQueue:
-    """One session's FIFO. wait_move holds the next prompt after a delivery until the session leaves a
-    deliverable state and comes back, so each move into one sends one prompt."""
+    """One session's FIFO. move_deadline holds the next prompt after a delivery until the session leaves a
+    deliverable state and comes back, or until MOVE_WAIT_S passes with no move seen, so each move into one sends
+    one prompt. Each prompt gets at most one waiting reply, queued or held, over its life."""
     state: GateState = field(default_factory=GateState)
     items: list[Dispatch] = field(default_factory=list)
     inflight: Dispatch | None = None
-    wait_move: bool = False
+    move_deadline: float | None = None
     retry_at: float | None = None
     told: set[int] = field(default_factory=set)
 
@@ -164,7 +166,9 @@ class PromptQueue:
         return ([self.inflight.message_id] if self.inflight else []) + [item.message_id for item in self.items]
 
     def drain(self, now: float) -> list[Action]:
-        if self.inflight is not None or self.wait_move or not self.items:
+        if self.move_deadline is not None and now >= self.move_deadline:
+            self.move_deadline = None
+        if self.inflight is not None or self.move_deadline is not None or not self.items:
             return []
         if self.retry_at is not None and now < self.retry_at:
             return []
@@ -183,10 +187,10 @@ class PromptQueue:
             self.told -= {item.message_id for item in self.items}
             self.items = []
             self.retry_at = None
-            self.wait_move = False
+            self.move_deadline = None
             return out
         if decision is not Decision.DELIVER:
-            self.wait_move = False
+            self.move_deadline = None
         return self.drain(now)
 
     def observe(self, state: GateState) -> None:
@@ -194,7 +198,7 @@ class PromptQueue:
         as the move a delivered prompt waits for."""
         self.state = state
         if decide(state) is Decision.QUEUE:
-            self.wait_move = False
+            self.move_deadline = None
 
     def receive(self, message_id: int, text: str, now: float) -> list[Action]:
         kind, lines = verdict(text)
@@ -211,6 +215,7 @@ class PromptQueue:
         out = self.drain(now)
         if not any(isinstance(action, Dispatch) and action.message_id == message_id for action in out):
             out.append(Respond(message_id, Reply.QUEUED))
+            self.told.add(message_id)
         return out
 
     def settle(self, message_id: int, outcome: Outcome, now: float) -> list[Action]:
@@ -221,7 +226,7 @@ class PromptQueue:
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
             # A hook read before this result already moved the session on, and that move is the one to wait for.
-            self.wait_move = decide(self.state) is Decision.DELIVER
+            self.move_deadline = now + MOVE_WAIT_S if decide(self.state) is Decision.DELIVER else None
             self.told.discard(message_id)
             out.append(Respond(message_id, Reply.DELIVERED))
         elif outcome is Outcome.FAILED:
