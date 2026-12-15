@@ -15,7 +15,10 @@ enum ITermTyping: Equatable, Sendable {
     /// The screen no longer matched the one the box was checked on, so nothing was typed.
     case changed
     case gone
+    /// The Apple event failed before anything was typed.
     case failed(Int)
+    /// A write failed after the screen check, so the text may sit in the box unsubmitted.
+    case partial(Int)
 }
 
 /// What Mac delivery asks of iTerm2. The prompt text is an Apple event parameter, never script source.
@@ -39,25 +42,59 @@ struct ITermUnavailable: ITermScripting {
 /// AppleScript then compares the plain screen again in the same handler right before it types. What that compare
 /// can't see is a change that leaves the plain screen as it was, landing between the styled read and the write, one
 /// Apple event round trip: Tab or right-arrow accepting all or part of the suggestion, or a paste of the same text.
-@MainActor struct MacPromptDelivery {
+///
+/// An Apple event that fails before anything is typed holds the prompt for the queue's retry, and only the
+/// `attempts`-th failure in a row for a session fails it.
+@MainActor final class MacPromptDelivery {
+    static let attempts = 3
+
     let script: ITermScripting
-    var vim: () -> Bool = { ClaudeSettings.vimMode() }
-    var log: (String) -> Void = { AppLog.write($0) }
+    let vim: () -> Bool
+    let log: (String) -> Void
+    private var failures: [String: Int] = [:]
+
+    init(script: ITermScripting, vim: @escaping () -> Bool = { ClaudeSettings.vimMode() },
+         log: @escaping (String) -> Void = { AppLog.write($0) }) {
+        self.script = script
+        self.vim = vim
+        self.log = log
+    }
 
     func deliver(place: SessionPlace?, lines: [String], sid8: String) -> PromptOutcome {
         guard case .iterm(let value)? = place, case .iterm(let session) = CardTarget.iterm(hookValue: value) else {
             log("tg prompt iterm \(sid8) no-session")
             return .failed
         }
+        switch attempt(session: session, lines: lines, sid8: sid8) {
+        case .settled(let outcome):
+            failures[session] = nil
+            return outcome
+        case .failedBeforeTyping(let step, let code):
+            let count = (failures[session] ?? 0) + 1
+            log("tg prompt iterm \(sid8) \(step)-failed code=\(code) attempt=\(count)/\(Self.attempts)")
+            guard count < Self.attempts else {
+                failures[session] = nil
+                return .failed
+            }
+            failures[session] = count
+            return .heldUnknown
+        }
+    }
+
+    private enum Attempt {
+        case settled(PromptOutcome)
+        case failedBeforeTyping(step: String, code: Int)
+    }
+
+    private func attempt(session: String, lines: [String], sid8: String) -> Attempt {
         let screen: String
         switch script.screen(session: session) {
         case .text(let text): screen = text
         case .gone:
             log("tg prompt iterm \(sid8) gone")
-            return .failed
+            return .settled(.failed)
         case .failed(let code):
-            log("tg prompt iterm \(sid8) read-failed code=\(code)")
-            return .failed
+            return .failedBeforeTyping(step: "read", code: code)
         }
         let box: BoxKind
         switch script.styledScreen(session: session) {
@@ -66,16 +103,18 @@ struct ITermUnavailable: ITermScripting {
             log("tg prompt iterm \(sid8) api=\(failure.word)")
             box = PromptBox.classifyPlain(screen, vim: vim())
         }
-        if let held = PromptOutcome(holding: box) { return held }
+        if let held = PromptOutcome(holding: box) { return .settled(held) }
         switch script.type(session: session, expected: screen, text: lines.joined(separator: "\n")) {
-        case .sent: return .delivered
-        case .changed: return .heldBusy
+        case .sent: return .settled(.delivered)
+        case .changed: return .settled(.heldBusy)
         case .gone:
             log("tg prompt iterm \(sid8) gone")
-            return .failed
+            return .settled(.failed)
         case .failed(let code):
-            log("tg prompt iterm \(sid8) type-failed code=\(code)")
-            return .failed
+            return .failedBeforeTyping(step: "type", code: code)
+        case .partial(let code):
+            log("tg prompt iterm \(sid8) type-partial code=\(code)")
+            return .settled(.failed)
         }
     }
 }
@@ -96,46 +135,55 @@ enum ClaudeSettings {
 /// The real iTerm2 scripting, in process. The session id, the expected screen, and the prompt reach the handlers as
 /// Apple event parameters. A cookie opens one API connection only (measured: a second got HTTP 401).
 @MainActor final class ITermAppleScript: ITermScripting {
+    /// `vjsession` finds the session in one Apple event and returns iTerm2's own specifier for it, `session id … of
+    /// tab N of window id …`, which can only fail, never name another session. A `repeat with w in windows` walk
+    /// held index references instead, and windows are listed front to back, so a focus change mid-walk raised -1719.
     private static let source = """
-    on vjscreen(sessionId)
-      if application "iTerm2" is not running then return {"gone", ""}
+    on vjsession(sessionId)
       tell application "iTerm2"
         with timeout of 10 seconds
-          repeat with w in windows
-            repeat with t in tabs of w
-              repeat with s in sessions of t
-                if (unique ID of s) is sessionId then return {"text", contents of s}
-              end repeat
-            end repeat
-          end repeat
+          set found to every session of every tab of every window whose unique ID is sessionId
         end timeout
       end tell
-      return {"gone", ""}
+      repeat with byWindow in found
+        repeat with byTab in byWindow
+          if (count of byTab) > 0 then return item 1 of byTab
+        end repeat
+      end repeat
+      return missing value
+    end vjsession
+
+    on vjscreen(sessionId)
+      if application "iTerm2" is not running then return {"gone", ""}
+      set s to my vjsession(sessionId)
+      if s is missing value then return {"gone", ""}
+      tell application "iTerm2"
+        with timeout of 10 seconds
+          return {"text", contents of s}
+        end timeout
+      end tell
     end vjscreen
 
     on vjtype(sessionId, expected, body)
       if application "iTerm2" is not running then return "gone"
+      set s to my vjsession(sessionId)
+      if s is missing value then return "gone"
       tell application "iTerm2"
         with timeout of 10 seconds
-          repeat with w in windows
-            repeat with t in tabs of w
-              repeat with s in sessions of t
-                if (unique ID of s) is sessionId then
-                  considering case, diacriticals, hyphens, punctuation and white space
-                    if (contents of s) is not expected then return "changed"
-                  end considering
-                  tell s to write text body newline NO
-                  -- S0.3 measured the multi-line Enter as its own write after the text, not in the same burst.
-                  tell current application to delay 0.2
-                  tell s to write text (character id 13) newline NO
-                  return "sent"
-                end if
-              end repeat
-            end repeat
-          end repeat
+          considering case, diacriticals, hyphens, punctuation and white space
+            if (contents of s) is not expected then return "changed"
+          end considering
+          try
+            tell s to write text body newline NO
+            -- S0.3 measured the multi-line Enter as its own write after the text, not in the same burst.
+            tell current application to delay 0.2
+            tell s to write text (character id 13) newline NO
+          on error number code
+            return {"partial", code}
+          end try
+          return "sent"
         end timeout
       end tell
-      return "gone"
     end vjtype
 
     on vjcookie(appName)
@@ -174,6 +222,9 @@ enum ClaudeSettings {
     func type(session: String, expected: String, text: String) -> ITermTyping {
         switch call("vjtype", [session, expected, text]) {
         case .success(let reply):
+            if reply.numberOfItems == 2, reply.atIndex(1)?.stringValue == "partial" {
+                return .partial(Int(reply.atIndex(2)?.int32Value ?? 0))
+            }
             switch reply.stringValue {
             case "sent": return .sent
             case "changed": return .changed

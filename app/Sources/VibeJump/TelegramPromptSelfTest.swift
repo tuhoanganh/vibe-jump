@@ -14,6 +14,7 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
 
 @MainActor private final class Deliveries {
     var next: PromptOutcome = .delivered
+    var through: (([String]) -> PromptOutcome)?
     var lines: [[String]] = []
     /// telegram-pending.json as it stood at each delivery.
     var pendingAtDelivery: [String] = []
@@ -43,7 +44,7 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
                              delivery: { _, lines in
                                  deliveries.lines.append(lines)
                                  deliveries.pendingAtDelivery.append((try? String(contentsOf: pending, encoding: .utf8)) ?? "")
-                                 return deliveries.next
+                                 return deliveries.through?(lines) ?? deliveries.next
                              },
                              log: { log.append($0) })
             : TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder, clock: clock,
@@ -85,7 +86,7 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
         let text: String
     }
 
-    private let answer: ITermScreen
+    var answer: ITermScreen
     private let styled: Result<StyledScreen, ITermAPIFailure>
     private let typing: ITermTyping
     private(set) var reads: [String] = []
@@ -402,6 +403,7 @@ extension SelfTest {
         await checkPromptBridge()
         await checkPromptBridgeRestart()
         checkPromptRetryTick()
+        checkPromptUnreachable(samplesDir: samplesDir)
         checkPromptArchive()
     }
 
@@ -469,12 +471,36 @@ extension SelfTest {
 
         let changed = run(.text(empty), typing: .changed)
         check("mac delivery: a screen that changed before the write holds the prompt", changed.0 == .heldBusy)
-        let denied = run(.failed(-1743))
-        check("mac delivery: a refused Apple event fails, types nothing, and logs only its number",
-              denied.0 == .failed && denied.1.typed.isEmpty && denied.2 == ["tg prompt iterm b6f2544e read-failed code=-1743"],
-              "\(denied.2)")
+        func attempts(_ fake: FakeITerm, _ count: Int) -> ([PromptOutcome], [String]) {
+            var logged: [String] = []
+            let delivery = MacPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
+            let outcomes = (0..<count).map { _ in delivery.deliver(place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e") }
+            return (outcomes, logged)
+        }
+        let deniedFake = FakeITerm(screen: .failed(-1743), typing: .sent)
+        let denied = attempts(deniedFake, 3)
+        check("mac delivery: a failed read holds twice, fails on the third in a row, and logs only its number",
+              denied.0 == [.heldUnknown, .heldUnknown, .failed] && deniedFake.typed.isEmpty
+                  && denied.1 == (1...3).map { "tg prompt iterm b6f2544e read-failed code=-1743 attempt=\($0)/3" },
+              "\(denied)")
+        let writeFake = FakeITerm(screen: .text(empty), typing: .failed(-1719))
+        check("mac delivery: a write that fails before typing holds twice, then fails",
+              attempts(writeFake, 3).0 == [.heldUnknown, .heldUnknown, .failed] && writeFake.typed.count == 3)
+        let onceFake = FakeITerm(screen: .failed(-1719), typing: .sent)
+        var onceLog: [String] = []
+        let once = MacPromptDelivery(script: onceFake, vim: { true }, log: { onceLog.append($0) })
+        let first = once.deliver(place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
+        onceFake.answer = .text(empty)
+        let second = once.deliver(place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
+        onceFake.answer = .failed(-1719)
+        let after = (0..<2).map { _ in once.deliver(place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e") }
+        check("mac delivery: one failed read then a good one delivers, and a delivery starts the count over",
+              first == .heldUnknown && second == .delivered && onceFake.typed.count == 1
+                  && after == [.heldUnknown, .heldUnknown], "\(first) \(second) \(after) \(onceLog)")
+        let partial = run(.text(empty), typing: .partial(-1728))
+        check("mac delivery: a write that failed after the check may have typed, so it fails at once",
+              partial.0 == .failed && partial.2.last == "tg prompt iterm b6f2544e type-partial code=-1728", "\(partial.2)")
         check("mac delivery: a closed tab fails", run(.gone).0 == .failed)
-        check("mac delivery: a failed write fails", run(.text(empty), typing: .failed(-1712)).0 == .failed)
         for (what, other) in [("no place", nil), ("a tmux pane", SessionPlace.pane(host: "vm", pane: "%1")),
                               ("an iTerm2 value that is not a UUID", SessionPlace.iterm("w0t0p0:S41-TAB"))] as [(String, SessionPlace?)] {
             let (outcome, fake, _) = run(.text(empty), place: other)
@@ -803,6 +829,54 @@ extension SelfTest {
         rig.deliveries.now += 30
         rig.bridge.tick()
         check("tick: the 60 s list tick no longer drives prompts", rig.deliveries.lines.count == 2)
+    }
+
+    private static func checkPromptUnreachable(samplesDir: URL) {
+        let empty = macFixture(samplesDir, "after-turn")
+        let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
+        func rig(_ name: String, _ fake: FakeITerm) -> (PromptRig, URL) {
+            let dir = promptDir(name)
+            let rig = PromptRig(dir: dir)
+            let delivery = MacPromptDelivery(script: fake, vim: { false }, log: { rig.log.append($0) })
+            rig.deliveries.through = { delivery.deliver(place: place, lines: $0, sid8: "b6f2544e") }
+            rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+            return (rig, dir)
+        }
+
+        let flaky = FakeITerm(screen: .failed(-1719), typing: .sent)
+        let (once, onceDir) = rig("unreachable-once", flaky)
+        defer { try? FileManager.default.removeItem(at: onceDir) }
+        once.bridge.prompt(thread: 55, messageId: 90, text: "PROMPT-SENTINEL queued")
+        let queued = once.notices().map(\.1)
+        once.apply(.stop(lastAssistantMessage: "Done."))
+        let afterFailure = once.notices().map(\.1)
+        flaky.answer = .text(empty)
+        once.deliveries.now += PromptQueue.retry
+        once.bridge.tickPrompts()
+        check("unreachable: a queued prompt whose read fails once with -1719 is retried and delivered, with no failed reply",
+              queued == [.queued] && afterFailure.isEmpty && once.notices().map(\.1) == [.delivered]
+                  && flaky.typed.map(\.text) == ["PROMPT-SENTINEL queued"], "\(queued) \(afterFailure) \(flaky.typed.count)")
+
+        let broken = FakeITerm(screen: .text(empty), typing: .failed(-1719))
+        let (kept, keptDir) = rig("unreachable-kept", broken)
+        defer { try? FileManager.default.removeItem(at: keptDir) }
+        kept.bridge.prompt(thread: 55, messageId: 91, text: "PROMPT-SENTINEL never typed")
+        _ = kept.notices()
+        kept.apply(.stop(lastAssistantMessage: "Done."))
+        var replies = [kept.notices().map(\.1)]
+        for _ in 0..<2 {
+            kept.deliveries.now += PromptQueue.retry
+            kept.bridge.tickPrompts()
+            replies.append(kept.notices().map(\.1))
+        }
+        kept.deliveries.now += PromptQueue.retry
+        kept.bridge.tickPrompts()
+        check("unreachable: a prompt whose write keeps failing gets one failed reply on the third attempt",
+              replies == [[], [], [.failed]] && broken.typed.count == 3 && kept.notices().isEmpty
+                  && !kept.pendingFile.contains("\"messageId\":91"), "\(replies) \(broken.typed.count)")
+        check("unreachable: each attempt logs its number and no prompt text",
+              kept.log.all.filter { $0.contains("type-failed code=-1719") }.count == 3
+                  && !kept.log.all.contains { $0.contains("SENTINEL") }, kept.log.all.joined(separator: "|"))
     }
 
     private static func checkPromptBridgeRestart() async {
