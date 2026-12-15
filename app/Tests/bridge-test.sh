@@ -219,7 +219,7 @@ elif op == "replied":
 elif op == "reacted":
     mid = int(sys.argv[3])
     print("yes" if any(r.get("method") == "setMessageReaction" and r.get("ok") and r.get("message_id") == mid
-                       and r.get("reaction") == ["👍"] for r in rows) else "no")
+                       and r.get("reaction") == ["\U0001F440"] for r in rows) else "no")
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -833,6 +833,7 @@ ck "a prompt to a starting session is typed past the placeholder and marked with
   eval 'wait_for "reacted 6101" && typed7 1 0 "hello from the phone"'
 ck "the delivery is a reaction, not a reply message" [ "$(Q replied $T7 7101 $(reply_len delivered))" = no ]
 turn7 "hello from the phone"
+ck "the turn's answer replies to the prompt that started it" wait_for "[ \"\$(Q replied $T7 7101 4)\" = yes ]"
 
 THREE=$'three lines, one\nit\'s "quoted" and $(date) \\ here\nthree'
 ECHO_THREE="$(make_echo_len "$THREE")"
@@ -843,6 +844,7 @@ ck "a three-line prompt with quotes and \$(...) arrives as one prompt, exactly" 
 ck "no Escape reaches the pane" [ -z "$(grep "$(printf '\033')" "$STUB7/$N7.keys")" ]
 ck "no tmux buffer is left behind" [ -z "$(tmux list-buffers 2>/dev/null)" ]
 turn7 "$THREE"
+ck "the next prompt's answer replies to that prompt" wait_for "[ \"\$(Q replied $T7 7102 4)\" = yes ]"
 
 working7 "typed at the terminal"
 say 6103 "first queued"

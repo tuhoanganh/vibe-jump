@@ -214,10 +214,13 @@ enum TopicOp: Equatable, Sendable {
         case .probeTopic(_, let threadId, let title):
             return [.json("editForumTopic", ["chat_id": chatId, "message_thread_id": threadId, "name": title])]
         case .postMessage(_, let threadId, let post):
-            return post.parts.map { text in
+            return post.parts.enumerated().map { index, text in
                 var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": text]
                 if post.silent { fields["disable_notification"] = true }
                 if post.html { fields["parse_mode"] = "HTML" }
+                if index == 0, let replyTo = post.replyTo {
+                    fields["reply_parameters"] = ["message_id": replyTo, "allow_sending_without_reply": true]
+                }
                 return .json("sendMessage", fields)
             }
         case .postList(_, let threadId, _, let text):
@@ -255,6 +258,8 @@ struct MessagePost: Equatable, Sendable {
     let priority: TelegramPriority
     /// Orders messages within a session: the echo enqueued before a reply sorts ahead of it.
     let sequence: Int
+    /// The owner's Telegram prompt this message answers. Only the first part replies to it.
+    var replyTo: Int? = nil
 }
 
 /// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
@@ -585,6 +590,7 @@ final class TelegramBridge {
     /// notification adds its line only in a turn that ended without one, and only once.
     private var turnNotices: [SessionKey: TurnNotice] = [:]
     private var echoes = PromptEchoes()
+    private var turnPrompts: [SessionKey: Int] = [:]
     private var asks: TelegramAsks
     /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves or the
     /// move wait passes, so a prompt that arrives before the delivered one's hook still waits its turn.
@@ -649,6 +655,7 @@ final class TelegramBridge {
         switch change {
         case .dropped(let keys):
             ended.formUnion(keys)
+            for key in keys { turnPrompts[key] = nil }
         case .live:
             for (key, live) in store.live.records where key.host == SessionKey.local && !live.phase.isEnded {
                 ended.remove(key)
@@ -662,8 +669,16 @@ final class TelegramBridge {
         case .archived, .names, .renamed, .archiveChanged:
             break
         }
+        dropEndedTurns()
         refreshPrompts()
         reconcile()
+    }
+
+    private func dropEndedTurns() {
+        for key in turnPrompts.keys {
+            let phase = gateState(key).phase
+            if phase.deliverable || phase == .failed || phase == .ended { turnPrompts[key] = nil }
+        }
     }
 
     func reconcile() {
@@ -745,7 +760,7 @@ final class TelegramBridge {
             case .reply(let id, let reply):
                 notice(key, replyTo: id, reply)
             case .dispatch(let id, let lines):
-                echoes.remember(lines.joined(separator: "\n"), for: key, at: clock())
+                echoes.remember(lines.joined(separator: "\n"), message: id, for: key, at: clock())
                 if promptRefs() != savedPromptRefs { savePending() }
                 let gate = gateState(key)
                 let free = GateDecision.decide(gate) == .deliver
@@ -796,9 +811,9 @@ final class TelegramBridge {
         try? PendingPersistence.save(asks.refs.union(savedPromptRefs), to: supportDir)
     }
 
-    /// Records text the bridge delivered, so the prompt echo it causes is not posted back.
-    func rememberPrompt(_ text: String, for key: SessionKey, at now: Date? = nil) {
-        echoes.remember(text, for: key, at: now ?? clock())
+    /// Records text the bridge delivered for the owner's message, so the prompt echo it causes is not posted back.
+    func rememberPrompt(_ text: String, message: Int, for key: SessionKey, at now: Date? = nil) {
+        echoes.remember(text, message: message, for: key, at: now ?? clock())
     }
 
     /// The callback answer for a press. The poller drops presses from anyone off the allowlist before this.
@@ -993,15 +1008,17 @@ final class TelegramBridge {
         case .reply(_, let text):
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
+            let replyTo = turnPrompts.removeValue(forKey: key)
             for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
                 let chunk = Array(parts[start..<min(start + Self.partsPerOp, parts.count)])
-                posts.append(MessagePost(parts: chunk, silent: false, html: true,
-                                         priority: .reply, sequence: nextSequence()))
+                posts.append(MessagePost(parts: chunk, silent: false, html: true, priority: .reply,
+                                         sequence: nextSequence(), replyTo: start == 0 ? replyTo : nil))
             }
         case .prompt(_, let text, let raw):
             resetList(key)
             turnNotices[key] = TurnNotice()
-            guard !echoes.matches(raw, for: key, at: clock()) else {
+            turnPrompts[key] = echoes.take(raw, for: key, at: clock())
+            guard turnPrompts[key] == nil else {
                 log("tg echo skipped \(sid8(key))")
                 return
             }
@@ -1036,8 +1053,8 @@ final class TelegramBridge {
                                      priority: .notice, sequence: nextSequence())]
             }
         case .failure(_, let kind):
-            posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false,
-                                 priority: .notice, sequence: nextSequence())]
+            posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
+                                 sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
         case .compacting(_, let started):
             let line = started ? "🗜 Compacting the conversation" : "✅ Compaction finished"
             posts = [MessagePost(parts: [line], silent: true, html: false,
@@ -1389,6 +1406,7 @@ final class TelegramBridge {
             return nil
         case .postMessage(_, let threadId, let post):
             return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"
+                + (post.replyTo.map { " reply=\($0)" } ?? "")
         case .postList, .editList, .ask:
             return nil
         case .notice(_, let threadId, let replyTo, .delivered, _):

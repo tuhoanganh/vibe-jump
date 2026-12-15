@@ -113,7 +113,7 @@ _REPLY_TEXT = {
     Reply.HELD_NORMAL: "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode.",
     Reply.FAILED: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent.",
     Reply.DROPPED: "Dropped: VibeJump restarted. Send it again.",
-    Reply.DELIVERED: "👍",
+    Reply.DELIVERED: "👀",
 }
 
 

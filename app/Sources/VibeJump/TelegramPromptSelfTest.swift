@@ -65,6 +65,20 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
         recorder.take().compactMap { if case .notice(_, _, let to, let reply, _) = $0 { (to, reply) } else { nil } }
     }
 
+    /// Where each sounding message since the last call replies, one entry per Bot API call: the owner's message id,
+    /// or `-` for none.
+    func answers() -> [String] {
+        recorder.take().compactMap { op -> String? in
+            guard case .postMessage(_, _, let post) = op, !post.silent else { return nil }
+            return op.calls(chatId: -100).map { call -> String in
+                let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
+                guard let reply = fields["reply_parameters"] as? [String: Any] else { return "-" }
+                let lenient = reply["allow_sending_without_reply"] as? Bool == true
+                return "\(reply["message_id"] as? Int ?? 0)" + (lenient ? "" : " strict")
+            }.joined(separator: ",")
+        }
+    }
+
     func echoes() -> Int {
         recorder.take().filter {
             if case .postMessage(_, _, let post) = $0 { post.parts.first?.hasPrefix(PromptEchoes.echoHeader) == true } else { false }
@@ -401,6 +415,7 @@ extension SelfTest {
         checkPendingKinds()
         await checkPromptBridge()
         await checkPromptBridgeRestart()
+        checkPromptThreading()
         checkPromptRetryTick()
         checkPromptArchive()
     }
@@ -716,7 +731,7 @@ extension SelfTest {
             let reaction = (fields["reaction"] as? [[String: Any]])?.first ?? [:]
             check("bridge: delivery is a reaction on the owner's message, not a message",
                   call?.method == "setMessageReaction" && fields["message_id"] as? Int == 40
-                      && reaction["type"] as? String == "emoji" && reaction["emoji"] as? String == PromptReply.delivered.text
+                      && reaction["type"] as? String == "emoji" && reaction["emoji"] as? String == "\u{1F440}"
                       && fields["text"] == nil, "\(fields)")
         }
         check("bridge: the prompt's ref is on disk before it is typed",
@@ -803,6 +818,74 @@ extension SelfTest {
         rig.deliveries.now += 30
         rig.bridge.tick()
         check("tick: the 60 s list tick no longer drives prompts", rig.deliveries.lines.count == 2)
+    }
+
+    /// The answer to a Telegram prompt replies to the owner's message, so two prompts sent while Claude was busy
+    /// each get their own answer; a turn started anywhere else posts plainly.
+    private static func checkPromptThreading() {
+        let dir = promptDir("thread")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = PromptRig(dir: dir)
+        rig.apply(.stop(lastAssistantMessage: "Ready."))
+        _ = rig.recorder.take()
+
+        rig.bridge.prompt(thread: 55, messageId: 40, text: "PROMPT-SENTINEL what is 7+7")
+        rig.bridge.prompt(thread: 55, messageId: 41, text: "PROMPT-SENTINEL what is 8+8")
+        check("thread: the first prompt is typed and the second waits", rig.deliveries.lines.count == 1
+                  && rig.notices().map { "\($0.0) \($0.1.rawValue)" } == ["40 delivered", "41 queued"])
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL what is 7+7"))
+        rig.apply(.stop(lastAssistantMessage: "14"))
+        check("thread: the first answer replies to the first prompt", rig.answers() == ["40"])
+        check("thread: the queued prompt goes next", rig.deliveries.lines.last == ["PROMPT-SENTINEL what is 8+8"])
+
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL what is 8+8"))
+        let long = "16. " + String(repeating: "Eight and eight make sixteen. ", count: 150)
+        rig.apply(.stop(lastAssistantMessage: long))
+        check("thread: a multi-part answer replies with its first part only, to the second prompt",
+              rig.answers() == ["41,-"], "\(TelegramHTML.parts(long).count) parts")
+
+        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+        rig.apply(.stop(lastAssistantMessage: "From the Mac."))
+        check("thread: a turn typed at the Mac posts plainly", rig.answers() == ["-"])
+
+        rig.bridge.prompt(thread: 55, messageId: 42, text: "PROMPT-SENTINEL what is 9+9")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "typed at the Mac first"))
+        rig.apply(.stop(lastAssistantMessage: "Mac first."))
+        check("thread: a prompt typed at the Mac before the delivered one arrives is not threaded",
+              rig.answers() == ["-"])
+
+        rig.bridge.prompt(thread: 55, messageId: 43, text: "PROMPT-SENTINEL fails")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL fails"))
+        rig.apply(.stopFailure(error: "rate_limit"))
+        check("thread: a turn that ends in an error replies with the error", rig.answers() == ["43"])
+
+        rig.apply(.stop(lastAssistantMessage: "Recovered."))
+        _ = rig.recorder.take()
+        rig.bridge.prompt(thread: 55, messageId: 44, text: "PROMPT-SENTINEL interrupted")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL interrupted"))
+        rig.apply(.notification(message: "Claude is waiting for your input", type: "idle_prompt"))
+        _ = rig.recorder.take()
+        rig.apply(.userPromptSubmit(prompt: "<task-notification>\n<task-id>bt1</task-id>\n</task-notification>"))
+        rig.apply(.stop(lastAssistantMessage: "The job finished."))
+        check("thread: an interrupted turn's prompt does not thread the next system turn", rig.answers() == ["-"])
+
+        rig.bridge.prompt(thread: 55, messageId: 45, text: "PROMPT-SENTINEL across a restart")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL across a restart"))
+        let recorder = PromptTransport()
+        let relaunch = TelegramBridge(store: SessionStore(engine: Engine(path: "/nonexistent")), supportDir: dir,
+                                      isEnabled: { true }, transport: recorder, log: { _ in })
+        relaunch.start()
+        relaunch.handle(.telegram(.reply(rig.key, text: "After the restart.")))
+        let posted = recorder.take().compactMap { op -> MessagePost? in
+            if case .postMessage(_, _, let post) = op { post } else { nil }
+        }
+        check("thread: after a restart the turn's answer posts plainly, never to another prompt",
+              posted.count == 1 && posted.first?.replyTo == nil, "\(posted)")
+        check("thread: no prompt text reaches the log", !rig.log.all.contains { $0.contains("SENTINEL") })
     }
 
     private static func checkPromptBridgeRestart() async {

@@ -41,6 +41,7 @@ SPOOL_TICK_S = 0.25
 MAX_LIVE_LISTS = 5
 
 _SID_RE = re.compile(r"[A-Za-z0-9]{1,8}")
+_TURN_OVER = prompts.DELIVERABLE | frozenset(("failed", "ended"))
 
 
 class _Poison(Exception):
@@ -141,6 +142,7 @@ class Core:
         self.next_note = saved.next_note
         self.next_message = saved.next_message
         self.echoes = conversation.Echoes()
+        self.turn_prompts: dict[SessionId, int] = {}
         self.turn_notices: dict[SessionId, TurnNotice] = {}
         self.last_stats = Stats()
         self.dropped = 0
@@ -288,7 +290,7 @@ class Core:
         notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to, note.reaction]
                  for nid, note in self.notes.items()]
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
-                     held.post.html, int(held.post.priority)]
+                     held.post.html, int(held.post.priority), held.post.reply_to]
                     for mid, held in self.messages.items()]
         return store.Saved(
             last_update_id=self.last_update_id,
@@ -380,6 +382,8 @@ class Core:
             queue.observe(self._gate_state(session_id))
         self._subagents(event)
         self._conversation(event, change, session_id, now)
+        if reducer.phase_kind(session.live.phase) in _TURN_OVER:
+            self.turn_prompts.pop(session_id, None)
         phase = reducer.phase_kind(change.new) if change is not None else None
         return "hook", phase, session_id
 
@@ -393,7 +397,11 @@ class Core:
             if not posts:
                 return
             self.turn_notices[session_id] = TurnNotice()
-            if self.echoes.matches(event.prompt or "", session_id, now):
+            answered = self.echoes.take(event.prompt or "", session_id, now)
+            if answered is None:
+                self.turn_prompts.pop(session_id, None)
+            else:
+                self.turn_prompts[session_id] = answered
                 self._log(f"tg echo skipped {_sid8(session_id)}")
                 return
             for post in posts:
@@ -421,6 +429,8 @@ class Core:
             # The ask's own message already sounds for a pane permission.
             if self.asks.waiting(session_id):
                 return
+        if posts and kind in (EventKind.STOP, EventKind.STOP_FAILURE):
+            posts = (replace(posts[0], reply_to=self.turn_prompts.pop(session_id, None)),) + posts[1:]
         for post in posts:
             self._hold(session_id, post)
 
@@ -576,9 +586,10 @@ class Core:
         self.next_list += 1
         return value
 
-    def remember_prompt(self, text: str, session_id: SessionId, now: float) -> None:
-        """The prompt path records the text it pasted, so the echo it causes is not posted back."""
-        self.echoes.remember(text, session_id, now)
+    def remember_prompt(self, text: str, session_id: SessionId, now: float, message_id: int) -> None:
+        """The prompt path records the text it pasted for the owner's message, so the echo it causes is not
+        posted back."""
+        self.echoes.remember(text, session_id, now, message_id)
 
     def _on_notify(self, record) -> None:
         body = record.body
@@ -693,7 +704,7 @@ class Core:
                 self._respond(session_id, action.message_id, action.reply)
                 continue
             pane = self.sessions[session_id].pane
-            self.echoes.remember("\n".join(action.lines), session_id, now)
+            self.echoes.remember("\n".join(action.lines), session_id, now, action.message_id)
             self._jobs.append(PromptJob(session_id, pane, action.message_id, action.lines))
             self._log("tg prompt deliver", sid=_sid8(session_id), msg=action.message_id, lines=len(action.lines))
 
@@ -1041,7 +1052,8 @@ class Core:
                 # The topic's first two messages stay the opening and the pinned status.
                 continue
             self._log(f"tg message post {_sid8(held.session_id)} thread={record.thread_id} "
-                      f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else ""))
+                      f"parts={len(held.post.parts)}" + (" silent" if held.post.silent else "")
+                      + ("" if held.post.reply_to is None else f" reply={held.post.reply_to}"))
             ops.append(PostMessage(held.session_id, record.thread_id, message_id, held.post))
         ops.extend(agent_ops)
         ops.extend(ask_ops)
@@ -1220,9 +1232,12 @@ def _note_from(item: object) -> tuple[int, Note] | None:
 
 
 def _held_from(item: object) -> tuple[int, HeldMessage] | None:
-    if not isinstance(item, list) or len(item) != 6:
+    if not isinstance(item, list) or len(item) not in (6, 7):
         return None
-    message_id, session_id, parts, silent, html, priority = item
+    message_id, session_id, parts, silent, html, priority = item[:6]
+    reply_to = item[6] if len(item) == 7 else None
+    if reply_to is not None and (isinstance(reply_to, bool) or not isinstance(reply_to, int)):
+        return None
     if isinstance(message_id, bool) or not isinstance(message_id, int):
         return None
     if not isinstance(session_id, str) or not session_id:
@@ -1237,7 +1252,7 @@ def _held_from(item: object) -> tuple[int, HeldMessage] | None:
         level = Priority(priority)
     except ValueError:
         return None
-    return message_id, HeldMessage(SessionId(session_id), MessagePost(tuple(parts), silent, html, level))
+    return message_id, HeldMessage(SessionId(session_id), MessagePost(tuple(parts), silent, html, level, reply_to))
 
 
 def _sid8(session_id: SessionId) -> str:

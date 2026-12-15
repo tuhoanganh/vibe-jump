@@ -31,6 +31,7 @@ import fcntl
 import json
 import os
 import queue
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -711,6 +712,13 @@ def _accept(op, thread: int | None = None, message_id: int | None = None) -> mod
 
 
 def _accept_all(core, effects, now: float, thread: int = 42, message_id: int = 500):
+    results = _accepted(effects, thread, message_id)
+    if not results:
+        return core.handle([], now)
+    return core.handle(results, now)
+
+
+def _accepted(effects, thread: int = 42, message_id: int = 500) -> list:
     results = []
     for op in effects.ops:
         if isinstance(op, model.CreateTopic):
@@ -721,9 +729,7 @@ def _accept_all(core, effects, now: float, thread: int = 42, message_id: int = 5
             results.append(_accept(op, message_id=message_id))
         else:
             results.append(_accept(op))
-    if not results:
-        return core.handle([], now)
-    return core.handle(results, now)
+    return results
 
 
 def _open_session(core, sid: str = SID, pane: str = "%1", now: float = 1000.0) -> None:
@@ -1452,15 +1458,16 @@ def _check_core_echo_skip(tmp: Path) -> None:
     _open_session(core)
     sid = model.SessionId(SID)
 
-    core.remember_prompt("hello", sid, 1000.0)
+    core.remember_prompt("hello", sid, 1000.0, 7)
     effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hello")])], 1000.0)
     _eq(_messages(effects), [])
     _eq("tg echo skipped 41503308" in _names(log), True)
 
+    core.remember_prompt("hello", sid, 1000.0, 7)
     effects = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="hello")])], 1121.0)
     _eq([m.post.parts for m in _messages(effects)], [tuple(conversation.echo_parts("hello"))])
 
-    core.remember_prompt("one\ntwo", sid, 2000.0)
+    core.remember_prompt("one\ntwo", sid, 2000.0, 8)
     wrapped = '\n\n<pasted_content id="7b2c">\none\ntwo\n</pasted_content>'
     _eq(_messages(core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=wrapped)])], 2000.0)), [])
 
@@ -1887,23 +1894,35 @@ def _check_golden_conversation(root: Path) -> tuple[int, int]:
 
 
 def _post_dicts(posts) -> list[dict]:
-    return [{"parts": list(post.parts), "silent": post.silent, "html": post.html} for post in posts]
+    return [{"parts": list(post.parts), "silent": post.silent, "html": post.html}
+            | ({} if post.reply_to is None else {"reply_to": post.reply_to}) for post in posts]
 
 
 def _replay_conversation_turns(steps: list) -> None:
-    """Each step's hook through core, every op answered, must post what the Mac posted."""
+    """Each step through core, a hook or an owner's Telegram prompt that is typed, every op answered and every
+    prompt delivered, must post what the Mac posted."""
     core = core_module.Core.start(store.Saved())
     for index, step in enumerate(steps):
-        effects = core.handle([_batch([model.Record(0, model.RecordKind.HOOK, model.PaneId.parse("%1"),
-                                                    step["body"])])], 1000.0)
+        prompt = step.get("telegram_prompt")
+        if prompt is not None:
+            thread = next(iter(core.topics.values())).thread_id
+            effects = core.handle([Update(prompt["message_id"], Text(thread, prompt["message_id"], None,
+                                                                     prompt["text"]))], 1000.0)
+            name = "telegram_prompt"
+        else:
+            effects = core.handle([_batch([model.Record(0, model.RecordKind.HOOK, model.PaneId.parse("%1"),
+                                                        step["body"])])], 1000.0)
+            name = step["body"]["hook_event_name"]
         got = []
         for _ in range(10):
-            if not effects.ops:
+            if not effects.ops and not effects.jobs:
                 break
             got += _post_dicts(message.post for message in _messages(effects))
-            effects = _accept_all(core, effects, 1000.0)
+            typed = [model.PromptDone(job, prompts.Outcome.DELIVERED) for job in effects.jobs
+                     if isinstance(job, model.PromptJob)]
+            effects = core.handle(_accepted(effects) + typed, 1000.0)
         if got != step["posts"]:
-            raise AssertionError(f"step {index} {step['body']['hook_event_name']}: {got!r} != {step['posts']!r}")
+            raise AssertionError(f"step {index} {name}: {got!r} != {step['posts']!r}")
 
 
 def _step_meta(step: dict) -> subagents.Meta | None:
@@ -3218,7 +3237,7 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     _eq((_prompt_notes(typed), core.snapshot().prompts, typed.commit), ([(prompts.Reply.DELIVERED.text, 11)], [], True))
     mark = next(op for op in typed.ops if isinstance(op, model.SendNote))
     _eq(telegram.calls_for(mark, CHAT), (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
-                                                                 "reaction": [{"type": "emoji", "emoji": "👍"}]}),))
+                                                                 "reaction": [{"type": "emoji", "emoji": "\U0001F440"}]}),))
     path = tmp / "reaction-state.json"
     store.save_state(path, core.snapshot())
     reloaded = core_module.Core.start(store.load_state(path)).notes
@@ -3295,6 +3314,102 @@ def _check_core_prompt_restart(tmp: Path) -> None:
     _eq([op.silent for op in effects.ops if isinstance(op, model.SendNote)], [True, False])
     store.save_state(path, again.snapshot())
     _eq(core_module.Core.start(store.load_state(path)).notes, again.notes)
+
+
+def _answers(effects) -> list:
+    """Where each sounding message replies, one entry per Bot API call: the owner's message id, or None."""
+    return [[(params.get("reply_parameters") or {}).get("message_id") for _, params in telegram.calls_for(op, CHAT)]
+            for op in _messages(effects) if not op.post.silent]
+
+
+def _typed(core, message_id: int, text: str, now: float):
+    """The owner's prompt is typed into the session and its UserPromptSubmit arrives."""
+    effects = _say(core, message_id, text, now)
+    _eq(_prompt_jobs(effects), [(message_id, (text,))])
+    _settle(core, effects, prompts.Outcome.DELIVERED, now)
+    return core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=text)])], now)
+
+
+def _stop(core, text: str, now: float):
+    return core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message=text)])], now)
+
+
+def _check_core_prompt_threading(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core)
+    first = _say(core, 51, "what is 7+7")
+    _settle(core, first, prompts.Outcome.DELIVERED, 1000.0)
+    _eq(_prompt_jobs(_say(core, 52, "what is 8+8", 1000.5)), [])
+    _eq(_answers(core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="what is 7+7")])], 1001.0)),
+        [])
+    answered = _stop(core, "14", 1002.0)
+    _eq(_answers(answered), [[51]])
+    _eq(telegram.calls_for(_messages(answered)[0], CHAT)[0][1]["reply_parameters"],
+        {"message_id": 51, "allow_sending_without_reply": True})
+    _eq(any(name.startswith("tg message post 41503308") and name.endswith(" reply=51") for name, _ in log.events),
+        True)
+    _eq(_prompt_jobs(answered), [(52, ("what is 8+8",))])
+    _settle(core, answered, prompts.Outcome.DELIVERED, 1002.5)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="what is 8+8")])], 1003.0)
+    long = "16. " + "Eight and eight make sixteen. " * 150
+    _eq(_answers(_stop(core, long, 1004.0)), [[52, None]])
+
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal")])], 1005.0)
+    _eq(_answers(_stop(core, "From the terminal.", 1006.0)), [[None]])
+
+    effects = _say(core, 53, "what is 9+9", 1007.0)
+    _settle(core, effects, prompts.Outcome.DELIVERED, 1007.0)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal first")])], 1008.0)
+    _eq(_answers(_stop(core, "Terminal first.", 1009.0)), [[None]])
+
+    _typed(core, 54, "this one fails", 1010.0)
+    failed = core.handle([_batch([_hook("StopFailure", SID, pane="%1", error="rate_limit")])], 1011.0)
+    _eq(_answers(failed), [[54]])
+
+    _stop(core, "Recovered.", 1012.0)
+    _typed(core, 55, "interrupted", 1013.0)
+    core.handle([_batch([_hook("Notification", SID, pane="%1", notification_type="idle_prompt", message="idle")])],
+                1014.0)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1",
+                               prompt="<task-notification>\n<task-id>bt1</task-id>\n</task-notification>")])], 1015.0)
+    _eq(_answers(_stop(core, "The job finished.", 1016.0)), [[None]])
+
+    _typed(core, 56, "answered before the restart", 1017.0)
+    held = _stop(core, "Before the restart.", 1018.0)
+    path = tmp / "thread-state.json"
+    store.save_state(path, core.snapshot())
+    _eq(_answers(core_module.Core.start(store.load_state(path)).handle([], 2000.0)),
+        [[51], [52, None], [None], [None], [54], [None], [None], [None], [56]])
+    core.handle([_accept(op) for op in _messages(held)], 1019.0)
+    _typed(core, 57, "answered after the restart", 1020.0)
+    store.save_state(path, core.snapshot())
+    again = core_module.Core.start(store.load_state(path))
+    _eq(_answers(again.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="After.")])], 2000.0))[-1],
+        [None])
+    _eq(any("what is" in name or "restart" in name for name, _ in log.events), False)
+
+
+def _check_api_refusal_logged(tmp: Path) -> None:
+    def refusal(description: str) -> tuple:
+        return 400, {"ok": False, "error_code": 400, "description": description}
+
+    server, _ = _bot_server([refusal("Bad Request: REACTION_INVALID"),
+                             refusal('Bad Request: can\'t parse entities: Unsupported start tag "secret" at byte 3')])
+    path = tmp / "refusal.log"
+    log = store.SafeLog(path, API_TOKEN)
+    try:
+        api = _local_api(server, log)
+        _eq(type(api.call("setMessageReaction", {}, 2)[0]), model.Refused)
+        api.call("sendMessage", {}, 2)
+    finally:
+        server.shutdown()
+        log.close()
+    lines = [line.split(" ", 1)[1] for line in path.read_text(encoding="utf-8").splitlines()]
+    _eq([re.sub(r"ms=\d+", "ms=N", line) for line in lines],
+        ["tg call method=setMessageReaction ms=N outcome=400 conn=fresh error=REACTION_INVALID",
+         "tg call method=sendMessage ms=N outcome=400 conn=reused "
+         "error=Bad_Request:_can_t_parse_entities:_Unsupported_start_tag"])
 
 
 def _check_hands_prompt(tmp: Path) -> None:
@@ -3644,6 +3759,11 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_prompt_dialog(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
+            ("each Telegram prompt's answer or error replies to it, two queued prompts each get their own, a "
+             "multi-part answer replies once, and a terminal turn, an interrupted turn, or a restart threads nothing",
+             lambda: _check_core_prompt_threading(tmp)),
+            ("a refused call logs Telegram's error word, never text after a quote",
+             lambda: _check_api_refusal_logged(tmp)),
             ("a wrapped dim suggestion is an empty box, while wrapped plain text or a plain Try \"…\" is a draft",
              _check_box_wrapped),
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "

@@ -1,8 +1,9 @@
 import Foundation
 
 /// The prompts the bridge pasted into a session, so their `UserPromptSubmit` echo is not posted back to
-/// the topic the prompt came from. Paths from Telegram reach the hook either as the exact pasted text,
-/// or wrapped in `<pasted_content>` behind leading newlines, so a match also accepts the wrapped form.
+/// the topic the prompt came from, and the turn it starts knows which message it answers. Paths from Telegram reach
+/// the hook either as the exact pasted text, or wrapped in `<pasted_content>` behind leading newlines, so a match
+/// also accepts the wrapped form.
 /// Text stays in memory for the expiry window and is never logged or persisted.
 struct PromptEchoes: Sendable {
     /// A Telegram prompt and its close takes seconds; two minutes covers a delivery that waited behind a turn.
@@ -11,24 +12,34 @@ struct PromptEchoes: Sendable {
     private struct Entry: Equatable, Sendable {
         let text: String
         let at: Date
+        /// The owner's Telegram message the text came from.
+        let message: Int
     }
 
     private var bySession: [SessionKey: [Entry]] = [:]
 
-    /// Records the text the bridge delivered, which is what the hook payload carries. Phase 4 calls this.
-    mutating func remember(_ text: String, for key: SessionKey, at now: Date) {
+    /// Records the text the bridge is about to type, which is what the hook payload carries. A retry of the same
+    /// message replaces its earlier entry.
+    mutating func remember(_ text: String, message: Int, for key: SessionKey, at now: Date) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         prune(key, now: now)
-        bySession[key, default: []].append(Entry(text: trimmed, at: now))
+        bySession[key, default: []].removeAll { $0.message == message }
+        bySession[key, default: []].append(Entry(text: trimmed, at: now, message: message))
     }
 
-    /// True when this prompt is the echo of one the bridge delivered.
-    func matches(_ raw: String, for key: SessionKey, at now: Date) -> Bool {
-        let entries = bySession[key]?.filter { now.timeIntervalSince($0.at) < Self.expiry } ?? []
-        guard !entries.isEmpty else { return false }
+    /// The owner's message this prompt echoes, or nil when the bridge did not type it. The entry is taken, so two
+    /// prompts with the same text each match their own message: an exact match beats a containing one, oldest first.
+    mutating func take(_ raw: String, for key: SessionKey, at now: Date) -> Int? {
+        prune(key, now: now)
+        guard let entries = bySession[key] else { return nil }
         let incoming = Self.unwrapped(raw)
-        return entries.contains { incoming == $0.text || incoming.contains($0.text) }
+        guard let index = entries.firstIndex(where: { incoming == $0.text })
+                ?? entries.firstIndex(where: { incoming.contains($0.text) }) else { return nil }
+        let message = entries[index].message
+        bySession[key]?.remove(at: index)
+        if bySession[key]?.isEmpty == true { bySession[key] = nil }
+        return message
     }
 
     private mutating func prune(_ key: SessionKey, now: Date) {

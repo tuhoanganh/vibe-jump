@@ -549,6 +549,8 @@ class MessagePost:
     silent: bool
     html: bool
     priority: Priority
+    # The owner's Telegram prompt this message answers. Only the first part replies to it.
+    reply_to: int | None = None
 
 
 @dataclass(frozen=True)

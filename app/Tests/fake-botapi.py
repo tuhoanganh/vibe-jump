@@ -8,6 +8,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 KNOWN = {"getMe", "getChat", "getChatMember", "getUpdates", "sendMessage", "editMessageText", "createForumTopic",
          "editForumTopic", "closeForumTopic", "reopenForumTopic", "pinChatMessage", "editMessageReplyMarkup",
          "answerCallbackQuery", "deleteMessage", "setMyProfilePhoto", "setMessageReaction"}
+# ReactionTypeEmoji's emoji list in the Bot API docs. Telegram refuses any other emoji, a variation selector included.
+REACTIONS = set("👍 👎 ❤ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 "
+                "🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 "
+                "🤷‍♂ 🤷 🤷‍♀ 😡".split())
 MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
 
@@ -237,6 +241,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"ok": False, "error_code": 429,
                                    "description": f"Too Many Requests: retry after {seconds}",
                                    "parameters": {"retry_after": seconds}})
+        if method == "setMessageReaction" and any(
+                r.get("emoji") not in REACTIONS for r in params.get("reaction") or [] if isinstance(r, dict)):
+            self.log(method, params, 400, False)
+            return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: REACTION_INVALID"})
         if method == "deleteMessage":
             if params.get("message_id") not in Handler.in_general:
                 self.log(method, params, 400, False)

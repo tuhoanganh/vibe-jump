@@ -82,6 +82,8 @@ MIN_GAP_S = 1.0
 STATUS_FLOOR_S = 20.0
 RETRY_DELAYS = (1, 2, 4, 8, 16, 30)
 MAX_SLEEP_S = 5.0
+_ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
+_UNSAFE_LOG = re.compile(r"[^A-Za-z0-9_@.%:+-]+")
 
 
 class _Failed(Exception):
@@ -176,7 +178,8 @@ class BotApi:
         except Exception:
             result, payload = NetworkDown(), None
         ok = status == 200 and isinstance(result, (Ok, ThreadGone))
-        self._note(method, started, "ok" if ok else str(status), conn)
+        error = error_word(result.description) if isinstance(result, Refused) else None
+        self._note(method, started, "ok" if ok else str(status), conn, error)
         return result, payload
 
     def _post(self, method: str, body: bytes, content_type: str, timeout: float) -> tuple[int, bytes, str]:
@@ -236,12 +239,24 @@ class BotApi:
         message_id = result.get("message_id") if isinstance(result, dict) else None
         return Ok(thread, message_id), result
 
-    def _note(self, method: str, started: float, outcome: str, conn: str) -> None:
+    def _note(self, method: str, started: float, outcome: str, conn: str, error: str | None = None) -> None:
         # A long poll lasts as long as its timeout, so only a failed one says anything about the link.
         if self._log is None or (method == "getUpdates" and outcome == "ok"):
             return
-        self._log.event("tg call", method=method, ms=round((time.monotonic() - started) * 1000),
-                        outcome=outcome, conn=conn)
+        fields = {"method": method, "ms": round((time.monotonic() - started) * 1000), "outcome": outcome,
+                  "conn": conn}
+        if error is not None:
+            fields["error"] = error
+        self._log.event("tg call", **fields)
+
+
+def error_word(description: str) -> str:
+    """Telegram's refusal as one log field: its code word, such as REACTION_INVALID, or else the description up to
+    its first quote, since a quote can open text the bot sent."""
+    code = _ERROR_CODE.search(description)
+    if code is not None:
+        return code.group(0)
+    return _UNSAFE_LOG.sub("_", description.split('"')[0]).strip("_")[:64] or "refused"
 
 
 def misroute_of(params: dict, result: object) -> tuple[int, int] | None:
@@ -585,12 +600,14 @@ def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: in
         return (("sendMessage", params),)
     if isinstance(op, PostMessage):
         calls = []
-        for part in op.post.parts:
+        for index, part in enumerate(op.post.parts):
             params = {"chat_id": chat_id, "message_thread_id": op.thread, "text": part}
             if op.post.silent:
                 params["disable_notification"] = True
             if op.post.html:
                 params["parse_mode"] = "HTML"
+            if index == 0 and op.post.reply_to is not None:
+                params["reply_parameters"] = {"message_id": op.post.reply_to, "allow_sending_without_reply": True}
             calls.append(("sendMessage", params))
         return tuple(calls)
     if isinstance(op, PostAgentList):

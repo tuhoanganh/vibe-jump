@@ -64,27 +64,49 @@ extension SelfTest {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var echoes = PromptEchoes()
 
-        check("echo: an empty set matches nothing", !echoes.matches("hello world", for: key, at: now))
-        echoes.remember("hello world", for: key, at: now)
-        check("echo: the exact prompt is skipped", echoes.matches("hello world", for: key, at: now))
-        check("echo: surrounding whitespace still matches", echoes.matches("  hello world\n", for: key, at: now))
-        check("echo: a prompt containing the pasted text is skipped",
-              echoes.matches("please run: hello world", for: key, at: now))
+        check("echo: an empty set matches nothing", echoes.take("hello world", for: key, at: now) == nil)
+        func taken(_ raw: String, remembered: String = "hello world", for session: SessionKey? = nil,
+                   after seconds: TimeInterval = 0) -> Int? {
+            var echoes = PromptEchoes()
+            echoes.remember(remembered, message: 7, for: key, at: now)
+            return echoes.take(raw, for: session ?? key, at: now.addingTimeInterval(seconds))
+        }
+        check("echo: the exact prompt names the owner's message", taken("hello world") == 7)
+        check("echo: surrounding whitespace still matches", taken("  hello world\n") == 7)
+        check("echo: a prompt containing the pasted text is skipped", taken("please run: hello world") == 7)
         check("echo: the paste wrapper and leading newlines are stripped",
-              echoes.matches("\n\n<pasted_content id=\"7b2c\">\nhello world\n</pasted_content>", for: key, at: now))
+              taken("\n\n<pasted_content id=\"7b2c\">\nhello world\n</pasted_content>") == 7)
         check("echo: a wrapper keeps a multi-line paste match",
               PromptEchoes.unwrapped("\n\n<pasted_content id=\"1\">\none\ntwo\n</pasted_content>")
                 .contains("one\ntwo"))
-        check("echo: another session is not skipped", !echoes.matches("hello world", for: other, at: now))
-        check("echo: a different prompt is not skipped", !echoes.matches("hello there", for: key, at: now))
-        check("echo: a match just under the expiry holds",
-              echoes.matches("hello world", for: key, at: now.addingTimeInterval(119)))
-        check("echo: the match expires after 120 s",
-              !echoes.matches("hello world", for: key, at: now.addingTimeInterval(121)))
-        echoes.remember("fresh", for: key, at: now.addingTimeInterval(200))
+        check("echo: another session is not skipped", taken("hello world", for: other) == nil)
+        check("echo: a different prompt is not skipped", taken("hello there") == nil)
+        check("echo: a match just under the expiry holds", taken("hello world", after: 119) == 7)
+        check("echo: the match expires after 120 s", taken("hello world", after: 121) == nil)
+
+        echoes.remember("hello world", message: 7, for: key, at: now)
+        echoes.remember("fresh", message: 8, for: key, at: now.addingTimeInterval(200))
         check("echo: remembering prunes the expired entry",
-              !echoes.matches("hello world", for: key, at: now.addingTimeInterval(200)))
-        check("echo: the pruned set keeps the new entry", echoes.matches("fresh", for: key, at: now.addingTimeInterval(200)))
+              echoes.take("hello world", for: key, at: now.addingTimeInterval(200)) == nil)
+        check("echo: the pruned set keeps the new entry", echoes.take("fresh", for: key, at: now.addingTimeInterval(200)) == 8)
+        check("echo: a taken entry matches once", echoes.take("fresh", for: key, at: now.addingTimeInterval(200)) == nil)
+
+        var twins = PromptEchoes()
+        twins.remember("again", message: 21, for: key, at: now)
+        twins.remember("again", message: 22, for: key, at: now)
+        check("echo: two prompts with the same text each name their own message, oldest first",
+              [twins.take("again", for: key, at: now), twins.take("again", for: key, at: now)] == [21, 22])
+        var retried = PromptEchoes()
+        retried.remember("held", message: 31, for: key, at: now)
+        retried.remember("held", message: 31, for: key, at: now.addingTimeInterval(10))
+        check("echo: a retried prompt keeps one entry",
+              retried.take("held", for: key, at: now.addingTimeInterval(10)) == 31
+                  && retried.take("held", for: key, at: now.addingTimeInterval(10)) == nil)
+        var nested = PromptEchoes()
+        nested.remember("hi", message: 41, for: key, at: now)
+        nested.remember("say hi twice", message: 42, for: key, at: now)
+        check("echo: an exact match beats an older entry the prompt only contains",
+              nested.take("say hi twice", for: key, at: now) == 42)
 
         let short = PromptEchoes.htmlParts("hello")
         check("echo html: a short prompt is a header and one quote",
@@ -374,7 +396,7 @@ extension SelfTest {
                 && !log.all.joined().contains("Paragraph"), "\(log.all)")
 
         // The echo-skip set drops the prompt the bridge itself delivered.
-        bridge.rememberPrompt("hello", for: key, at: now)
+        bridge.rememberPrompt("hello", message: 7, for: key, at: now)
         bridge.handle(.telegram(.prompt(key, text: "hello", raw: "hello")))
         check("messages: a delivered prompt is not echoed", recorder.take().isEmpty)
         check("messages: the skipped echo is logged", log.all.last == "tg echo skipped 99f2544e", "\(log.all)")
@@ -960,6 +982,10 @@ extension SelfTest {
                                     "command": "sleep 15"]
         let notification = "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n</task-notification>"
         let idle = body("Notification", ["notification_type": "idle_prompt", "message": "Claude is waiting for your input"])
+        func telegram(_ messageId: Int, _ text: String) -> [String: Any] {
+            ["telegram_prompt": ["message_id": messageId, "text": text]]
+        }
+        let longAnswer = "16. " + String(repeating: "Eight and eight make sixteen. ", count: 150)
         let cases: [(name: String, replies: [String], steps: [[String: Any]])] = [
             ("turn-background-agent", ["Started the <b>review</b>.", "Still reviewing."], [
                 start,
@@ -999,6 +1025,20 @@ extension SelfTest {
                                      "tool_response": ["content": "notes"]]),
                 body("Stop", ["last_assistant_message": "After the restart."]),
             ]),
+            ("turn-telegram-prompts", ["14"] + TelegramHTML.parts(longAnswer) + ["Typed here.", "⚠️ Error: rate_limit"], [
+                start,
+                telegram(7101, "what is 7+7"),
+                body("UserPromptSubmit", ["prompt": "what is 7+7"]),
+                telegram(7102, "what is 8+8"),
+                body("Stop", ["last_assistant_message": "14", "background_tasks": []]),
+                body("UserPromptSubmit", ["prompt": "what is 8+8"]),
+                body("Stop", ["last_assistant_message": longAnswer, "background_tasks": []]),
+                body("UserPromptSubmit", ["prompt": "typed at the terminal"]),
+                body("Stop", ["last_assistant_message": "Typed here.", "background_tasks": []]),
+                telegram(7103, "what is 9+9"),
+                body("UserPromptSubmit", ["prompt": "what is 9+9"]),
+                body("StopFailure", ["error": "rate_limit"]),
+            ]),
             ("turn-subagent-stop", ["The agent finished."], [
                 start,
                 body("UserPromptSubmit", ["prompt": "run one agent"]),
@@ -1020,9 +1060,17 @@ extension SelfTest {
                 .flatMap { $0["parts"] as? [String] ?? [] }
             check("conversation turns \(name): each main-thread turn posts its reply once, and nothing else sounds",
                   sounding == replies, "\(sounding)")
+            if name == "turn-telegram-prompts" {
+                let threaded = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }.map { $0["reply_to"] as? Int }
+                check("conversation turns: each Telegram prompt's answer or error replies to it, and a terminal turn's does not",
+                      threaded == [7101, 7102, nil, 7103], "\(threaded)")
+            }
             let document: [String: Any] = [
                 "case": name,
-                "steps": zip(steps, posts).map { ["body": $0.0, "posts": $0.1] },
+                "steps": zip(steps, posts).map { step, posts -> [String: Any] in
+                    if let prompt = step["telegram_prompt"] { return ["telegram_prompt": prompt, "posts": posts] }
+                    return ["body": step, "posts": posts]
+                },
             ]
             do {
                 let data = try JSONSerialization.data(withJSONObject: document,
@@ -1044,7 +1092,8 @@ extension SelfTest {
         let recorder = ConversationTransport()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, clock: { now }, log: { _ in })
+                                    transport: recorder, clock: { now }, delivery: { _, _ in .delivered },
+                                    log: { _ in })
         bridge.start()
         var changes: [SessionChange] = []
         let sink = store.changeFeed.sink { changes.append($0) }
@@ -1052,19 +1101,26 @@ extension SelfTest {
         var nextMessage = 100
         var result: [[[String: Any]]] = []
         for step in steps {
-            guard let data = try? JSONSerialization.data(withJSONObject: step),
-                  let event = try? HookEvent.decode(from: data) else { return nil }
-            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
-            let pending = changes
-            changes = []
-            pending.forEach(bridge.handle)
+            if let prompt = step["telegram_prompt"] as? [String: Any] {
+                guard let messageId = prompt["message_id"] as? Int, let text = prompt["text"] as? String else { return nil }
+                bridge.prompt(thread: 55, messageId: messageId, text: text)
+            } else {
+                guard let data = try? JSONSerialization.data(withJSONObject: step),
+                      let event = try? HookEvent.decode(from: data) else { return nil }
+                store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+                let pending = changes
+                changes = []
+                pending.forEach(bridge.handle)
+            }
             var posts: [[String: Any]] = []
             for _ in 0..<10 {
                 let ops = recorder.take()
                 if ops.isEmpty { break }
                 for op in ops {
                     if case .postMessage(_, _, let post) = op {
-                        posts.append(["parts": post.parts, "silent": post.silent, "html": post.html])
+                        var fields: [String: Any] = ["parts": post.parts, "silent": post.silent, "html": post.html]
+                        if let replyTo = post.replyTo { fields["reply_to"] = replyTo }
+                        posts.append(fields)
                     }
                     nextMessage += 1
                     bridge.finish(op, .ok(op.kind == .create ? TelegramReply(threadId: 55)

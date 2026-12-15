@@ -1,0 +1,183 @@
+{
+  "case" : "turn-telegram-prompts",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7101,
+        "text" : "what is 7+7"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "what is 7+7",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7102,
+        "text" : "what is 8+8"
+      }
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "14",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "14"
+          ],
+          "reply_to" : 7101,
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "what is 8+8",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "16. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. ",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "1. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eig",
+            "ht make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen. Eight and eight make sixteen."
+          ],
+          "reply_to" : 7102,
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "typed at the terminal",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "<b>Your prompt</b>\n<blockquote expandable>typed at the terminal</blockquote>"
+          ],
+          "silent" : true
+        }
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Typed here.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Typed here."
+          ],
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7103,
+        "text" : "what is 9+9"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "what is 9+9",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "error" : "rate_limit",
+        "hook_event_name" : "StopFailure",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : false,
+          "parts" : [
+            "⚠️ Error: rate_limit"
+          ],
+          "reply_to" : 7103,
+          "silent" : false
+        }
+      ]
+    }
+  ]
+}

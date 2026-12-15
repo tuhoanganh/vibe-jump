@@ -109,26 +109,39 @@ def notice_line(event: model.HookEvent) -> MessagePost | None:
 
 class Echoes:
     """The prompts the bridge pasted into a session, so their UserPromptSubmit echo is not posted
-    back. A match accepts the pasted text anywhere in the incoming prompt, or after the paste
-    wrapper and leading newlines are stripped. Text stays in memory for the expiry window and is
-    never logged or persisted."""
+    back and the turn it starts knows which owner message it answers. A match accepts the pasted
+    text anywhere in the incoming prompt, or after the paste wrapper and leading newlines are
+    stripped. Text stays in memory for the expiry window and is never logged or persisted."""
 
     def __init__(self) -> None:
-        self._by_session: dict[model.SessionId, list[tuple[str, float]]] = {}
+        self._by_session: dict[model.SessionId, list[tuple[str, float, int]]] = {}
 
-    def remember(self, text: str, session_id: model.SessionId, now: float) -> None:
+    def remember(self, text: str, session_id: model.SessionId, now: float, message_id: int) -> None:
+        """A retry of the same message replaces its earlier entry."""
         trimmed = text.strip()
         if not trimmed:
             return
         self._prune(session_id, now)
-        self._by_session.setdefault(session_id, []).append((trimmed, now))
+        entries = [entry for entry in self._by_session.get(session_id, []) if entry[2] != message_id]
+        self._by_session[session_id] = entries + [(trimmed, now, message_id)]
 
-    def matches(self, raw: str, session_id: model.SessionId, now: float) -> bool:
-        entries = [entry for entry in self._by_session.get(session_id, ()) if now - entry[1] < EXPIRY_S]
+    def take(self, raw: str, session_id: model.SessionId, now: float) -> int | None:
+        """The owner's message this prompt echoes, or None when the bridge did not type it. The entry is
+        taken, so two prompts with the same text each match their own message: an exact match beats a
+        containing one, oldest first."""
+        self._prune(session_id, now)
+        entries = self._by_session.get(session_id)
         if not entries:
-            return False
+            return None
         incoming = unwrapped(raw)
-        return any(incoming == text or text in incoming for text, _ in entries)
+        match = next((entry for entry in entries if incoming == entry[0]), None) \
+            or next((entry for entry in entries if entry[0] in incoming), None)
+        if match is None:
+            return None
+        entries.remove(match)
+        if not entries:
+            self._by_session.pop(session_id, None)
+        return match[2]
 
     def _prune(self, session_id: model.SessionId, now: float) -> None:
         entries = self._by_session.get(session_id)
