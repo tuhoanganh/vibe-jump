@@ -597,7 +597,7 @@ final class TelegramBridge {
     private var prompts: [SessionKey: PromptQueue] = [:]
     /// Queued prompts an earlier launch persisted. Their text is gone, so each gets the dropped reply once.
     private var promptLeftovers: [PendingRef]
-    private let delivery: @MainActor (SessionKey, [String]) -> PromptOutcome
+    private let delivery: @MainActor (SessionKey, Int, [String]) -> PromptOutcome
     private var noticeSequence = 0
     private var savedPromptRefs: Set<PendingRef>
 
@@ -624,7 +624,7 @@ final class TelegramBridge {
          isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
-         delivery: @escaping @MainActor (SessionKey, [String]) -> PromptOutcome = { _, _ in .failed },
+         delivery: @escaping @MainActor (SessionKey, Int, [String]) -> PromptOutcome = { _, _, _ in .failed },
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -764,7 +764,7 @@ final class TelegramBridge {
                 if promptRefs() != savedPromptRefs { savePending() }
                 let gate = gateState(key)
                 let free = GateDecision.decide(gate) == .deliver
-                let outcome: PromptOutcome = free ? delivery(key, lines) : (gate.ask ? .heldDialog : .heldBusy)
+                let outcome: PromptOutcome = free ? delivery(key, id, lines) : (gate.ask ? .heldDialog : .heldBusy)
                 log("tg prompt deliver \(sid8(key)) message=\(id) lines=\(lines.count) \(outcome.rawValue)")
                 if outcome != .delivered { echoes.forget(message: id, for: key) }
                 if var queue = prompts[key] {
@@ -1472,8 +1472,9 @@ final class TelegramRuntime {
             store: store, supportDir: supportDir, threads: threads, forceReplies: forceReplies,
             isEnabled: { [weak self] in self?.readiness == .ready },
             transport: transport,
-            delivery: { [store] key, lines in
-                typing.deliver(place: store.live.records[key]?.place, lines: lines, sid8: String(key.sessionId.prefix(8)))
+            delivery: { [store] key, id, lines in
+                typing.deliver(prompt: id, place: store.live.records[key]?.place, lines: lines,
+                               sid8: String(key.sessionId.prefix(8)))
             },
             log: log)
         self.bridge = bridge

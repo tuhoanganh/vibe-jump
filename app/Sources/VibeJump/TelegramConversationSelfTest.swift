@@ -1105,7 +1105,7 @@ extension SelfTest {
         let recorder = ConversationTransport()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true },
-                                    transport: recorder, clock: { now }, delivery: { _, _ in .delivered },
+                                    transport: recorder, clock: { now }, delivery: { _, _, _ in .delivered },
                                     log: { _ in })
         bridge.start()
         var changes: [SessionChange] = []
