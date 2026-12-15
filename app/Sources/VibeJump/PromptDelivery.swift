@@ -17,8 +17,14 @@ enum ITermTyping: Equatable, Sendable {
     case gone
     /// The Apple event failed before anything was typed.
     case failed(Int)
-    /// A write failed after the screen check, so the text may sit in the box unsubmitted.
+    /// A write failed in a way that may have typed the text, so it may sit in the box unsubmitted.
     case partial(Int)
+
+    /// The listed numbers refuse the text write before typing (-1728 and -1719 measured on a moved tab, nothing typed).
+    /// Any other may have typed: a write that timed out (-1712) at 1 s was measured to have typed all of its text.
+    init(textWriteError code: Int) {
+        self = [-1728, -1719, -1743, -600, -1708, -1700].contains(code) ? .failed(code) : .partial(code)
+    }
 }
 
 /// What Mac delivery asks of iTerm2. The prompt text is an Apple event parameter, never script source.
@@ -44,14 +50,14 @@ struct ITermUnavailable: ITermScripting {
 /// Apple event round trip: Tab or right-arrow accepting all or part of the suggestion, or a paste of the same text.
 ///
 /// An Apple event that fails before anything is typed holds the prompt for the queue's retry, and only the
-/// `attempts`-th failure in a row for a session fails it.
+/// `attempts`-th failure in a row for the same prompt fails it.
 @MainActor final class MacPromptDelivery {
     static let attempts = 3
 
     let script: ITermScripting
     let vim: () -> Bool
     let log: (String) -> Void
-    private var failures: [String: Int] = [:]
+    private var failures: [String: (prompt: Int, count: Int)] = [:]
 
     init(script: ITermScripting, vim: @escaping () -> Bool = { ClaudeSettings.vimMode() },
          log: @escaping (String) -> Void = { AppLog.write($0) }) {
@@ -60,7 +66,7 @@ struct ITermUnavailable: ITermScripting {
         self.log = log
     }
 
-    func deliver(place: SessionPlace?, lines: [String], sid8: String) -> PromptOutcome {
+    func deliver(prompt: Int, place: SessionPlace?, lines: [String], sid8: String) -> PromptOutcome {
         guard case .iterm(let value)? = place, case .iterm(let session) = CardTarget.iterm(hookValue: value) else {
             log("tg prompt iterm \(sid8) no-session")
             return .failed
@@ -70,13 +76,13 @@ struct ITermUnavailable: ITermScripting {
             failures[session] = nil
             return outcome
         case .failedBeforeTyping(let step, let code):
-            let count = (failures[session] ?? 0) + 1
+            let count = (failures[session].flatMap { $0.prompt == prompt ? $0.count : nil } ?? 0) + 1
             log("tg prompt iterm \(sid8) \(step)-failed code=\(code) attempt=\(count)/\(Self.attempts)")
             guard count < Self.attempts else {
                 failures[session] = nil
                 return .failed
             }
-            failures[session] = count
+            failures[session] = (prompt, count)
             return .heldUnknown
         }
     }
@@ -135,19 +141,30 @@ enum ClaudeSettings {
 /// The real iTerm2 scripting, in process. The session id, the expected screen, and the prompt reach the handlers as
 /// Apple event parameters. A cookie opens one API connection only (measured: a second got HTTP 401).
 @MainActor final class ITermAppleScript: ITermScripting {
-    /// `vjsession` finds the session in one Apple event and returns iTerm2's own specifier for it, `session id … of
-    /// tab N of window id …`, which can only fail, never name another session. A `repeat with w in windows` walk
-    /// held index references instead, and windows are listed front to back, so a focus change mid-walk raised -1719.
+    /// `vjsession` finds the session in one Apple event and returns iTerm2's own specifier for it, `session id "<unique
+    /// ID>" of tab N of window id W` (measured), which fails with -1719 or -1728 once the tab moves rather than name
+    /// another session.
+    ///
+    /// A read gets 1 s, against a measured worst of 12 ms for find, check, and read together. A write gets 2 s:
+    /// iTerm2 3.7.9 holds a `write text` reply up to 1.02 s (measured) when the session prints nothing back. All of
+    /// it blocks the main actor, so vjscreen takes at most 3 s and vjtype at most 7.2 s.
     private static let source = """
     on vjsession(sessionId)
       tell application "iTerm2"
-        with timeout of 10 seconds
+        with timeout of 1 second
           set found to every session of every tab of every window whose unique ID is sessionId
         end timeout
       end tell
       repeat with byWindow in found
         repeat with byTab in byWindow
-          if (count of byTab) > 0 then return item 1 of byTab
+          if (count of byTab) > 0 then
+            set s to item 1 of byTab
+            tell application "iTerm2"
+              with timeout of 1 second
+                if (unique ID of s) is sessionId then return s
+              end timeout
+            end tell
+          end if
         end repeat
       end repeat
       return missing value
@@ -158,7 +175,7 @@ enum ClaudeSettings {
       set s to my vjsession(sessionId)
       if s is missing value then return {"gone", ""}
       tell application "iTerm2"
-        with timeout of 10 seconds
+        with timeout of 1 second
           return {"text", contents of s}
         end timeout
       end tell
@@ -169,21 +186,27 @@ enum ClaudeSettings {
       set s to my vjsession(sessionId)
       if s is missing value then return "gone"
       tell application "iTerm2"
-        with timeout of 10 seconds
+        with timeout of 1 second
           considering case, diacriticals, hyphens, punctuation and white space
             if (contents of s) is not expected then return "changed"
           end considering
+        end timeout
+        with timeout of 2 seconds
           try
             tell s to write text body newline NO
-            -- S0.3 measured the multi-line Enter as its own write after the text, not in the same burst.
-            tell current application to delay 0.2
+          on error number code
+            return {"text-failed", code}
+          end try
+          -- S0.3 measured the multi-line Enter as its own write after the text, not in the same burst.
+          tell current application to delay 0.2
+          try
             tell s to write text (character id 13) newline NO
           on error number code
-            return {"partial", code}
+            return {"enter-failed", code}
           end try
-          return "sent"
         end timeout
       end tell
+      return "sent"
     end vjtype
 
     on vjcookie(appName)
@@ -222,8 +245,9 @@ enum ClaudeSettings {
     func type(session: String, expected: String, text: String) -> ITermTyping {
         switch call("vjtype", [session, expected, text]) {
         case .success(let reply):
-            if reply.numberOfItems == 2, reply.atIndex(1)?.stringValue == "partial" {
-                return .partial(Int(reply.atIndex(2)?.int32Value ?? 0))
+            if reply.numberOfItems == 2, let write = reply.atIndex(1)?.stringValue {
+                let code = Int(reply.atIndex(2)?.int32Value ?? 0)
+                return write == "text-failed" ? ITermTyping(textWriteError: code) : .partial(code)
             }
             switch reply.stringValue {
             case "sent": return .sent
