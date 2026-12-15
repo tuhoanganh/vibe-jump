@@ -81,6 +81,7 @@ enum TelegramHook: Equatable, Sendable {
     case reply(SessionKey, text: String)
     /// A user turn reached the session, with what the card shows and the raw payload for the echo match.
     case prompt(SessionKey, text: String, raw: String)
+    case systemTurn(SessionKey)
     case notification(SessionKey, type: String)
     /// The error kind only, never the hook's error text.
     case failure(SessionKey, kind: String)
@@ -95,7 +96,7 @@ enum TelegramHook: Equatable, Sendable {
 
     var key: SessionKey {
         switch self {
-        case .reply(let key, _), .prompt(let key, _, _), .notification(let key, _),
+        case .reply(let key, _), .prompt(let key, _, _), .systemTurn(let key), .notification(let key, _),
              .failure(let key, _), .compacting(let key, _),
              .agentCall(let key, _, _), .agentStart(let key, _, _, _), .agentStop(let key, _, _, _, _):
             key
@@ -281,7 +282,7 @@ final class SessionStore: ObservableObject {
                   !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return .reply(key, text: message)
         case .userPromptSubmit(let prompt):
-            guard let shown = PromptText.display(prompt) else { return nil }
+            guard let shown = PromptText.display(prompt) else { return .systemTurn(key) }
             return .prompt(key, text: shown, raw: prompt)
         case .notification(_, let type):
             return .notification(key, type: type)

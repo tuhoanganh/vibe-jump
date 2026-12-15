@@ -42,6 +42,11 @@ struct PromptEchoes: Sendable {
         return message
     }
 
+    mutating func forget(message: Int, for key: SessionKey) {
+        bySession[key]?.removeAll { $0.message == message }
+        if bySession[key]?.isEmpty == true { bySession[key] = nil }
+    }
+
     private mutating func prune(_ key: SessionKey, now: Date) {
         guard let entries = bySession[key] else { return }
         let live = entries.filter { now.timeIntervalSince($0.at) < Self.expiry }

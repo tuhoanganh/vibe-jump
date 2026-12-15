@@ -416,6 +416,7 @@ extension SelfTest {
         await checkPromptBridge()
         await checkPromptBridgeRestart()
         checkPromptThreading()
+        checkUntypedPromptEcho()
         checkPromptRetryTick()
         checkPromptArchive()
     }
@@ -886,6 +887,26 @@ extension SelfTest {
         check("thread: after a restart the turn's answer posts plainly, never to another prompt",
               posted.count == 1 && posted.first?.replyTo == nil, "\(posted)")
         check("thread: no prompt text reaches the log", !rig.log.all.contains { $0.contains("SENTINEL") })
+    }
+
+    private static func checkUntypedPromptEcho() {
+        let cases: [(PromptOutcome, String)] = [(.heldBusy, "PROMPT-SENTINEL run the tests"),
+                                                (.failed, "please PROMPT-SENTINEL run the tests now")]
+        for (outcome, typed) in cases {
+            let dir = promptDir("untyped")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let rig = PromptRig(dir: dir)
+            rig.apply(.stop(lastAssistantMessage: "Ready."))
+            _ = rig.recorder.take()
+            rig.deliveries.next = outcome
+            rig.bridge.prompt(thread: 55, messageId: 50, text: "PROMPT-SENTINEL run the tests")
+            check("untyped \(outcome.rawValue): the prompt was not typed",
+                  rig.notices().map(\.1) == [outcome == .failed ? .failed : .heldBusy])
+            rig.apply(.userPromptSubmit(prompt: typed))
+            check("untyped \(outcome.rawValue): the same text typed at the Mac is echoed", rig.echoes() == 1)
+            rig.apply(.stop(lastAssistantMessage: "Tests pass."))
+            check("untyped \(outcome.rawValue): its answer replies to no prompt", rig.answers() == ["-"])
+        }
     }
 
     private static func checkPromptBridgeRestart() async {

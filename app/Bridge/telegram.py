@@ -251,12 +251,13 @@ class BotApi:
 
 
 def error_word(description: str) -> str:
-    """Telegram's refusal as one log field: its code word, such as REACTION_INVALID, or else the description up to
-    its first quote, since a quote can open text the bot sent."""
-    code = _ERROR_CODE.search(description)
+    """Telegram's refusal as one log field: its code word, such as REACTION_INVALID, or else its words. Only the
+    description before its first quote is read, since a quote can open text the bot sent."""
+    head = description.split('"')[0]
+    code = _ERROR_CODE.search(head)
     if code is not None:
         return code.group(0)
-    return _UNSAFE_LOG.sub("_", description.split('"')[0]).strip("_")[:64] or "refused"
+    return _UNSAFE_LOG.sub("_", head).strip("_")[:64] or "refused"
 
 
 def misroute_of(params: dict, result: object) -> tuple[int, int] | None:

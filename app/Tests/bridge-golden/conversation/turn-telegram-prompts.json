@@ -145,6 +145,133 @@
       ],
       "telegram_prompt" : {
         "message_id" : 7103,
+        "text" : "summarize the log"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "summarize the log",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PreCompact",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t",
+        "trigger" : "auto"
+      },
+      "posts" : [
+        {
+          "html" : false,
+          "parts" : [
+            "🗜 Compacting the conversation"
+          ],
+          "silent" : true
+        }
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "compact",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "The log is clean.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "The log is clean."
+          ],
+          "reply_to" : 7103,
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7104,
+        "text" : "count to a million"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "count to a million",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "<task-notification>\n<task-id>bt1</task-id>\n<status>completed</status>\n</task-notification>",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "The job finished.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "The job finished."
+          ],
+          "silent" : false
+        }
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7105,
         "text" : "what is 9+9"
       }
     },
@@ -174,7 +301,7 @@
           "parts" : [
             "⚠️ Error: rate_limit"
           ],
-          "reply_to" : 7103,
+          "reply_to" : 7105,
           "silent" : false
         }
       ]

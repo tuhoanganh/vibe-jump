@@ -150,7 +150,9 @@ extension SelfTest {
         check("plumbing: a SessionStart posts no conversation message", hooks.isEmpty)
 
         feed(.userPromptSubmit(prompt: "<system-reminder>injected</system-reminder>"))
-        check("plumbing: a system-injected prompt is skipped", hooks.isEmpty)
+        check("plumbing: a system-injected prompt carries no text, only that a system turn began",
+              hooks == [.systemTurn(key)], "\(hooks)")
+        hooks = []
 
         feed(.userPromptSubmit(prompt: "hello"))
         check("plumbing: a user prompt carries the card text and the raw payload",
@@ -214,7 +216,7 @@ extension SelfTest {
              session: bgSession)
         feed(.stop(lastAssistantMessage: "The job finished."), background: BackgroundTasks(), session: bgSession)
         check("plumbing: a task-notification turn carries its own reply and not the earlier one",
-              hooks == [.reply(bgKey, text: "The job finished.")], "\(hooks)")
+              hooks == [.systemTurn(bgKey), .reply(bgKey, text: "The job finished.")], "\(hooks)")
         hooks = []
 
         let restartSession = "99e2544e-fb61-4cc9-811d-6f6f217ab16b"
@@ -1025,7 +1027,8 @@ extension SelfTest {
                                      "tool_response": ["content": "notes"]]),
                 body("Stop", ["last_assistant_message": "After the restart."]),
             ]),
-            ("turn-telegram-prompts", ["14"] + TelegramHTML.parts(longAnswer) + ["Typed here.", "⚠️ Error: rate_limit"], [
+            ("turn-telegram-prompts", ["14"] + TelegramHTML.parts(longAnswer)
+                + ["Typed here.", "The log is clean.", "The job finished.", "⚠️ Error: rate_limit"], [
                 start,
                 telegram(7101, "what is 7+7"),
                 body("UserPromptSubmit", ["prompt": "what is 7+7"]),
@@ -1035,7 +1038,16 @@ extension SelfTest {
                 body("Stop", ["last_assistant_message": longAnswer, "background_tasks": []]),
                 body("UserPromptSubmit", ["prompt": "typed at the terminal"]),
                 body("Stop", ["last_assistant_message": "Typed here.", "background_tasks": []]),
-                telegram(7103, "what is 9+9"),
+                telegram(7103, "summarize the log"),
+                body("UserPromptSubmit", ["prompt": "summarize the log"]),
+                body("PreCompact", ["trigger": "auto"]),
+                body("SessionStart", ["source": "compact"]),
+                body("Stop", ["last_assistant_message": "The log is clean.", "background_tasks": []]),
+                telegram(7104, "count to a million"),
+                body("UserPromptSubmit", ["prompt": "count to a million"]),
+                body("UserPromptSubmit", ["prompt": notification]),
+                body("Stop", ["last_assistant_message": "The job finished.", "background_tasks": []]),
+                telegram(7105, "what is 9+9"),
                 body("UserPromptSubmit", ["prompt": "what is 9+9"]),
                 body("StopFailure", ["error": "rate_limit"]),
             ]),
@@ -1062,8 +1074,9 @@ extension SelfTest {
                   sounding == replies, "\(sounding)")
             if name == "turn-telegram-prompts" {
                 let threaded = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }.map { $0["reply_to"] as? Int }
-                check("conversation turns: each Telegram prompt's answer or error replies to it, and a terminal turn's does not",
-                      threaded == [7101, 7102, nil, 7103], "\(threaded)")
+                check("conversation turns: each Telegram prompt's answer or error replies to it, through an auto-compact, "
+                      + "and a terminal turn's or a system turn's after an interrupt does not",
+                      threaded == [7101, 7102, nil, 7103, nil, 7105], "\(threaded)")
             }
             let document: [String: Any] = [
                 "case": name,

@@ -3390,12 +3390,39 @@ def _check_core_prompt_threading(tmp: Path) -> None:
     _eq(any("what is" in name or "restart" in name for name, _ in log.events), False)
 
 
+def _check_core_untyped_prompt_echo(tmp: Path) -> None:
+    for outcome, typed_text in ((prompts.Outcome.HELD_BUSY, "run the tests"),
+                                (prompts.Outcome.FAILED, "please run the tests now")):
+        core = core_module.Core.start(store.Saved())
+        _open_session(core)
+        effects = _say(core, 61, "run the tests")
+        _eq(_prompt_jobs(effects), [(61, ("run the tests",))])
+        _settle(core, effects, outcome)
+        typed = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt=typed_text)])], 1001.0)
+        _eq([m.post.parts for m in _messages(typed)], [tuple(conversation.echo_parts(typed_text))])
+        _eq(_answers(_stop(core, "Tests pass.", 1002.0)), [[None]])
+
+
+def _check_core_held_message_columns(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal")])], 1000.0)
+    _stop(core, "Plain.", 1001.0)
+    _typed(core, 71, "from Telegram", 1002.0)
+    _stop(core, "Threaded.", 1003.0)
+    path = tmp / "columns-state.json"
+    store.save_state(path, core.snapshot())
+    rows = json.loads(path.read_text(encoding="utf-8"))["messages"]
+    _eq([(len(row), row[6] if len(row) == 7 else None) for row in rows], [(6, None), (6, None), (7, 71)])
+    _eq(_answers(core_module.Core.start(store.load_state(path)).handle([], 2000.0)), [[None], [71]])
+
+
 def _check_api_refusal_logged(tmp: Path) -> None:
     def refusal(description: str) -> tuple:
         return 400, {"ok": False, "error_code": 400, "description": description}
 
     server, _ = _bot_server([refusal("Bad Request: REACTION_INVALID"),
-                             refusal('Bad Request: can\'t parse entities: Unsupported start tag "secret" at byte 3')])
+                             refusal('Bad Request: can\'t parse entities: Unsupported start tag "SECRET_TAG" at byte 3')])
     path = tmp / "refusal.log"
     log = store.SafeLog(path, API_TOKEN)
     try:
@@ -3762,7 +3789,11 @@ def main(argv: list[str]) -> int:
             ("each Telegram prompt's answer or error replies to it, two queued prompts each get their own, a "
              "multi-part answer replies once, and a terminal turn, an interrupted turn, or a restart threads nothing",
              lambda: _check_core_prompt_threading(tmp)),
-            ("a refused call logs Telegram's error word, never text after a quote",
+            ("a held or failed prompt leaves no echo, so the same text typed at the terminal is echoed and its answer "
+             "threads nothing", lambda: _check_core_untyped_prompt_echo(tmp)),
+            ("a held message row has a 7th reply_to column only when threaded, so a v32 bridge keeps the rest, and "
+             "both shapes load", lambda: _check_core_held_message_columns(tmp)),
+            ("a refused call logs Telegram's error word, never text after a quote, even an uppercase word",
              lambda: _check_api_refusal_logged(tmp)),
             ("a wrapped dim suggestion is an empty box, while wrapped plain text or a plain Try \"…\" is a draft",
              _check_box_wrapped),

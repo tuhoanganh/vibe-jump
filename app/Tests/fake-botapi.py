@@ -16,6 +16,11 @@ MESSAGE_IDS = itertools.count(1000)
 THREAD_IDS = itertools.count(1)
 
 
+def valid_reaction(reaction):
+    return isinstance(reaction, list) and all(
+        isinstance(item, dict) and item.get("type") == "emoji" and item.get("emoji") in REACTIONS for item in reaction)
+
+
 def parse_multipart(raw, content_type):
     """Enough of multipart/form-data to name the fields, count the file parts, and size them."""
     boundary = ""
@@ -241,8 +246,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"ok": False, "error_code": 429,
                                    "description": f"Too Many Requests: retry after {seconds}",
                                    "parameters": {"retry_after": seconds}})
-        if method == "setMessageReaction" and any(
-                r.get("emoji") not in REACTIONS for r in params.get("reaction") or [] if isinstance(r, dict)):
+        if method == "setMessageReaction" and not valid_reaction(params.get("reaction")):
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: REACTION_INVALID"})
         if method == "deleteMessage":
@@ -343,8 +347,8 @@ class Handler(BaseHTTPRequestHandler):
         if method in ("pinChatMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage",
                       "setMessageReaction") and "message_id" in params:
             entry["message_id"] = params["message_id"]
-        if method == "setMessageReaction":
-            entry["reaction"] = [r.get("emoji") for r in params.get("reaction") or [] if isinstance(r, dict)]
+        if method == "setMessageReaction" and valid_reaction(params.get("reaction")):
+            entry["reaction"] = [r["emoji"] for r in params["reaction"]]
         markup = params.get("reply_markup")
         if isinstance(markup, dict):
             keys = [b for row in markup.get("inline_keyboard") or [] for b in row]

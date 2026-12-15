@@ -143,6 +143,13 @@ class Echoes:
             self._by_session.pop(session_id, None)
         return match[2]
 
+    def forget(self, session_id: model.SessionId, message_id: int) -> None:
+        entries = [entry for entry in self._by_session.get(session_id, []) if entry[2] != message_id]
+        if entries:
+            self._by_session[session_id] = entries
+        else:
+            self._by_session.pop(session_id, None)
+
     def _prune(self, session_id: model.SessionId, now: float) -> None:
         entries = self._by_session.get(session_id)
         if entries is None:

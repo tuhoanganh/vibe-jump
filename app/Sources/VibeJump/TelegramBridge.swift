@@ -674,11 +674,11 @@ final class TelegramBridge {
         reconcile()
     }
 
+    /// Not starting: an auto-compact mid-turn sends SessionStart(source=compact), and the turn's answer still follows.
+    private static let turnOver: Set<PromptPhase> = [.done, .waiting, .failed, .ended]
+
     private func dropEndedTurns() {
-        for key in turnPrompts.keys {
-            let phase = gateState(key).phase
-            if phase.deliverable || phase == .failed || phase == .ended { turnPrompts[key] = nil }
-        }
+        for key in turnPrompts.keys where Self.turnOver.contains(gateState(key).phase) { turnPrompts[key] = nil }
     }
 
     func reconcile() {
@@ -766,6 +766,7 @@ final class TelegramBridge {
                 let free = GateDecision.decide(gate) == .deliver
                 let outcome: PromptOutcome = free ? delivery(key, lines) : (gate.ask ? .heldDialog : .heldBusy)
                 log("tg prompt deliver \(sid8(key)) message=\(id) lines=\(lines.count) \(outcome.rawValue)")
+                if outcome != .delivered { echoes.forget(message: id, for: key) }
                 if var queue = prompts[key] {
                     let now = clock().timeIntervalSince1970
                     if !free { work += queue.setState(gate, now: now) }
@@ -1029,6 +1030,8 @@ final class TelegramBridge {
                                          silent: true, html: true, priority: .reply,
                                          sequence: nextSequence()))
             }
+        case .systemTurn:
+            turnPrompts[key] = nil
         case .notification(_, let type):
             let line: String?
             switch type {

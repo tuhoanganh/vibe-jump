@@ -41,7 +41,8 @@ SPOOL_TICK_S = 0.25
 MAX_LIVE_LISTS = 5
 
 _SID_RE = re.compile(r"[A-Za-z0-9]{1,8}")
-_TURN_OVER = prompts.DELIVERABLE | frozenset(("failed", "ended"))
+# Not starting: an auto-compact mid-turn sends SessionStart(source=compact), and the turn's answer still follows.
+_TURN_OVER = frozenset(("done", "waiting", "failed", "ended"))
 
 
 class _Poison(Exception):
@@ -290,7 +291,8 @@ class Core:
         notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to, note.reaction]
                  for nid, note in self.notes.items()]
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
-                     held.post.html, int(held.post.priority), held.post.reply_to]
+                     held.post.html, int(held.post.priority)]
+                    + ([] if held.post.reply_to is None else [held.post.reply_to])
                     for mid, held in self.messages.items()]
         return store.Saved(
             last_update_id=self.last_update_id,
@@ -395,6 +397,7 @@ class Core:
         if kind is EventKind.USER_PROMPT_SUBMIT:
             posts = conversation.posts_for(event)
             if not posts:
+                self.turn_prompts.pop(session_id, None)
                 return
             self.turn_notices[session_id] = TurnNotice()
             answered = self.echoes.take(event.prompt or "", session_id, now)
@@ -711,6 +714,8 @@ class Core:
     def _on_prompt_done(self, done: PromptDone, now: float) -> None:
         job = done.job
         self._log("tg prompt outcome", sid=_sid8(job.session_id), msg=job.message_id, outcome=done.outcome)
+        if done.outcome is not prompts.Outcome.DELIVERED:
+            self.echoes.forget(job.session_id, job.message_id)
         queue = self.prompts.get(job.session_id)
         if queue is not None:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)

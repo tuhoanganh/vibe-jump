@@ -881,6 +881,17 @@ NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$PORT/bot$TOKEN/setMyProfilePhoto")"
 same "the fake accepts the photo JSON shape" "$NEW_CODE" "200"
 
+reaction_code() {
+  curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    --data-binary "{\"chat_id\":-1005617049053,\"message_id\":1,\"reaction\":$1}" \
+    "http://127.0.0.1:$PORT/bot$TOKEN/setMessageReaction"
+}
+same "the fake accepts a listed emoji reaction" "$(reaction_code '[{"type":"emoji","emoji":"👀"}]')" "200"
+same "the fake refuses an emoji outside the reaction list" "$(reaction_code '[{"type":"emoji","emoji":"👍️"}]')" "400"
+same "the fake refuses a reaction that is not a list" "$(reaction_code '{"type":"emoji","emoji":"👀"}')" "400"
+same "the fake refuses a reaction item without an emoji" "$(reaction_code '[{"type":"emoji"}]')" "400"
+same "the fake refuses a reaction item that is not an object" "$(reaction_code '["👀"]')" "400"
+
 SUPPORT3="$T/support3"
 LOG3="$T/idle.log"
 SERVE3_LOG="$T/idle.out"
