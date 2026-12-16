@@ -162,6 +162,8 @@ enum TopicOp: Equatable, Sendable {
     var queuePriority: TelegramPriority {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
+        // The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
+        case .notice(_, _, _, .delivered, _): .reply
         case .postOpening, .editOpening, .notice: .notice
         case .postMessage(_, _, let post): post.priority
         case .deleteMessage: .reply
@@ -181,9 +183,10 @@ enum TopicOp: Equatable, Sendable {
 
     var postThread: Int? {
         switch self {
-        case .postMessage(_, let threadId, _), .postList(_, let threadId, _, _): threadId
+        case .postMessage(_, let threadId, _), .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _):
+            threadId
         case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postStatus, .editStatus, .pinStatus,
-             .probeTopic, .deleteMessage, .editList, .ask, .notice: nil
+             .probeTopic, .deleteMessage, .editList, .ask: nil
         }
     }
 

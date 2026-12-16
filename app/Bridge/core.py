@@ -848,8 +848,10 @@ class Core:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
 
     def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
-        self._add_note(str(session_id), reply.text, reply.silent, Priority.NOTICE, message_id,
-                       reaction=reply is prompts.Reply.DELIVERED)
+        reaction = reply is prompts.Reply.DELIVERED
+        # The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
+        self._add_note(str(session_id), reply.text, reply.silent, Priority.REPLY if reaction else Priority.NOTICE,
+                       message_id, reaction=reaction)
         self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
 
     def _prompt_refs(self) -> list[list]:
