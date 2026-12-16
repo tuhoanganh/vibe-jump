@@ -196,6 +196,7 @@ extension SelfTest {
         checkTelegramConversation(samplesDir: samplesDir)
         await checkTelegramAsks()
         await checkTelegramPrompts(samplesDir: samplesDir)
+        await checkTelegramCommands(samplesDir: samplesDir)
         await checkBridgeNotify()
         await checkRuntimeReadiness()
         await checkTopicListedNames()
@@ -292,10 +293,10 @@ extension SelfTest {
 
         let commandUpdate = #"{"update_id":1002,"message":{"message_id":12,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list"}}"#
         check("a recorded General /list parses as a command",
-              inbound(commandUpdate) == .command(threadId: nil, name: "list", args: ""))
+              inbound(commandUpdate) == .command(threadId: nil, messageId: 12, name: "list", args: "", sentAt: nil))
         let keyUpdate = #"{"update_id":1003,"message":{"message_id":13,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/key Enter"}}"#
         check("a command keeps its arguments",
-              inbound(keyUpdate) == .command(threadId: nil, name: "key", args: "Enter"))
+              inbound(keyUpdate) == .command(threadId: nil, messageId: 13, name: "key", args: "Enter", sentAt: nil))
 
         let forceUpdate = #"{"update_id":1004,"message":{"message_id":14,"is_topic_message":true,"message_thread_id":60,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"force answer","reply_to_message":{"message_id":62}}}"#
         check("a ForceReply answer matches the stored message id",
@@ -320,7 +321,7 @@ extension SelfTest {
         check("a command addressed to another bot drops as other-bot", inbound(otherBot) == .drop(.otherBot))
         let addressed = #"{"update_id":1011,"message":{"message_id":22,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/list@jarvis_circle_bot"}}"#
         check("a command addressed to this bot parses",
-              inbound(addressed) == .command(threadId: nil, name: "list", args: ""))
+              inbound(addressed) == .command(threadId: nil, messageId: 22, name: "list", args: "", sentAt: nil))
         let unknown = #"{"update_id":1012,"message":{"message_id":23,"chat":{"id":-1005617049053},"from":{"id":263847120},"text":"/zzzznope"}}"#
         check("an unknown slash command parses as a prompt, not a bridge command",
               inbound(unknown) == .prompt(threadId: nil, messageId: 23, text: "/zzzznope"))

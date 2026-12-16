@@ -27,8 +27,9 @@ import time
 from pathlib import Path
 
 import store
-from model import (AnswerDone, AnswerJob, AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, PaneId, ProbeDone,
-                   ProbeJob, PromptDone, PromptJob, QuestionJob)
+from model import (AnswerDone, AnswerJob, AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, KeyDone, KeyJob,
+                   KillDone, KillJob, PaneId, ProbeDone, ProbeJob, PromptDone, PromptJob, QuestionJob, ScreenDone,
+                   ScreenJob)
 from prompts import Box, BoxKind, Outcome, classify_box
 
 ANSWER_PY = store.BRIDGE_DIR.parent / "answer.py"
@@ -56,7 +57,7 @@ class Locked(enum.Enum):
     QUIET = "quiet"
 
 
-def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | Locked:
+def pane_lock(pane: PaneId, locks: Path = LOCKS, quiet: bool = True) -> int | Locked:
     """The lock answer.py takes for this pane. The file holds the time of the pane's last key."""
     locks.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(locks / f"pane-{pane.value[1:]}.lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -70,7 +71,7 @@ def pane_lock(pane: PaneId, locks: Path = LOCKS) -> int | Locked:
     except (ValueError, OSError):
         last = 0.0
     # The stamp is rounded to the millisecond, so a read right after it can come out a hair negative.
-    if -1.0 <= time.time() - last < QUIET_S:
+    if quiet and -1.0 <= time.time() - last < QUIET_S:
         os.close(fd)
         return Locked.QUIET
     return fd
@@ -136,7 +137,7 @@ class Hands:
         while True:
             self._inbox.put(self.do(self._jobs.get()))
 
-    def do(self, job: AnswerJob | QuestionJob | ProbeJob | PromptJob) -> AnswerDone | ProbeDone | PromptDone:
+    def do(self, job: AnswerJob | QuestionJob | ProbeJob | PromptJob | ScreenJob | KeyJob | KillJob):
         """Every job gets its result, so no ask waits on a press forever and no prompt waits on a delivery."""
         try:
             if isinstance(job, AnswerJob):
@@ -145,13 +146,34 @@ class Hands:
                 return AnswerDone(job, self.question(job))
             if isinstance(job, PromptJob):
                 return PromptDone(job, self.prompt(job))
+            if isinstance(job, ScreenJob):
+                return ScreenDone(job, self.screen(job))
+            if isinstance(job, KeyJob):
+                return KeyDone(job, self.key(job))
+            if isinstance(job, KillJob):
+                return KillDone(job, self.kill(job))
             return ProbeDone(job, *self.probe(job))
         except Exception:
             self._event("hands failed")
             # The prompt may already be typed, and a retry would type it twice.
             if isinstance(job, PromptJob):
                 return PromptDone(job, Outcome.FAILED)
+            if isinstance(job, ScreenJob):
+                return ScreenDone(job, None)
+            if isinstance(job, KeyJob):
+                return KeyDone(job, "failed")
+            if isinstance(job, KillJob):
+                return KillDone(job, "failed")
             return ProbeDone(job, None) if isinstance(job, ProbeJob) else AnswerDone(job, AnswerUnknown())
+
+    def screen(self, job: ScreenJob) -> str | None:
+        return None
+
+    def key(self, job: KeyJob) -> str:
+        return "failed"
+
+    def kill(self, job: KillJob) -> str:
+        return "failed"
 
     def prompt(self, job: PromptJob) -> Outcome:
         """Types the prompt when the box reads empty under the pane lock. A lock another answer holds means a

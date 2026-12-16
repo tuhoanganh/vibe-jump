@@ -28,6 +28,7 @@ The input-box screens under fixtures/claude-2.1.345/box are real captures; each 
 from __future__ import annotations
 
 import fcntl
+import html
 import json
 import os
 import queue
@@ -38,8 +39,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import asks
+import commands
 import avatar
 import conversation
+import fcntl
 import core as core_module
 import model
 import prompts
@@ -337,7 +340,14 @@ def _check_parse() -> None:
     _eq(_item(_message(text="/status@otherbot"), cfg), Drop(DropReason.OTHER_BOT))
     _eq(_item(_message(), cfg), Text(None, 10, None, "hello"))
     _eq(_item(_message(text="/status", message_thread_id=7), cfg),
-        Command(7, 10, CommandName.STATUS, ""))
+        Command(7, 10, CommandName.STATUS, "", None))
+    _eq(_item(_message(text="/status", message_thread_id=7, date=1700000000), cfg),
+        Command(7, 10, CommandName.STATUS, "", 1700000000))
+    _eq(_item(_message(text="/key\tup", date=1700000000), cfg),
+        Command(None, 10, CommandName.KEY, "up", 1700000000))
+    _eq(_item(_message(text="/rename two\nlines", date=1700000000), cfg),
+        Command(None, 10, CommandName.RENAME, "two\nlines", 1700000000))
+    _eq(_item(_message(text="/status", date=True), cfg), Command(None, 10, CommandName.STATUS, "", None))
     _eq(_item(_message(text="/word now"), cfg), Text(None, 10, None, "/word now"))
     ok_cb = {"update_id": 1, "callback_query": {
         "id": "cb1", "from": {"id": 263847120},
@@ -407,7 +417,7 @@ def _check_pin_batch() -> None:
                                          entry(73, OWNER, "/status")], _username_cfg(), before)
     _eq(batch, [Update(71, Pinned(None, 71), OWNER_PIN),
                 Update(72, Drop(DropReason.PIN_MISMATCH)),
-                Update(73, Command(None, 73, CommandName.STATUS, ""))])
+                Update(73, Command(None, 73, CommandName.STATUS, "", None))])
     _eq((before, after), ({}, {"tuhoang0": 263847120}))
 
 
@@ -900,6 +910,17 @@ def _check_op_keys() -> None:
     calls = telegram.calls_for(probe, CHAT)
     _eq([call[0] for call in calls], ["editForumTopic"])
     _eq(calls[0][1], {"chat_id": CHAT, "message_thread_id": 42, "name": "t"})
+    kill_note = model.SendNote(sid, 42, 7, "Kill this session?", True, model.Priority.NOTICE, 21,
+                               False, (("Confirm", "kill:tok:0"),))
+    _eq(topics.op_key(kill_note), ("note", 7))
+    _eq(topics.priority(kill_note), model.Priority.NOTICE)
+    _eq(topics.cost(kill_note), 1)
+    _eq(topics.post_thread(kill_note), 42)
+    note_calls = telegram.calls_for(kill_note, CHAT)
+    _eq([call[0] for call in note_calls], ["sendMessage"])
+    _eq(note_calls[0][1]["reply_markup"],
+        {"inline_keyboard": [[{"text": "Confirm", "callback_data": "kill:tok:0"}]]})
+    _eq(note_calls[0][1]["reply_parameters"], {"message_id": 21, "allow_sending_without_reply": True})
 
 
 API_TOKEN = "123456:SELFTEST-SECRET"
@@ -3952,6 +3973,376 @@ def _check_hands_prompt(tmp: Path) -> None:
                 os.environ[name] = value
 
 
+
+def _command_core(log=None, pane: str | None = "%1"):
+    core = core_module.Core.start(store.Saved(), log=log)
+    _open_session(core, pane=pane)
+    return core
+
+
+def _send_command(core, name: str, args: str = "", message_id: int = 11, thread: int | None = 42,
+                  sent_at: int | None = None, now: float = 1000.0):
+    update = model.Update(core.last_update_id + 1,
+                          model.Command(thread, message_id, model.CommandName[name.upper()], args, sent_at))
+    return core.handle([update], now)
+
+
+def _command_notes(effects) -> list[tuple[str, int | None]]:
+    return [(op.html, op.reply_to) for op in effects.ops if isinstance(op, model.SendNote)]
+
+
+def _has_reaction(notes: list[model.Note], message_id: int) -> bool:
+    return any(op.reaction and op.reply_to == message_id and op.html == "\U0001F440"
+               and op.priority is model.Priority.REPLY for op in notes)
+
+
+def _check_core_commands(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = _command_core(log)
+    escaped = asks.escape
+
+    screen_eff = _send_command(core, "screen", message_id=11)
+    screen_job = next(job for job in screen_eff.jobs if isinstance(job, model.ScreenJob))
+    _eq((screen_job.session_id, screen_job.pane, screen_job.message_id), (model.SessionId(SID), model.PaneId("%1"), 11))
+    shown = core.handle([model.ScreenDone(screen_job, "<80>x<24>\n<pre>hi</pre>")], 1000.5)
+    note = next(op for op in shown.ops if isinstance(op, model.SendNote))
+    _eq((note.html, note.silent, note.priority, note.reply_to),
+        ("<80>x<24>\n<pre>hi</pre>", True, model.Priority.NOTICE, 11))
+    calls = telegram.calls_for(note, CHAT)
+    _eq((calls[0][0], calls[0][1]["parse_mode"], calls[0][1]["disable_notification"],
+         calls[0][1]["reply_parameters"], calls[0][1]["message_thread_id"]),
+        ("sendMessage", "HTML", True, {"message_id": 11, "allow_sending_without_reply": True}, 42))
+    failed = core.handle([model.ScreenDone(screen_job, None)], 1000.5)
+    _eq(_command_notes(failed), [(escaped(commands.CommandReply.TERMINAL_FAILED.text), 11)])
+
+    esc_eff = _send_command(core, "esc", message_id=12)
+    key_job = next(job for job in esc_eff.jobs if isinstance(job, model.KeyJob))
+    _eq((key_job.session_id, key_job.pane, key_job.message_id, key_job.key),
+        (model.SessionId(SID), model.PaneId("%1"), 12, commands.CommandKey.ESC))
+    sent = core.handle([model.KeyDone(key_job, "sent")], 1000.5)
+    react = next(op for op in sent.ops if isinstance(op, model.SendNote))
+    _eq((react.html, react.reply_to, react.reaction, react.priority), ("\U0001F440", 12, True, model.Priority.REPLY))
+    _eq(telegram.calls_for(react, CHAT)[0][0], "setMessageReaction")
+    _eq(_command_notes(core.handle([model.KeyDone(key_job, "busy")], 1000.5)),
+        [(escaped(commands.CommandReply.ANSWER_BUSY.text), 12)])
+    _eq(_command_notes(core.handle([model.KeyDone(key_job, "failed")], 1000.5)),
+        [(escaped(commands.CommandReply.TERMINAL_FAILED.text), 12)])
+
+    idle = _send_command(core, "interrupt", message_id=13)
+    _eq([job.key for job in idle.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.ESC])
+    core.handle([_batch([_hook("PreToolUse", SID, pane="%1", tool_name="Bash",
+                              tool_input={"command": "true"})])], 1000.5)
+    working = _send_command(core, "interrupt", message_id=14)
+    _eq([job.key for job in working.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.CTRL_C])
+
+    key_eff = _send_command(core, "key", "down", message_id=15)
+    _eq([job.key for job in key_eff.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.DOWN])
+    bogus = _send_command(core, "key", "bogus", message_id=16)
+    _eq(bogus.jobs, ())
+    _eq(_command_notes(bogus), [(escaped(commands.CommandReply.KEY_USAGE.text), 16)])
+
+    rename_eff = _send_command(core, "rename", "S43 name", message_id=17)
+    _eq(core.sessions[model.SessionId(SID)].name, "S43 name")
+    rename = next(op for op in rename_eff.ops if isinstance(op, model.RenameTopic))
+    _eq(rename.title.endswith("S43 name"), True)
+    _eq(_has_reaction([op for op in rename_eff.ops if isinstance(op, model.SendNote)], 17), True)
+
+    status_eff = _send_command(core, "status", message_id=18)
+    session = core.sessions[model.SessionId(SID)]
+    want_status = html.escape(topics.status_text(session.live, session.meta, session.pane is None, 1000.0))
+    _eq(_command_notes(status_eff), [(want_status, 18)])
+
+    general = _send_command(core, "screen", message_id=19, thread=None)
+    _eq(_command_notes(general), [("Not yet", None)])
+    listed = _send_command(core, "list", message_id=20)
+    _eq((listed.jobs, _command_notes(listed)), ((), [("Not yet", None)]))
+
+    queue_core = _command_core()
+    queue_core.handle([_batch([_hook("PreToolUse", SID, pane="%1", tool_name="Bash",
+                                     tool_input={"command": "true"})])], 1000.0)
+    queue_core.handle([model.Update(1, model.Text(42, 30, 1, "queued prompt"))], 1001.0)
+    _eq(queue_core.snapshot().prompts, [[SID, 30]])
+    queued_esc = _send_command(queue_core, "esc", message_id=31, now=1001.0)
+    _eq(([job.key for job in queued_esc.jobs if isinstance(job, model.KeyJob)], queue_core.snapshot().prompts),
+        ([commands.CommandKey.ESC], [[SID, 30]]))
+
+    stale = _send_command(core, "esc", message_id=33, sent_at=879, now=1000.0)
+    _eq((stale.jobs, _command_notes(stale)), ((), [(escaped(commands.CommandReply.STALE.text), 33)]))
+    fresh = _send_command(core, "esc", message_id=34, sent_at=880, now=1000.0)
+    _eq(len([job for job in fresh.jobs if isinstance(job, model.KeyJob)]), 1)
+
+    ended_core = _command_core()
+    ended_core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="other")])], 1000.0)
+    ended = _send_command(ended_core, "screen", message_id=35)
+    _eq((ended.jobs, _command_notes(ended)), ((), [(escaped(commands.CommandReply.ENDED.text), 35)]))
+
+    read_only = _command_core(pane=None)
+    ro = _send_command(read_only, "screen", message_id=36)
+    _eq((ro.jobs, _command_notes(ro)), ((), [(escaped(commands.CommandReply.READ_ONLY.text), 36)]))
+    ro_rename = _send_command(read_only, "rename", "n", message_id=37)
+    _eq(_has_reaction([op for op in ro_rename.ops if isinstance(op, model.SendNote)], 37), True)
+
+    texts = [fields for name, fields in log.events if name in ("tg command", "tg command done")]
+    _eq(any("S43 name" in repr(fields) for fields in texts), False)
+
+
+def _check_core_kill_confirm(tmp: Path) -> None:
+    core = _command_core()
+    eff = _send_command(core, "kill", message_id=21)
+    note = next(op for op in eff.ops if isinstance(op, model.SendNote))
+    _eq((note.html, note.silent, note.reply_to, len(note.keyboard)),
+        (asks.escape(commands.CommandReply.KILL_CONFIRM.text), True, 21, 1))
+    label, data = note.keyboard[0]
+    _eq((label, data.startswith("kill:") and data.endswith(":0")), ("Confirm", True))
+    _eq(eff.jobs, ())
+    _eq(core.snapshot().notes, [])
+
+    token = data.split(":")[1]
+    def press(callback_id: str, now: float, message_id: int = 600):
+        return core.handle([model.Update(core.last_update_id + 1,
+                                         model.Press(callback_id, message_id, "kill", token, 0))], now)
+    first = press("cb1", 1001.0)
+    answers = [op for op in first.ops if isinstance(op, model.AnswerPress)]
+    jobs = [job for job in first.jobs if isinstance(job, model.KillJob)]
+    _eq(([(a.callback_id, a.text) for a in answers], len(jobs)), ([("cb1", commands.CommandReply.KILLING.text)], 1))
+    _eq((jobs[0].session_id, jobs[0].pane, jobs[0].message_id), (model.SessionId(SID), model.PaneId("%1"), 21))
+    second = press("cb2", 1001.5)
+    _eq(([op.text for op in second.ops if isinstance(op, model.AnswerPress)],
+         [job for job in second.jobs if isinstance(job, model.KillJob)]),
+        ([commands.CommandReply.EXPIRED.text], []))
+
+    done = core.handle([model.KillDone(jobs[0], "killed")], 1002.0)
+    close = next(op for op in done.ops if isinstance(op, model.CloseTopic))
+    _eq((close.reason, core.sessions[model.SessionId(SID)].pane_gone), (model.CloseReason.KILLED, True))
+
+    for callback_id, outcome, now, reply in (("cb3", "refused", 1003.0, commands.CommandReply.KILL_REFUSED),
+                                             ("cb4", "failed", 1004.0, commands.CommandReply.KILL_FAILED)):
+        other = _command_core()
+        kill_eff = _send_command(other, "kill", message_id=22)
+        kill_note = next(op for op in kill_eff.ops if isinstance(op, model.SendNote))
+        token2 = kill_note.keyboard[0][1].split(":")[1]
+        pressed = other.handle([model.Update(other.last_update_id + 1,
+                                             model.Press(callback_id, 610, "kill", token2, 0))], 1001.0)
+        job2 = next(job for job in pressed.jobs if isinstance(job, model.KillJob))
+        result = other.handle([model.KillDone(job2, outcome)], now)
+        _eq(_command_notes(result), [(asks.escape(reply.text), 22)])
+        _eq(other.sessions[model.SessionId(SID)].pane_gone, False)
+
+    late_core = _command_core()
+    late_eff = _send_command(late_core, "kill", message_id=23, now=1000.0)
+    late_note = next(op for op in late_eff.ops if isinstance(op, model.SendNote))
+    token3 = late_note.keyboard[0][1].split(":")[1]
+    late = late_core.handle([model.Update(late_core.last_update_id + 1,
+                                          model.Press("cb5", 620, "kill", token3, 0))], 1061.0)
+    _eq(([op.text for op in late.ops if isinstance(op, model.AnswerPress)],
+         [job for job in late.jobs if isinstance(job, model.KillJob)]),
+        ([commands.CommandReply.EXPIRED.text], []))
+
+    ended_core = _command_core()
+    ended_eff = _send_command(ended_core, "kill", message_id=24, now=1000.0)
+    ended_note = next(op for op in ended_eff.ops if isinstance(op, model.SendNote))
+    token4 = ended_note.keyboard[0][1].split(":")[1]
+    ended_core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="other")])], 1000.5)
+    ended = ended_core.handle([model.Update(ended_core.last_update_id + 1,
+                                            model.Press("cb6", 630, "kill", token4, 0))], 1001.0)
+    _eq(([op.text for op in ended.ops if isinstance(op, model.AnswerPress)],
+         [job for job in ended.jobs if isinstance(job, model.KillJob)]),
+        ([commands.CommandReply.ENDED.text], []))
+
+
+def _check_hands_commands(tmp: Path) -> None:
+    locks = tmp / "cmd-locks"
+    pane = model.PaneId("%7")
+    lock_file = locks / "pane-7.lock"
+    locks.mkdir(exist_ok=True)
+    lock_file.write_text("%.3f" % (time.time() - 0.5))
+    fd = tmux.pane_lock(pane, locks, quiet=False)
+    _eq(isinstance(fd, int), True)
+    if isinstance(fd, int):
+        os.close(fd)
+    _eq(tmux.pane_lock(pane, locks), tmux.Locked.QUIET)
+    held = os.open(lock_file, os.O_RDWR)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        _eq(tmux.pane_lock(pane, locks, quiet=False), tmux.Locked.HELD)
+    finally:
+        os.close(held)
+
+    class Fake:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+            self.reply: str | None = None
+            self.fail: tuple | None = None
+
+        def __call__(self, *args: str, stdin: str | None = None) -> str | None:
+            self.calls.append(args)
+            if self.fail is not None and args[:len(self.fail)] == self.fail:
+                return None
+            if args and args[0] == "display-message":
+                return self.reply
+            return ""
+
+    hands = tmux.Hands(queue.Queue(), queue.Queue(), locks=locks, settings=tmp / "settings.json")
+    fake = Fake()
+    hands._tmux = fake
+    lock_file.write_text("%.3f" % (time.time() - 0.5))
+
+    key = model.KeyJob(model.SessionId(SID), pane, 5, commands.CommandKey.DOWN)
+    fake.reply = None
+    _eq((hands.do(key).outcome, fake.calls), ("sent", [("send-keys", "-t", "%7", "Down")]))
+    _eq(time.time() - float(lock_file.read_text()) < 2.0, True)
+    fake.calls.clear()
+    held = os.open(lock_file, os.O_RDWR)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        _eq((hands.do(key).outcome, fake.calls), ("busy", []))
+    finally:
+        os.close(held)
+    fake.calls.clear()
+    fake.fail = ("send-keys", "-t", "%7", "Up")
+    _eq(hands.do(model.KeyJob(model.SessionId(SID), pane, 6, commands.CommandKey.UP)).outcome, "failed")
+    fake.fail = None
+
+    fake.calls.clear()
+    fake.reply = "80 24\n❯ \x1b[2mTry \"x\"\x1b[0m\n"
+    screen_job = model.ScreenJob(model.SessionId(SID), pane, 7)
+    done = hands.do(screen_job)
+    _eq(fake.calls, [("display-message", "-p", "-t", "%7", "#{pane_width} #{pane_height}", ";",
+                      "capture-pane", "-p", "-e", "-t", "%7", "-S", "-60")])
+    rows = [prompts._cells(line) for line in fake.reply.split("\n", 1)[1].split("\n")]
+    _eq(done, model.ScreenDone(screen_job, commands.render_screen(rows, 80, 24)))
+    fake.calls.clear()
+    fake.reply = "bad"
+    _eq(hands.do(screen_job).html, None)
+    fake.calls.clear()
+    fake.fail = ("display-message",)
+    _eq(hands.do(screen_job).html, None)
+    fake.fail = None
+
+    def kill_outcome(output: str | None, kill: str | None = "") -> tuple[str, list[tuple]]:
+        fake.calls.clear()
+        job = model.KillJob(model.SessionId(SID), pane, 8)
+        def tmux_call(*args: str, stdin: str | None = None) -> str | None:
+            fake.calls.append(args)
+            if args[0] == "display-message":
+                return output
+            if args[0] == "kill-pane":
+                return kill
+            return ""
+        hands._tmux = tmux_call
+        try:
+            return hands.do(job).outcome, list(fake.calls)
+        finally:
+            hands._tmux = fake
+    _eq(kill_outcome("bash vjprobe-x "), ("refused", [("display-message", "-p", "-t", "%7",
+                                                        "#{pane_current_command} #{session_name}")]))
+    _eq(kill_outcome("claude x ")[0], "killed")
+    _eq(kill_outcome("bash claude-x ")[0], "killed")
+    _eq(kill_outcome(None), ("failed", [("display-message", "-p", "-t", "%7",
+                                         "#{pane_current_command} #{session_name}")]))
+    _eq(kill_outcome("claude x ", None)[0], "failed")
+
+
+def _check_golden_commands(root: Path) -> tuple[int, int]:
+    path = root / "commands" / "commands.json"
+    if not path.exists():
+        return 0, 0
+    document = json.loads(path.read_text(encoding="utf-8"))
+    passed = failed = 0
+    cfg = _cfg()
+    cfg.bot_username = "vjbot"
+
+    def texts() -> None:
+        for case in document["texts"]:
+            raw = {"update_id": 1, "message": {"message_id": 11, "is_topic_message": True,
+                                               "message_thread_id": 60, "chat": {"id": CHAT, "type": "supergroup"},
+                                               "from": {"id": 263847120}, "text": case["text"]}}
+            item, _ = telegram.parse_update(raw, cfg, {})
+            if isinstance(item, model.Command):
+                got = {"kind": "command", "name": item.name.value, "args": item.args}
+            elif isinstance(item, Drop):
+                got = {"kind": "drop", "reason": item.reason.value}
+            elif isinstance(item, model.Text):
+                got = {"kind": "prompt"}
+            else:
+                got = {"kind": "other"}
+            _eq([case["text"], got], [case["text"], case["result"]])
+
+    def parses() -> None:
+        for row in document["parses"]:
+            command = commands.TopicCommand.parse(row["name"], row["args"])
+            got = {"kind": command.kind}
+            if command.value is not None:
+                got["value"] = command.value
+            want = {key: value for key, value in row.items() if key not in ("name", "args")}
+            _eq([row["name"], row["args"], got], [row["name"], row["args"], want])
+
+    def decisions() -> None:
+        for row in document["decisions"]:
+            command = commands.TopicCommand(row["command"]["kind"], row["command"].get("value"))
+            state = commands.CommandState(phase=row["phase"], ask=row["ask"], topic_open=row["topic_open"],
+                                          terminal=row["terminal"], host=row["host"], age=row["age"])
+            action = commands.CommandPlan.decide(command, state)
+            got = {"action": action.kind}
+            if action.value is not None:
+                got["value"] = action.value
+            want = {"action": row["action"]}
+            if "value" in row:
+                want["value"] = row["value"]
+            _eq([row["phase"], row["command"], got], [row["phase"], row["command"], want])
+
+    def keys() -> None:
+        _eq({key.value: {"label": key.label, "tmux": key.tmux, "bytes": key.bytes} for key in commands.CommandKey},
+            document["keys"])
+
+    def replies() -> None:
+        _eq({reply.value: reply.text for reply in commands.CommandReply}, document["replies"])
+
+    def screens() -> None:
+        for case in document["screens"]:
+            rows = [[(ch, index in set(row["faint"])) for index, ch in enumerate(row["text"])]
+                    for row in case["rows"]]
+            _eq([case["name"], commands.render_screen(rows, case["columns"], case["height"])],
+                [case["name"], case["html"]])
+
+    for name, check in [("texts", texts), ("parses", parses), ("decisions", decisions), ("keys", keys),
+                        ("replies", replies), ("screens", screens)]:
+        try:
+            check()
+        except Exception as err:
+            failed += 1
+            print(f"FAIL golden commands {name} ({err})")
+        else:
+            passed += 1
+            print(f"PASS golden commands {name}")
+    return passed, failed
+
+
+def _check_commands_fixtures(root: Path) -> tuple[int, int]:
+    folder = root.parent / "fixtures" / "claude-2.1.345" / "box"
+    passed = failed = 0
+    for name in ("empty-after-turn", "draft-one"):
+        try:
+            ansi = (folder / f"{name}.ansi.txt").read_text(encoding="utf-8")
+            cursor = [int(part) for part in (folder / f"{name}.cursor").read_text().split()[:4]]
+            rows = [prompts._cells(line) for line in ansi.split("\n")]
+            html = commands.render_screen(rows, cursor[2], cursor[3])
+            body = html.split("<pre>", 1)[1].rsplit("</pre>", 1)[0]
+            lines = body.split("\n")
+            if name == "empty-after-turn":
+                _eq(any(line == "❯" for line in lines), True)
+            else:
+                _eq(any(line.startswith("❯\xa0") and line.endswith("Reply with exactly one word: ready")
+                         for line in lines), True)
+        except Exception as err:
+            failed += 1
+            print(f"FAIL screen fixture {name} ({err})")
+        else:
+            passed += 1
+            print(f"PASS screen fixture {name}")
+    return passed, failed
+
+
 def _check_box_wrapped() -> None:
     rule = "─" * 40
     footer = "  -- INSERT --"
@@ -4217,6 +4608,12 @@ def main(argv: list[str]) -> int:
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
              "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",
              lambda: _check_hands_prompt(tmp)),
+            ("topic commands route to jobs and notes: screen, keys, rename, status, ended, read-only, stale, and "
+             "a queue unchanged by /esc", lambda: _check_core_commands(tmp)),
+            ("kill confirms with a one-use 60 s button; expired, ended, refused, and failed answer; killed closes "
+             "the topic KILLED", lambda: _check_core_kill_confirm(tmp)),
+            ("Hands keys and kills through the pane lock and renders a screen with no lock",
+             lambda: _check_hands_commands(tmp)),
         ]
         for name, check in checks:
             try:
@@ -4230,6 +4627,7 @@ def main(argv: list[str]) -> int:
     if golden_root is not None:
         for check in (_check_golden, _check_golden_topics, _check_golden_html, _check_golden_echo,
                       _check_golden_conversation, _check_golden_subagents, _check_golden_asks,
+                      _check_golden_commands, _check_commands_fixtures,
                       _check_golden_prompts, _check_box_fixtures):
             golden_passed, golden_failed = check(golden_root)
             passed += golden_passed

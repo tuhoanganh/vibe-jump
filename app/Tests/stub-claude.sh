@@ -265,17 +265,26 @@ def draw_dialog(command):
         + " Esc to cancel · Tab to amend\n")
 
 
-def key(ch):
+NAMES = {"\r": "Enter", "\n": "Enter", "\x1b": "Escape", "\x03": "C-c", "\x15": "C-u", "\x18": "C-x",
+         "\x13": "C-s", "\t": "Tab", " ": "Space"}
+SEQS = {"\x1b[A": "Up", "\x1bOA": "Up", "\x1b[B": "Down", "\x1bOB": "Down", "\x1b[C": "Right",
+        "\x1bOC": "Right", "\x1b[D": "Left", "\x1bOD": "Left", "\x1b[Z": "BTab"}
+
+
+def key(name):
     global shown, drawn
     with open(p + ".keys", "a", encoding="utf-8") as f:
-        f.write(("Enter" if ch in "\r\n" else ch) + "\n")
+        f.write(name + "\n")
     if shown:
-        if ch in "123456789":
+        if name in "123456789":
             remove(".dialog")
             shown, drawn = False, None
         return
+    if len(name) != 1:
+        return
+    ch = name
     draft = read(".draft") or ""
-    if ch == "\x03":
+    if ch == "\x03" or ch == "\x15":
         remove(".draft")
     elif ch in "\r\n":
         if draft.endswith("\\"):
@@ -288,7 +297,44 @@ def key(ch):
         write(".draft", draft + ch)
 
 
+def handle(pending):
+    while pending:
+        ch = pending[0]
+        if ch == "\x1b":
+            if len(pending) == 1:
+                return pending
+            if pending[1] in "[O":
+                at = 2
+                while at < len(pending) and not ("@" <= pending[at] <= "~"):
+                    at += 1
+                if at >= len(pending):
+                    return pending
+                seq, pending = pending[:at + 1], pending[at + 1:]
+                key(SEQS.get(seq, seq))
+                continue
+            pending = pending[1:]
+            key(NAMES["\x1b"])
+            continue
+        pending = pending[1:]
+        if ch in "\r\n":
+            key("Enter")
+        elif ch == "\x03":
+            key("C-c")
+        elif ch == "\x15":
+            key("C-u")
+        elif ch == "\x18":
+            key("C-x")
+        elif ch == "\x13":
+            key("C-s")
+        elif ch == "\t":
+            key("Tab")
+        elif ord(ch) >= 32:
+            key(ch)
+    return pending
+
+
 decoder = codecs.getincrementaldecoder("utf-8")("replace")
+pending = ""
 shown, drawn = False, None
 while True:
     if read(".question"):
@@ -309,8 +355,10 @@ while True:
         data = os.read(0, 4096)
         if not data:
             sys.exit(0)
-        for ch in decoder.decode(data):
-            key(ch)
+        pending = handle(pending + decoder.decode(data))
+    elif pending == "\x1b":
+        pending = ""
+        key("Escape")
 '
 box
 dir="${1:-}"

@@ -9,6 +9,12 @@ enum ITermScreen: Equatable, Sendable {
     case failed(Int)
 }
 
+enum ITermGrab: Equatable, Sendable {
+    case screen(text: String, columns: Int, rows: Int)
+    case gone
+    case failed(Int)
+}
+
 /// What typing into a Mac session's iTerm2 tab did.
 enum ITermTyping: Equatable, Sendable {
     case sent
@@ -33,6 +39,13 @@ enum ITermTyping: Equatable, Sendable {
     func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure>
     /// Types `text` and then Enter, only while the session's screen still equals `expected`.
     func type(session: String, expected: String, text: String) -> ITermTyping
+    func grab(session: String) -> ITermGrab
+    func key(session: String, bytes: String) -> ITermTyping
+}
+
+extension ITermScripting {
+    func grab(session: String) -> ITermGrab { .failed(0) }
+    func key(session: String, bytes: String) -> ITermTyping { .failed(0) }
 }
 
 /// For a test instance and the self-test: no iTerm2 is ever addressed.
@@ -40,6 +53,8 @@ struct ITermUnavailable: ITermScripting {
     func screen(session: String) -> ITermScreen { .failed(0) }
     func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure> { .failure(.cookie(0)) }
     func type(session: String, expected: String, text: String) -> ITermTyping { .failed(0) }
+    func grab(session: String) -> ITermGrab { .failed(0) }
+    func key(session: String, bytes: String) -> ITermTyping { .failed(0) }
 }
 
 /// Types a Telegram prompt into a Mac session's iTerm2 tab (S0.3): one `write text` with the lines joined by

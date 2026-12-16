@@ -841,7 +841,7 @@ say 6102 "$THREE"
 three_typed() { typed7 2 1 "$THREE"; }
 ck "a three-line prompt with quotes and \$(...) arrives as one prompt, exactly" \
   eval 'wait_for "reacted 6102" && wait_for three_typed'
-ck "no Escape reaches the pane" [ -z "$(grep "$(printf '\033')" "$STUB7/$N7.keys")" ]
+ck "no Escape reaches the pane" [ -z "$(grep '^Escape$' "$STUB7/$N7.keys")" ]
 ck "no tmux buffer is left behind" [ -z "$(tmux list-buffers 2>/dev/null)" ]
 turn7 "$THREE"
 ck "the next prompt's answer replies to that prompt" wait_for "[ \"\$(Q replied $T7 7102 4)\" = yes ]"
@@ -890,7 +890,7 @@ sleep 1
 say 6106 "after the draft"
 ck "a stable draft is cleared with C-c and the owner hears it" wait_for "replied 6106 held_cleared"
 ck "the clear was one C-c and no Escape" \
-  eval '[ "$(grep -c "$(printf "\003")" "$STUB7/$N7.keys")" = 1 ] && [ -z "$(grep "$(printf "\033")" "$STUB7/$N7.keys")" ]'
+  eval '[ "$(grep -c "^C-c$" "$STUB7/$N7.keys")" = 1 ] && [ -z "$(grep "^Escape$" "$STUB7/$N7.keys")" ]'
 draft_typed() { typed7 6 5 "after the draft"; }
 ck "the prompt goes out on the next check, alone in the box" eval 'wait_long "reacted 6106" && wait_for draft_typed'
 turn7 "after the draft"
@@ -945,6 +945,141 @@ ck "no prompt text reaches the bridge log" \
   [ -z "$(grep -F -e 'hello from the phone' -e 'quoted' -e 'first queued' -e 'half typed' -e 'after the draft' \
           -e 'queued across' -e 'PROMPT-FAIL' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-prompt'
+
+# S4.3 topic commands on a fresh stub session and a session named claude-s43kill.
+SID8=81503308-0000-4000-8000-000000000008
+SID9=91503308-0000-4000-8000-000000000009
+SCRATCH8="$H/vjprobe-s43"; mkdir -p "$SCRATCH8"
+SCRATCH9="$H/vjprobe-s43kill"; mkdir -p "$SCRATCH9"
+T8STUB="$T/stub8"; T9STUB="$T/stub9"; mkdir -p "$T8STUB" "$T9STUB"
+P8BEFORE="$(Q count createForumTopic)"
+tmux new-session -d -s vjprobe-s43 -c "$SCRATCH8" "$ROOT/app/Tests/stub-claude.sh $T8STUB"
+wait_for "tmux has-session -t =vjprobe-s43"
+PANE8="$(pane_of vjprobe-s43)"; N8="${PANE8#%}"
+tmux new-session -d -s claude-s43kill -c "$SCRATCH9" "$ROOT/app/Tests/stub-claude.sh $T9STUB"
+wait_for "tmux has-session -t =claude-s43kill"
+PANE9="$(pane_of claude-s43kill)"; N9="${PANE9#%}"
+hook8() { printf '%s\n' "$2" | TMUX_PANE="$PANE8" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
+hook9() { printf '%s\n' "$2" | TMUX_PANE="$PANE9" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
+hook8 SessionStart "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID8\",\"transcript_path\":\"$T/t8.jsonl\",\"cwd\":\"$SCRATCH8\",\"source\":\"startup\"}"
+wait_until "[ \"\$(Q count createForumTopic)\" -gt $P8BEFORE ]" 200
+T8="$(Q created | awk '{print $NF}')"
+P9BEFORE="$(Q count createForumTopic)"
+hook9 SessionStart "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$SID9\",\"transcript_path\":\"$T/t9.jsonl\",\"cwd\":\"$SCRATCH9\",\"source\":\"startup\"}"
+wait_until "[ \"\$(Q count createForumTopic)\" -gt $P9BEFORE ]" 200
+T9="$(Q created | awk '{print $NF}')"
+wait_for "Q order $T8 | grep -q yes"
+wait_for "Q order $T9 | grep -q yes"
+say8() {   # <update id> <thread> <text> [age seconds]
+  python3 -I -c 'import json,sys,time
+msg={"message_id": 1000+int(sys.argv[1]), "is_topic_message": True, "message_thread_id": int(sys.argv[2]),
+     "chat": {"id": -1001234567890, "type": "supergroup", "is_forum": True},
+     "from": {"id": 263847120, "username": "owner"}, "reply_to_message": {"message_id": int(sys.argv[2])},
+     "text": sys.argv[3]}
+if len(sys.argv) > 4 and sys.argv[4]: msg["date"] = int(time.time()) - int(sys.argv[4])
+print(json.dumps([{"update_id": int(sys.argv[1]), "message": msg}]))' "$@" > "$T/updates.json"
+}
+mid8() { echo $((1000 + $1)); }
+cmdlen8() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import commands; print(len(commands.CommandReply(sys.argv[2]).text.encode()))' "$ROOT/app/Bridge" "$1"; }
+replied8() { [ "$(Q replied $T8 $(mid8 $1) $2)" = yes ]; }
+reacted8() { [ "$(Q reacted $(mid8 $1))" = yes ]; }
+kc8() { local c; c=$(grep -c "^$1\$" "$T8STUB/$N8.keys" 2>/dev/null); echo "${c:-0}"; }
+status_len8() {
+  python3 -I -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+tid=int(sys.argv[2])
+sends=[r for r in rows if r.get("method")=="sendMessage" and r.get("ok") and r.get("thread")==tid]
+pins={r.get("message_id") for r in rows if r.get("method")=="pinChatMessage" and r.get("ok")}
+mid=next((s.get("message_id") for s in sends if s.get("message_id") in pins), sends[1].get("message_id") if len(sends)>1 else 0)
+edits=[r.get("text_len") for r in rows if r.get("method")=="editMessageText" and r.get("ok") and r.get("message_id")==mid]
+print(edits[-1] if edits else next((s.get("text_len") for s in sends if s.get("message_id")==mid), 0))' "$T/calls.log" "$T8"
+}
+screen_len8() {
+  { tmux display-message -p -t "$PANE8" '#{pane_width} #{pane_height}'; tmux capture-pane -p -e -t "$PANE8" -S -60; } |
+  python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1]); import prompts, commands
+data=sys.stdin.read(); head, _, screen = data.partition("\n")
+w, h = (int(x) for x in head.split())
+rows = [prompts._cells(line) for line in screen.split("\n")]
+html = commands.render_screen(rows, w, h)
+if not (html.startswith("%dx%d\n<pre>" % (w, h)) and html.endswith("</pre>")): raise SystemExit(1)
+print(len(html.encode()))' "$ROOT/app/Bridge"
+}
+
+screen_want="$(screen_len8)"
+say8 8101 "$T8" "/screen"
+ck "/screen replies with the pane's size and preformatted screen" replied8 8101 "$screen_want"
+
+esc_before="$(kc8 Escape)"
+say8 8102 "$T8" "/esc"
+ck "/esc reacts with eyes on the command" wait_for "Q reacted $(mid8 8102) | grep -q yes"
+ck "/esc logs Escape in the pane's keys" wait_until "[ \"\$(kc8 Escape)\" -eq $((esc_before + 1)) ]" 100
+
+int_before="$(kc8 Escape)"
+say8 8103 "$T8" "/interrupt"
+ck "/interrupt while idle logs Escape" wait_until "[ \"\$(kc8 Escape)\" -eq $((int_before + 1)) ]" 100
+touch "$T8STUB/$N8.busy"
+hook8 UserPromptSubmit '{"hook_event_name":"UserPromptSubmit","session_id":"'"$SID8"'","transcript_path":"'"$T/t8.jsonl"'","cwd":"'"$SCRATCH8"'","prompt":"working"}'
+sleep 1
+cc_before="$(kc8 C-c)"
+say8 8104 "$T8" "/interrupt"
+ck "/interrupt while working logs C-c" wait_until "[ \"\$(kc8 C-c)\" -eq $((cc_before + 1)) ]" 100
+rm -f "$T8STUB/$N8.busy"
+hook8 Stop '{"hook_event_name":"Stop","session_id":"'"$SID8"'","transcript_path":"'"$T/t8.jsonl"'","cwd":"'"$SCRATCH8"'","last_assistant_message":"done"}'
+sleep 2
+
+down_before="$(kc8 Down)"
+say8 8105 "$T8" "/key down"
+ck "/key down logs Down" wait_until "[ \"\$(kc8 Down)\" -eq $((down_before + 1)) ]" 100
+ck "/key down reacts with eyes" wait_for "Q reacted $(mid8 8105) | grep -q yes"
+key_usage="$(cmdlen8 key_usage)"
+keys_before="$(cat "$T8STUB/$N8.keys" | wc -l | tr -d ' ')"
+say8 8106 "$T8" "/key bogus"
+ck "/key bogus replies the usage and types nothing" \
+  eval 'wait_until "[ \"\$(Q replied $T8 $(mid8 8106) $key_usage)\" = yes ]" 200 && [ "$(cat "$T8STUB/$N8.keys" | wc -l | tr -d ' ')" = "$keys_before" ]'
+
+renames_before="$(Q count editForumTopic)"
+say8 8107 "$T8" "/rename S43 name"
+ck "/rename makes one editForumTopic with the new name" wait_until "[ \"\$(Q count editForumTopic)\" -eq $((renames_before + 1)) ] && [[ \"\$(Q last-edit-name)\" == *'S43 name' ]]" 200
+ck "/rename reacts with eyes" wait_for "Q reacted $(mid8 8107) | grep -q yes"
+
+sleep 1
+status_want="$(status_len8)"
+say8 8108 "$T8" "/status"
+ck "/status replies the status text" replied8 8108 "$status_want"
+
+kill_mac="$(cmdlen8 kill_mac)"
+say8 8109 "$T8" "/kill"
+ck "/kill on the VM bridge still refuses for a vjprobe pane after Confirm" wait_for "Q ask-post $T8 | grep -q kill:"
+read -r KILL_MID KILL_BTN <<< "$(Q ask-post $T8)"
+ck "the kill conflict message replies to the kill command" \
+  eval 'python3 -I -c "import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+print(\"yes\" if any(r.get(\"method\")==\"sendMessage\" and r.get(\"message_id\")==int(sys.argv[2]) and r.get(\"reply_to\")==int(sys.argv[3]) for r in rows) else \"no\")" "$T/calls.log" "$KILL_MID" "$(mid8 8109)" | grep -q yes'
+press 8110 "$KILL_MID" "$KILL_BTN"
+ck "the Confirm press is answered" wait_until "[ \"\$(Q answered)\" != \"\" ] && true" 100
+ck "a press for a vjprobe-* session is refused and leaves the pane alive" \
+  wait_until "[ \"\$(Q replied $T8 $(mid8 8109) $(cmdlen8 kill_refused))\" = yes ] && tmux has-session -t =vjprobe-s43" 200
+
+kill_fail_mac="$(cmdlen8 kill_mac)"
+say8 8111 "$T9" "/kill"
+ck "the claude-* session's /kill posts a Confirm keyboard" wait_for "Q ask-post $T9 | grep -q kill:"
+read -r KILL9_MID KILL9_BTN <<< "$(Q ask-post $T9)"
+press 8112 "$KILL9_MID" "$KILL9_BTN"
+ck "Confirming a claude-* session kills its pane and closes the topic" \
+  wait_long "[ \"\$(Q thread-op closeForumTopic $T9)\" = yes ] && ! tmux has-session -t =claude-s43kill"
+ck "the killed topic posts Session ended before the close" \
+  wait_for "Q timeline $T9 | grep -q 'send:13 close'"
+
+stale="$(cmdlen8 stale)"
+esc_stale_before="$(kc8 Escape)"
+say8 8113 "$T8" "/esc" 200
+ck "a 200 s old /esc replies stale and logs no key" \
+  eval 'wait_until "[ \"\$(Q replied $T8 $(mid8 8113) $stale)\" = yes ]" 200 && [ "$(kc8 Escape)" = "$esc_stale_before" ]'
+
+ck "no command argument reaches the bridge log" [ -z "$(grep -F -e 'S43 name' -e 'bogus' "$D/bridge.log")" ]
+tmux kill-session -t '=vjprobe-s43' 2>/dev/null
+tmux kill-session -t '=claude-s43kill' 2>/dev/null
 
 kill $BR $SRV 2>/dev/null
 tmux kill-server >/dev/null 2>&1

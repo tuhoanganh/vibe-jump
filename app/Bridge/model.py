@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import NewType, Union
 
+import commands
 from prompts import Outcome
 
 
@@ -125,6 +126,7 @@ class Command:
     message_id: int
     name: CommandName
     args: str
+    sent_at: int | None
 
 
 @dataclass(frozen=True)
@@ -531,7 +533,8 @@ class ReopenTopic:
 @dataclass(frozen=True)
 class SendNote:
     """A message that is an event, not derivable from state. Its note id indexes the durable outbox. reply_to is
-    the owner's message a prompt reply answers; with reaction set, html is an emoji put on that message instead."""
+    the owner's message a prompt reply answers; with reaction set, html is an emoji put on that message instead.
+    keyboard, when set, is inline buttons (label, callback_data) rows."""
     session_id: str | None
     thread: int | None
     note: int
@@ -540,6 +543,7 @@ class SendNote:
     priority: Priority
     reply_to: int | None = None
     reaction: bool = False
+    keyboard: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -731,7 +735,32 @@ class PromptJob:
     lines: tuple[str, ...]
 
 
-HandsJob = Union[AnswerJob, QuestionJob, ProbeJob, PromptJob]
+@dataclass(frozen=True)
+class ScreenJob:
+    """Capture a session's pane for /screen. message_id is the owner's command message."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+
+
+@dataclass(frozen=True)
+class KeyJob:
+    """Send one allowlisted key to a session's pane for /esc, /interrupt, or /key."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+    key: commands.CommandKey
+
+
+@dataclass(frozen=True)
+class KillJob:
+    """Kill a session's pane after its Confirm press."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+
+
+HandsJob = Union[AnswerJob, QuestionJob, ProbeJob, PromptJob, ScreenJob, KeyJob, KillJob]
 
 
 @dataclass(frozen=True)
@@ -772,6 +801,35 @@ class ProbeDone:
 class PromptDone:
     job: PromptJob
     outcome: Outcome
+
+
+@dataclass(frozen=True)
+class ScreenDone:
+    job: ScreenJob
+    html: str | None
+
+
+@dataclass(frozen=True)
+class KeyDone:
+    """sent, busy (an answer holds the pane lock), or failed."""
+    job: KeyJob
+    outcome: str
+
+
+@dataclass(frozen=True)
+class KillDone:
+    """killed, refused (not a Claude pane), or failed."""
+    job: KillJob
+    outcome: str
+
+
+@dataclass(frozen=True)
+class KillConfirm:
+    """An in-memory /kill Confirm button's token target. expiry is epoch seconds."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+    expires: float
 
 
 @dataclass(frozen=True)

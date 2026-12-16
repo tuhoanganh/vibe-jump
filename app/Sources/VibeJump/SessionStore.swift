@@ -583,6 +583,9 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    func renameSession(_ key: SessionKey, to name: String) {
+    }
+
     private func saveNames() {
         if let defaults { names.save(to: defaults) }
     }

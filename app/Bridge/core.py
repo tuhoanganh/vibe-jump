@@ -109,6 +109,7 @@ class Note:
     priority: Priority
     reply_to: int | None = None
     reaction: bool = False
+    keyboard: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,7 @@ class Core:
         self.progress: dict[SessionId, ProgressLane] = {}
         # The turn's posted answer, so a block a later tool call confirms is not posted a second time.
         self.last_replies: dict[SessionId, str] = {}
+        self.kill_confirms: dict[str, object] = {}
         self.turn_notices: dict[SessionId, TurnNotice] = {}
         self.last_stats = Stats()
         self.dropped = 0
@@ -316,7 +318,7 @@ class Core:
         panes = {str(sid): s.pane.value for sid, s in self.sessions.items() if s.pane is not None}
         panes_gone = [str(sid) for sid, s in self.sessions.items() if s.pane_gone]
         notes = [[nid, note.session_id, note.html, note.silent, int(note.priority), note.reply_to, note.reaction]
-                 for nid, note in self.notes.items()]
+                 for nid, note in self.notes.items() if not note.keyboard]
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
                      held.post.html, int(held.post.priority)]
                     + ([] if held.post.reply_to is None else [held.post.reply_to])
@@ -869,10 +871,10 @@ class Core:
                        Priority.NOTICE)
 
     def _add_note(self, session_id: str | None, html: str, silent: bool, priority: Priority,
-                  reply_to: int | None = None, reaction: bool = False) -> None:
+                  reply_to: int | None = None, reaction: bool = False, keyboard: tuple = ()) -> None:
         note_id = self.next_note
         self.next_note += 1
-        self.notes[note_id] = Note(session_id, html, silent, priority, reply_to, reaction)
+        self.notes[note_id] = Note(session_id, html, silent, priority, reply_to, reaction, keyboard)
 
     def _topic_by_thread(self, thread: int) -> tuple[SessionId | None, TopicRecord | None]:
         for session_id, record in self.topics.items():
@@ -1178,7 +1180,7 @@ class Core:
                     continue
                 thread = record.thread_id
             ops.append(SendNote(note.session_id, thread, note_id, note.html, note.silent,
-                                note.priority, note.reply_to, note.reaction))
+                                note.priority, note.reply_to, note.reaction, note.keyboard))
         for message_id in sorted(self.messages):
             if ("message", message_id) in self.inflight:
                 continue

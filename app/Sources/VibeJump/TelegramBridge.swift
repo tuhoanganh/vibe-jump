@@ -79,6 +79,9 @@ enum TopicOp: Equatable, Sendable {
     case deleteMessage(SessionKey, messageId: Int)
     /// A prompt gate reply to the owner's prompt message. `id` keeps two replies to one message apart.
     case notice(SessionKey, threadId: Int, replyTo: Int, reply: PromptReply, id: Int)
+    /// A topic command's reply to the owner's command message. `id` shares `noticeSequence` with `.notice`.
+    case commandReply(SessionKey, threadId: Int, replyTo: Int, text: String, html: Bool, id: Int,
+                      silent: Bool = true)
 
     var key: SessionKey {
         switch self {
@@ -87,7 +90,8 @@ enum TopicOp: Equatable, Sendable {
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
              .probeTopic(let key, _, _), .postMessage(let key, _, _), .deleteMessage(let key, _),
-             .postList(let key, _, _, _), .editList(let key, _, _, _, _), .notice(let key, _, _, _, _):
+             .postList(let key, _, _, _), .editList(let key, _, _, _, _), .notice(let key, _, _, _, _),
+             .commandReply(let key, _, _, _, _, _, _):
             key
         }
     }
@@ -107,7 +111,7 @@ enum TopicOp: Equatable, Sendable {
         case .postList: .list
         case .editList: .listEdit
         case .ask: .ask
-        case .notice: .notice
+        case .notice, .commandReply: .notice
         }
     }
 
@@ -117,7 +121,8 @@ enum TopicOp: Equatable, Sendable {
         case .rename(_, let threadId, _, _), .close(_, let threadId, _), .reopen(_, let threadId),
              .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _),
              .probeTopic(_, let threadId, _), .postMessage(_, let threadId, _),
-             .postList(_, let threadId, _, _), .editList(_, let threadId, _, _, _), .notice(_, let threadId, _, _, _):
+             .postList(_, let threadId, _, _), .editList(_, let threadId, _, _, _), .notice(_, let threadId, _, _, _),
+             .commandReply(_, let threadId, _, _, _, _, _):
             threadId
         case .ask(let op):
             op.threadId
@@ -132,6 +137,8 @@ enum TopicOp: Equatable, Sendable {
         case .probeTopic: TopicOpKey(kind: .status, topic: key)
         case .postList(_, _, let listId, _), .editList(_, _, _, let listId, _), .notice(_, _, _, _, let listId):
             TopicOpKey(kind: kind, topic: key, listId: listId)
+        case .commandReply(_, _, _, _, _, let id, _):
+            TopicOpKey(kind: kind, topic: key, listId: id)
         default: TopicOpKey(kind: kind, topic: key)
         }
     }
@@ -154,7 +161,7 @@ enum TopicOp: Equatable, Sendable {
             "topic:\(kind.rawValue):\(key.host):\(key.sessionId)"
         case .ask(let op):
             op.queueKey
-        case .notice(_, _, _, _, let id):
+        case .notice(_, _, _, _, let id), .commandReply(_, _, _, _, _, let id, _):
             "notice:\(key.host):\(key.sessionId):\(id)"
         }
     }
@@ -164,7 +171,7 @@ enum TopicOp: Equatable, Sendable {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
         // The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
         case .notice(_, _, _, .delivered, _): .reply
-        case .postOpening, .editOpening, .notice: .notice
+        case .postOpening, .editOpening, .notice, .commandReply: .notice
         case .postMessage(_, _, let post): post.priority
         case .deleteMessage: .reply
         case .postList, .editList: .reply
@@ -177,14 +184,15 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
         case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
-             .postMessage, .deleteMessage, .postList, .editList, .ask, .notice: nil
+             .postMessage, .deleteMessage, .postList, .editList, .ask, .notice, .commandReply: nil
         }
     }
 
     var postThread: Int? {
         switch self {
         case .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .postMessage(_, let threadId, _),
-             .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _):
+             .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _),
+             .commandReply(_, let threadId, _, _, _, _, _):
             threadId
         case .ask(let op): op.threadId
         case .create, .rename, .close, .reopen, .editOpening, .editStatus, .pinStatus, .probeTopic, .deleteMessage,
@@ -197,7 +205,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: true
         case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage, .deleteMessage,
-             .postList, .editList, .ask, .notice: false
+             .postList, .editList, .ask, .notice, .commandReply: false
         }
     }
 
@@ -252,6 +260,13 @@ enum TopicOp: Equatable, Sendable {
                                               "parse_mode": "HTML"])]
         case .ask(let op):
             return op.calls(chatId: chatId)
+        case .commandReply(_, let threadId, let replyTo, let text, let html, _, let silent):
+            var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": text,
+                                         "reply_parameters": ["message_id": replyTo,
+                                                              "allow_sending_without_reply": true]]
+            if silent { fields["disable_notification"] = true }
+            if html { fields["parse_mode"] = "HTML" }
+            return [.json("sendMessage", fields)]
         case .notice(_, _, let replyTo, .delivered, _):
             return [.json("setMessageReaction", ["chat_id": chatId, "message_id": replyTo,
                                                  "reaction": [["type": "emoji", "emoji": PromptReply.delivered.text]]])]
@@ -623,6 +638,7 @@ final class TelegramBridge {
     /// Queued prompts an earlier launch persisted. Their text is gone, so each gets the dropped reply once.
     private var promptLeftovers: [PendingRef]
     private let delivery: @MainActor (SessionKey, Int, [String]) -> PromptOutcome
+    private let terminal: MacCommandTerminalProtocol
     private var noticeSequence = 0
     private var savedPromptRefs: Set<PendingRef>
 
@@ -666,6 +682,7 @@ final class TelegramBridge {
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
          delivery: @escaping @MainActor (SessionKey, Int, [String]) -> PromptOutcome = { _, _, _ in .failed },
+         terminal: MacCommandTerminalProtocol? = nil,
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -677,6 +694,7 @@ final class TelegramBridge {
         self.clock = clock
         self.home = home
         self.delivery = delivery
+        self.terminal = terminal ?? UnavailableCommandTerminal()
         self.log = log
         map = TopicPersistence.load(from: supportDir)
         let pending = PendingPersistence.load(from: supportDir)
@@ -861,6 +879,10 @@ final class TelegramBridge {
         let now = clock().timeIntervalSince1970
         let state = gateState(key)
         step(key) { $0.setState(state, now: now) + $0.receive(id: messageId, text: text, now: now) }
+    }
+
+    /// A topic command from an allowlisted sender.
+    func command(thread: Int, messageId: Int, name: String, args: String, sentAt: Int?) async {
     }
 
     /// Sends a held prompt again once its retry time has passed.
@@ -1434,7 +1456,7 @@ final class TelegramBridge {
         guard apply(op, reply) else { return }
         if let line = line(for: op) { log(line) }
         switch op {
-        case .editStatus, .postOpening, .editOpening, .postMessage, .notice:
+        case .editStatus, .postOpening, .editOpening, .postMessage, .notice, .commandReply:
             reconcile()
             return
         default:
@@ -1568,7 +1590,8 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus, .probeTopic, .postMessage, .deleteMessage, .postList, .editList, .ask, .notice:
+        case .pinStatus, .probeTopic, .postMessage, .deleteMessage, .postList, .editList, .ask, .notice,
+             .commandReply:
             return true
         }
         return true
@@ -1602,6 +1625,8 @@ final class TelegramBridge {
             return "tg prompt react \(id) thread=\(threadId) message=\(replyTo)"
         case .notice(_, let threadId, let replyTo, let reply, _):
             return "tg prompt reply \(id) thread=\(threadId) message=\(replyTo) \(reply.rawValue)"
+        case .commandReply(_, let threadId, let replyTo, _, _, _, _):
+            return "tg command reply \(id) thread=\(threadId) message=\(replyTo)"
         }
     }
 

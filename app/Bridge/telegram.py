@@ -379,7 +379,7 @@ def _parse_admitted(message: dict, cfg: Config) -> object:
             if not cfg.bot_username or at_bot.lower() != cfg.bot_username.lower():
                 return Drop(DropReason.OTHER_BOT)
         try:
-            return Command(thread, message_id, CommandName(name), args)
+            return Command(thread, message_id, CommandName(name), args, None)
         except ValueError:
             return Text(thread, message_id, reply_to, text)
     return Text(thread, message_id, reply_to, text)
