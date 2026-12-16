@@ -170,7 +170,8 @@ class PromptQueue:
     # The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
     moved_in_flight: bool = False
     retry_at: float | None = None
-    # Lag holds in a row for the head prompt: each doubles the next retry from LAG_RETRY_S, up to RETRY_S.
+    # Lag holds in a row for the head prompt since the session last moved: each doubles the next retry from
+    # LAG_RETRY_S, up to RETRY_S.
     lags: int = 0
     told: set[int] = field(default_factory=set)
 
@@ -201,6 +202,7 @@ class PromptQueue:
             self.items = []
             self.retry_at = None
             self.move_deadline = None
+            self.lags = 0
             return out
         if decision is not Decision.DELIVER:
             self._moved()
@@ -215,6 +217,7 @@ class PromptQueue:
 
     def _moved(self) -> None:
         self.move_deadline = None
+        self.lags = 0
         if self.inflight is not None:
             self.moved_in_flight = True
 
@@ -260,8 +263,9 @@ class PromptQueue:
             else:
                 self.items.insert(0, item)
                 if outcome.lag:
-                    self.retry_at = now + min(RETRY_S, LAG_RETRY_S * 2 ** lags)
-                    self.lags = lags + 1
+                    wait = min(RETRY_S, LAG_RETRY_S * 2 ** lags)
+                    self.retry_at = now + wait
+                    self.lags = lags + 1 if wait < RETRY_S else lags
                 else:
                     self.retry_at = now + RETRY_S
                 if message_id not in self.told:

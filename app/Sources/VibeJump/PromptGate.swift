@@ -191,7 +191,8 @@ struct PromptQueue: Sendable {
     /// The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
     private var movedInFlight = false
     private var retryAt: TimeInterval?
-    /// Lag holds in a row for the head prompt: each doubles the next retry from `lagRetry`, up to `retry`.
+    /// Lag holds in a row for the head prompt since the session last moved: each doubles the next retry from
+    /// `lagRetry`, up to `retry`.
     private var lags = 0
     private var told: Set<Int> = []
 
@@ -208,10 +209,12 @@ struct PromptQueue: Sendable {
             items = []
             retryAt = nil
             moveDeadline = nil
+            lags = 0
             return out
         }
         if decision != .deliver {
             moveDeadline = nil
+            lags = 0
             if inflight != nil { movedInFlight = true }
         }
         return drain(now: now)
@@ -265,8 +268,9 @@ struct PromptQueue: Sendable {
             case .deliver, .queue:
                 items.insert(item, at: 0)
                 if outcome.lag {
-                    retryAt = now + min(Self.retry, Self.lagRetry * pow(2, Double(lags)))
-                    self.lags = lags + 1
+                    let wait = min(Self.retry, Self.lagRetry * pow(2, Double(lags)))
+                    retryAt = now + wait
+                    self.lags = wait < Self.retry ? lags + 1 : lags
                 } else {
                     retryAt = now + Self.retry
                 }
