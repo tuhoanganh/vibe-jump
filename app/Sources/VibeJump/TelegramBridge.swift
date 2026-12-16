@@ -162,6 +162,8 @@ enum TopicOp: Equatable, Sendable {
     var queuePriority: TelegramPriority {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
+        // The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
+        case .notice(_, _, _, .delivered, _): .reply
         case .postOpening, .editOpening, .notice: .notice
         case .postMessage(_, _, let post): post.priority
         case .deleteMessage: .reply
@@ -176,6 +178,17 @@ enum TopicOp: Equatable, Sendable {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
         case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
              .postMessage, .deleteMessage, .postList, .editList, .ask, .notice: nil
+        }
+    }
+
+    var postThread: Int? {
+        switch self {
+        case .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .postMessage(_, let threadId, _),
+             .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _):
+            threadId
+        case .ask(let op): op.threadId
+        case .create, .rename, .close, .reopen, .editOpening, .editStatus, .pinStatus, .probeTopic, .deleteMessage,
+             .editList: nil
         }
     }
 
@@ -253,7 +266,7 @@ enum TopicOp: Equatable, Sendable {
     func telegramOp(chatId: Int64, onResult: @escaping @Sendable (TelegramResult) -> Void) -> TelegramOp {
         TelegramOp(key: queueKey, priority: queuePriority, calls: calls(chatId: chatId),
                    statusTopic: statusFloorThread, sid8: String(key.sessionId.prefix(8)),
-                   dedupe: dedupe, onResult: onResult)
+                   dedupe: dedupe, thread: postThread, onResult: onResult)
     }
 }
 
@@ -749,7 +762,7 @@ final class TelegramBridge {
     }
 
     /// Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows the
-    /// turn's text and waits behind at most two messages of it.
+    /// turn's text; under a full window the queue lets the answer go first.
     private func flushProgress(_ key: SessionKey, track: Bool = true) {
         guard var lane = progress[key], !lane.backlog.isEmpty else { return }
         let texts = lane.backlog
@@ -1169,6 +1182,7 @@ final class TelegramBridge {
         case .reply(_, let text):
             let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
             replyProgress(key, stripped)
+            flushProgress(key, track: false)
             lastReplies[key] = stripped
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
@@ -1223,6 +1237,7 @@ final class TelegramBridge {
                                      priority: .notice, sequence: nextSequence())]
             }
         case .failure(_, let kind):
+            flushProgress(key, track: false)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
                                  sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
         case .compacting(_, let started):
@@ -1260,8 +1275,6 @@ final class TelegramBridge {
             pruneLists(key)
         }
         hold(posts, for: key)
-        if case .reply = hook { flushProgress(key, track: false) }
-        if case .failure = hook { flushProgress(key, track: false) }
     }
 
     /// Re-reads every running row and plans the edits their new numbers need. A list with no running

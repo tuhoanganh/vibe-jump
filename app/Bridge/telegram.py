@@ -432,12 +432,14 @@ class Pending:
 class Outbox:
     """Keyed priority queue with one rate budget, a 1 s gap, and a per-topic status floor.
 
-    A newer op with the same key replaces a queued one. Ordering is (priority, seq), except that a topic's
-    posts keep their queue order. A sliding 61 s window holds at most 20 accepted chat writes; an op at ASK
-    priority may use all 20, any other op only 19 so an ask always has a slot. A callback answer is unpaced
-    (topics.paced): it skips the gap, the window, and a held tier. A 429 on any call pauses the whole outbox
-    for retry_after and requeues the failing op from the failed call. A network failure requeues from the
-    failed call after a backoff. notModified, threadGone, and a refusal all end the op.
+    A newer op with the same key replaces a queued one. Ordering is (priority, seq), except that a topic's posts
+    keep their queue order, and in-between text yields its place to an ask, or only when the window lacks room for
+    it and the later post (_overtakes_progress). A post that is not its topic's turn holds nothing. A sliding 61 s
+    window holds at most 20 accepted chat writes; an op at ASK priority may use all 20, any other op only 19 so an
+    ask always has a slot. A callback answer is unpaced (topics.paced): it skips the gap, the window, and a held
+    tier. A 429 on any call pauses the whole outbox for retry_after and requeues the failing op from the failed
+    call. A network failure requeues from the failed call after a backoff. notModified, threadGone, and a refusal
+    all end the op.
 
     There is no lastSent dedupe: core updates its record from the OpResult, so it never re-emits
     a settled op. A repeat could only come from core, not from this queue.
@@ -481,7 +483,7 @@ class Outbox:
             if paced and (tier in held_tiers or gap is not None):
                 continue
             thread = topics.post_thread(entry.op)
-            if thread is not None and heads[thread] != entry.seq:
+            if thread is not None and heads[thread] != entry.seq and not self._overtakes_progress(entry, thread):
                 continue
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
@@ -509,6 +511,23 @@ class Outbox:
         if blocked is not None:
             return None, max(0.0, blocked - now)
         return None, 0.0
+
+    def _overtakes_progress(self, entry: Pending, thread: int) -> bool:
+        """The Mac's TelegramOutbox.overtakesProgress: a post passes its topic's queued in-between text if it is an
+        ask, which blocks the owner, or else only when the window lacks room for the text's unsent calls and the
+        post's, so an answer never waits on the budget behind it."""
+        tier = topics.priority(entry.op)
+        if tier == Priority.PROGRESS:
+            return False
+        ahead = [other for other in self.pending.values()
+                 if topics.post_thread(other.op) == thread and other.seq < entry.seq]
+        if any(topics.priority(other.op) != Priority.PROGRESS for other in ahead):
+            return False
+        if tier == Priority.ASK:
+            return True
+        unsent = sum(topics.cost(other.op) - other.from_index for other in ahead)
+        unsent += topics.cost(entry.op) - entry.from_index
+        return len(self.sent_at) + unsent > self.budget - ASK_RESERVE
 
     def record_call(self, now: float, status_topic: int | None, paced: bool = True) -> None:
         if paced:

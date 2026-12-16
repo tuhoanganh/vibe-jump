@@ -471,11 +471,10 @@ class Core:
                 reply = (event.message or "").strip()
                 self._reply_progress(session_id, reply)
                 self.last_replies[session_id] = reply
+            self._flush_progress(session_id, track=False)
             posts = (replace(posts[0], reply_to=self.turn_prompts.pop(session_id, None)),) + posts[1:]
         for post in posts:
             self._hold(session_id, post)
-        if posts and kind in (EventKind.STOP, EventKind.STOP_FAILURE):
-            self._flush_progress(session_id, track=False)
 
     def _track_ask(self, session: Session, event, now: float) -> None:
         """A pane permission or question set becomes an ask with buttons. A plan's dialog keys are
@@ -577,7 +576,7 @@ class Core:
             del self.progress[session_id]
 
     def _reply_progress(self, session_id: SessionId, reply: str) -> None:
-        """Drop the reply text from unsent progress, requeue the rest for after the reply, and delete a
+        """Drop the reply text from unsent progress, requeue the rest ahead of the reply, and delete a
         posted progress message that already carries it."""
         lane = self.progress.get(session_id)
         if lane is None or not reply:
@@ -623,7 +622,8 @@ class Core:
             lane.posts = [post for post in lane.posts if post.held != message_id]
 
     def _flush_progress(self, session_id: SessionId, track: bool = True) -> None:
-        """Holds the waiting blocks as one post now, after any reply already held for the turn."""
+        """Holds the waiting blocks as one post now. A reply calls it first, so the answer follows the turn's text;
+        under a full window the outbox lets the answer go first."""
         lane = self.progress.get(session_id)
         if lane is None or not lane.backlog:
             return
@@ -848,8 +848,10 @@ class Core:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
 
     def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
-        self._add_note(str(session_id), reply.text, reply.silent, Priority.NOTICE, message_id,
-                       reaction=reply is prompts.Reply.DELIVERED)
+        reaction = reply is prompts.Reply.DELIVERED
+        # The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
+        self._add_note(str(session_id), reply.text, reply.silent, Priority.REPLY if reaction else Priority.NOTICE,
+                       message_id, reaction=reaction)
         self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
 
     def _prompt_refs(self) -> list[list]:

@@ -53,6 +53,7 @@ extension SelfTest {
         checkTranscriptTails()
         checkProgressLane()
         checkProgressReply()
+        checkTopicOrder()
         checkTranscriptsDisabled()
         checkLinkPreviewsOff()
 
@@ -402,8 +403,8 @@ extension SelfTest {
         hook(.stop(lastAssistantMessage: "Done."))
         bridge.handle(.telegram(.reply(key, text: "Done.")))
         let ending = posts(recorder.take())
-        check("progress: a reply is queued ahead of unsent progress, which follows it",
-              ending.map { [$0.parts.joined(), String($0.silent)] } == [["Done.", "false"], ["D", "true"]], "\(ending)")
+        check("progress: unsent progress is queued ahead of the reply that ends its turn",
+              ending.map { [$0.parts.joined(), String($0.silent)] } == [["D", "true"], ["Done.", "false"]], "\(ending)")
         check("progress: the log counts blocks and never carries their text",
               log.all.contains("tg progress 5e0c1a2b blocks=1") && log.all.contains("tg progress 5e0c1a2b blocks=2")
                 && !log.all.joined().contains("Done.") && !log.all.joined().contains("<b>A</b>"), "\(log.all)")
@@ -465,10 +466,10 @@ extension SelfTest {
         append(saidLine("Kept") + toolLine() + saidLine("Dropped") + toolLine(), to: path)
         bridge.handle(.telegram(.reply(key, text: "Dropped")))
         let merged = recorder.take()
-        check("progress reply: the reply is queued ahead of the turn's unsent progress, which follows merged",
+        check("progress reply: the turn's unsent progress is queued merged ahead of the reply",
               posts(merged).map { [$0.parts.joined(), String($0.silent)] }
-                == [["Dropped", "false"], [TelegramHTML.parts("Kept").joined(), "true"]]
-                && posts(merged).map(\.priority) == [.reply, .progress], "\(merged)")
+                == [[TelegramHTML.parts("Kept").joined(), "true"], ["Dropped", "false"]]
+                && posts(merged).map(\.priority) == [.progress, .reply], "\(merged)")
 
         hook(.sessionEnd(reason: "other"))
         bridge.handle(.live)
@@ -480,6 +481,133 @@ extension SelfTest {
         let afterEnd = posts(recorder.take())
         check("progress reply: ending the session clears the reply text and progress state",
               afterEnd.map { $0.parts.joined() } == ["Dropped"], "\(afterEnd)")
+    }
+
+    /// The queue's own order for one topic's messages, as the VM bridge's outbox keeps it.
+    private static func checkTopicOrder() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "7ff3a8bb-0000-4000-8000-000000000029")
+        let otherKey = SessionKey(host: SessionKey.local, sessionId: "32acf1f0-0000-4000-8000-000000000030")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func post(_ key: SessionKey, _ thread: Int, _ text: String, _ priority: TelegramPriority, _ sequence: Int) -> TelegramOp {
+            TopicOp.postMessage(key, threadId: thread, post: MessagePost(parts: [text], silent: priority == .progress,
+                                                                         html: true, priority: priority, sequence: sequence))
+                .telegramOp(chatId: -100) { _ in }
+        }
+        func drain(_ box: inout TelegramOutbox, from: Date) -> [String] {
+            var order: [String] = []
+            var at = from
+            while order.count < 8 {
+                switch box.next(now: at) {
+                case .send(let entry):
+                    order.append(entry.op.key)
+                    for _ in entry.from..<entry.op.calls.count {
+                        box.recordCall(now: at, statusTopic: entry.op.statusTopic, paced: entry.op.paced)
+                    }
+                    box.succeeded(entry.op)
+                    at = at.addingTimeInterval(1.1)
+                case .wait(let until):
+                    at = max(until, at.addingTimeInterval(0.1))
+                case .idle:
+                    return order
+                }
+            }
+            return order
+        }
+
+        let progress = post(key, 1592, "Checking the log.", .progress, 1)
+        let otherReply = post(otherKey, 1329, "Other answer.", .reply, 2)
+        let reply = post(key, 1592, "Done.", .reply, 3)
+        var calm = TelegramOutbox()
+        for op in [progress, otherReply, reply] { calm.put(op, now: start) }
+        let calmOrder = drain(&calm, from: start)
+        check("topic order: a block queued before its topic's answer posts first when the window has room for both",
+              calmOrder == [otherReply.key, progress.key, reply.key], "\(calmOrder)")
+
+        var full = TelegramOutbox()
+        let cap = TelegramOutbox.budget - TelegramOutbox.askReserve
+        for _ in 0..<(cap - 1) { full.recordCall(now: start, statusTopic: nil, paced: true) }
+        full.put(progress, now: start)
+        full.put(reply, now: start)
+        let fullOrder = drain(&full, from: start.addingTimeInterval(1.1))
+        check("topic order: with room for one more call, the answer takes it ahead of its topic's queued block",
+              fullOrder == [reply.key, progress.key], "\(fullOrder)")
+
+        let reaction = TopicOp.notice(key, threadId: 1592, replyTo: 1640, reply: .delivered, id: 1)
+            .telegramOp(chatId: -100) { _ in }
+        let laterOther = post(otherKey, 1329, "Other answer.", .reply, 5)
+        let answer = post(key, 1592, "Answer.", .reply, 6)
+        var acks = TelegramOutbox()
+        for op in [reaction, laterOther, answer] { acks.put(op, now: start) }
+        let ackOrder = drain(&acks, from: start)
+        check("topic order: a delivered prompt's reaction goes ahead of its answer and of answers queued after it",
+              ackOrder == [reaction.key, laterOther.key, answer.key], "\(ackOrder)")
+
+        let block = post(key, 1592, "Reading the log.", .progress, 4)
+        var roomy = TelegramOutbox()
+        for op in [block, reaction, answer] { roomy.put(op, now: start) }
+        let roomyOrder = drain(&roomy, from: start)
+        check("topic order: a reaction waits behind its topic's queued block when the window has room for both",
+              roomyOrder == [block.key, reaction.key, answer.key], "\(roomyOrder)")
+        var tight = TelegramOutbox()
+        for _ in 0..<(cap - 1) { tight.recordCall(now: start, statusTopic: nil, paced: true) }
+        for op in [block, reaction, answer] { tight.put(op, now: start) }
+        let tightOrder = drain(&tight, from: start.addingTimeInterval(1.1))
+        check("topic order: with room for one more call, a reaction takes it ahead of its topic's queued block",
+              tightOrder == [reaction.key, block.key, answer.key], "\(tightOrder)")
+
+        let ask = TopicOp.ask(.post(key, threadId: 1592, part: AskPart(ask: UUID(), index: 0), text: "Allow?",
+                                    keyboard: [])).telegramOp(chatId: -100) { _ in }
+        let echo = post(key, 1592, "check the config", .reply, 7)
+        var asks = TelegramOutbox()
+        for op in [block, ask] { asks.put(op, now: start) }
+        let askOrder = drain(&asks, from: start)
+        check("topic order: an ask goes ahead of its topic's queued block even when the window has room for both",
+              askOrder == [ask.key, block.key], "\(askOrder)")
+        var echoed = TelegramOutbox()
+        for op in [echo, block, ask] { echoed.put(op, now: start) }
+        let echoOrder = drain(&echoed, from: start)
+        check("topic order: an ask waits behind its topic's prompt echo, then passes the queued block",
+              echoOrder == [echo.key, ask.key, block.key], "\(echoOrder)")
+
+        let opening = TopicOp.postOpening(key, threadId: 1592, text: "opening", complete: true)
+            .telegramOp(chatId: -100) { _ in }
+        let status = TopicOp.postStatus(key, threadId: 1592, text: "status").telegramOp(chatId: -100) { _ in }
+        var fresh = TelegramOutbox()
+        for op in [opening, status, answer] { fresh.put(op, now: start) }
+        let freshOrder = drain(&fresh, from: start)
+        check("topic order: a topic's opening and status post ahead of a message queued after them",
+              freshOrder == [opening.key, status.key, answer.key], "\(freshOrder)")
+
+        var backoff = TelegramOutbox()
+        backoff.put(progress, now: start)
+        if case .send(let sentBlock) = backoff.next(now: start) {
+            backoff.put(reply, now: start)
+            if case .send(let sentReply) = backoff.next(now: start) {
+                backoff.requeue(sentBlock, from: 0, at: start, attempts: 1)
+                backoff.requeue(sentReply, from: 0, at: start.addingTimeInterval(30), attempts: 1)
+            }
+        }
+        backoff.put(otherReply, now: start)
+        let backoffOrder = drain(&backoff, from: start)
+        check("topic order: a post backing off out of its topic's turn holds no other topic's post",
+              backoffOrder == [otherReply.key, progress.key, reply.key], "\(backoffOrder)")
+
+        let split = TopicOp.postMessage(key, threadId: 1592, post: MessagePost(
+            parts: ["p1", "p2", "p3"], silent: true, html: true, priority: .progress, sequence: 8))
+            .telegramOp(chatId: -100) { _ in }
+        let after = post(key, 1592, "After.", .reply, 9)
+        var parts = TelegramOutbox()
+        for _ in 0..<(cap - 4) { parts.recordCall(now: start, statusTopic: nil, paced: true) }
+        parts.put(split, now: start)
+        let resume = start.addingTimeInterval(1.1)
+        if case .send(let first) = parts.next(now: resume) {
+            parts.recordCall(now: resume, statusTopic: nil, paced: true)
+            parts.requeue(first, from: 1, at: resume, attempts: 0)
+        }
+        parts.put(after, now: resume)
+        let partsOrder = drain(&parts, from: resume.addingTimeInterval(1.1))
+        check("topic order: a post passes a split block only when the window lacks room for the block's rest",
+              partsOrder == [split.key, after.key], "\(partsOrder)")
     }
 
     private static func checkTranscriptsDisabled() {
@@ -1410,6 +1538,13 @@ extension SelfTest {
                 transcript(toolResult + said("All set.") + tool("TodoWrite")),
                 body("Stop", ["last_assistant_message": "All set.", "background_tasks": []]),
             ]),
+            ("turn-progress-before-answer", ["Done."], [
+                start,
+                telegram(7401, "check the config"),
+                body("UserPromptSubmit", ["prompt": "check the config"]),
+                transcript(typed("check the config") + said("Checking the config.") + tool("Read") + said("Done."),
+                           then: body("Stop", ["last_assistant_message": "Done.", "background_tasks": []])),
+            ]),
             ("turn-subagent-stop", ["The agent finished."], [
                 start,
                 body("UserPromptSubmit", ["prompt": "run one agent"]),
@@ -1443,6 +1578,13 @@ extension SelfTest {
                 let threaded = posts.flatMap { $0 }.compactMap { $0["reply_to"] as? Int }
                 check("conversation turns: only the final answer replies to the Telegram prompt", threaded == [7201],
                       "\(threaded)")
+            }
+            if name == "turn-progress" || name == "turn-progress-before-answer" {
+                let ending = zip(steps, posts).first { step, _ in
+                    (step["body"] as? [String: Any])?["hook_event_name"] as? String == "Stop"
+                }?.1.map { $0["silent"] as? Bool ?? false } ?? []
+                check("conversation turns \(name): a block read with the Stop posts before the answer",
+                      ending == [true, false], "\(ending)")
             }
             if name == "turn-progress-answer" {
                 let deleted = recorded.flatMap(\.deleted)

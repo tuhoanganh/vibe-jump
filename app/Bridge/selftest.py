@@ -1496,8 +1496,8 @@ def _check_core_progress_lane(tmp: Path) -> None:
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("D",)),))], 1000.0)), [])
     effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Done.")])], 1000.0)
     stop_posts = _messages(effects)
-    _eq([(m.post.parts, m.post.silent) for m in stop_posts], [(("Done.",), False), (("D",), True)])
-    _eq([m.post.priority for m in stop_posts], [model.Priority.REPLY, model.Priority.PROGRESS])
+    _eq([(m.post.parts, m.post.silent) for m in stop_posts], [(("D",), True), (("Done.",), False)])
+    _eq([m.post.priority for m in stop_posts], [model.Priority.PROGRESS, model.Priority.REPLY])
     core.handle(_accepted(effects) + [_accept(merged[0])], 1000.0)
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, (" Done.\n",)),))], 1000.0)), [])
     _eq(core.progress, {})
@@ -1534,7 +1534,7 @@ def _check_core_progress_reply(tmp: Path) -> None:
     ], 1000.0)
     posts = _messages(effects)
     _eq([(m.post.parts, m.post.silent) for m in posts],
-        [(("Dropped",), False), (tuple(tghtml.parts("Kept\n\nAlso")), True)])
+        [(tuple(tghtml.parts("Kept\n\nAlso")), True), (("Dropped",), False)])
     _eq([op for op in effects.ops if isinstance(op, model.DeleteMessage)], [])
 
     pending = core_module.Core.start(store.Saved(), home="/home/jun")
@@ -1987,6 +1987,75 @@ def _check_outbox_topic_order() -> None:
     box.record_call(0.0, None)
     _eq(box.next_due(5.0)[0], None)
     _eq(_drain(box, 30.0), [echo, ask])
+
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    other_reply = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 2,
+                                    model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    reply = model.PostMessage(sid, 42, 3, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (progress, other_reply, reply):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [other_reply, progress, reply])
+
+    # With room for one more call, the answer takes it ahead of its topic's queued block.
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 1):
+        box.record_call(0.0, None)
+    box.put(progress, 0.0)
+    box.put(reply, 0.0)
+    _eq(_drain(box, 1.1), [reply, progress])
+
+
+def _check_outbox_ask_order() -> None:
+    sid = model.SessionId(SID)
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    echo = model.PostMessage(sid, 42, 2, model.MessagePost(("echo",), True, True, model.Priority.REPLY))
+    ask = model.PostAsk(sid, 42, 8, "ask", ())
+    box = telegram.Outbox()
+    for op in (progress, ask):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [ask, progress])
+
+    box = telegram.Outbox()
+    for op in (echo, progress, ask):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [echo, ask, progress])
+
+    opening = model.PostOpening(sid, 42, "opening", True)
+    status = model.PostStatus(sid, 42, "status")
+    reply = model.PostMessage(sid, 42, 3, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (opening, status, reply):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [opening, status, reply])
+
+
+def _check_outbox_backoff_out_of_turn() -> None:
+    sid = model.SessionId(SID)
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    reply = model.PostMessage(sid, 42, 2, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    other = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 3,
+                              model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (progress, reply, other):
+        box.put(op, 0.0)
+    box.pending[topics.op_key(reply)].not_before = 30.0
+    _eq(_drain(box, 0.0), [other, progress, reply])
+
+
+def _check_outbox_split_progress() -> None:
+    sid = model.SessionId(SID)
+    split = model.PostMessage(sid, 42, 1, model.MessagePost(("p1", "p2", "p3"), True, True, model.Priority.PROGRESS))
+    reply = model.PostMessage(sid, 42, 2, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 4):
+        box.record_call(0.0, None)
+    box.put(split, 0.0)
+    entry, _ = box.next_due(1.1)
+    box.record_call(1.1, None)
+    box.requeue(entry, 1.1, 1, 0)
+    box.put(reply, 1.1)
+    _eq(_drain(box, 2.2), [split, reply])
 
 
 def _check_answer_backoff_holds_nothing() -> None:
@@ -3511,6 +3580,26 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     mark = next(op for op in typed.ops if isinstance(op, model.SendNote))
     _eq(telegram.calls_for(mark, CHAT), (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
                                                                  "reaction": [{"type": "emoji", "emoji": "\U0001F440"}]}),))
+    other = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 2,
+                              model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    answer = model.PostMessage(model.SessionId(SID), mark.thread, 3,
+                               model.MessagePost(("a",), False, True, model.Priority.REPLY, 11))
+    box = telegram.Outbox()
+    for op in (mark, other, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [mark, other, answer])
+    block = model.PostMessage(model.SessionId(SID), mark.thread, 1,
+                              model.MessagePost(("b",), True, True, model.Priority.PROGRESS))
+    box = telegram.Outbox()
+    for op in (block, mark, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [block, mark, answer])
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 1):
+        box.record_call(0.0, None)
+    for op in (block, mark, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 1.1), [mark, block, answer])
     path = tmp / "reaction-state.json"
     store.save_state(path, core.snapshot())
     reloaded = core_module.Core.start(store.load_state(path)).notes
@@ -4007,6 +4096,11 @@ def main(argv: list[str]) -> int:
             ("a connection the server closed is redialed once, with no repeat", _check_api_redial),
             ("a stalled call ends at its timeout and logs no token", _check_api_timeout),
             ("a topic's posts keep queue order across priorities", _check_outbox_topic_order),
+            ("an ask passes its topic's progress but not its echo; opening and status keep topic order",
+             _check_outbox_ask_order),
+            ("a post backing off out of its topic's turn holds no other topic", _check_outbox_backoff_out_of_turn),
+            ("a post passes a split block only when the window lacks room for the block's rest",
+             _check_outbox_split_progress),
             ("a callback answer's backoff holds no edit", _check_answer_backoff_holds_nothing),
             ("a callback answer is tried twice, a send until it lands", _check_sender_answer_tries),
             ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
@@ -4084,7 +4178,8 @@ def main(argv: list[str]) -> int:
             ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
              _check_answer_labels),
             ("answer.py's output parses at the boundary", _check_hands_parse),
-            ("a prompt queues while busy, goes out on Stop, skips its echo, and is marked with a durable reaction",
+            ("a prompt queues while busy, goes out on Stop, skips its echo, and is marked with a durable reaction "
+             "that goes ahead of its answer and of answers queued after it",
              lambda: _check_core_prompt_gate(tmp)),
             ("queued prompts leave in order, one per move into a deliverable state",
              lambda: _check_core_prompt_fifo(tmp)),
@@ -4111,10 +4206,10 @@ def main(argv: list[str]) -> int:
             ("a transcript tail posts a block once a tool call follows it, never history, a final answer, a "
              "subagent's text, or a block twice across a restart, a partial line, a replaced file, or a truncate",
              lambda: _check_transcript_tails(tmp)),
-            ("in-between text goes one post at a time, blocks that queue merge, a reply is queued ahead of "
-             "unsent progress and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
+            ("in-between text goes one post at a time, blocks that queue merge, unsent progress is queued ahead "
+             "of the reply and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
             ("a reply deletes a posted progress message with the same text, drops an unsent one from the backlog, "
-             "and posts the other unsent blocks after it merged", lambda: _check_core_progress_reply(tmp)),
+             "and posts the other unsent blocks merged ahead of it", lambda: _check_core_progress_reply(tmp)),
             ("the reply text and progress state are cleared when the session ends", lambda: _check_core_reply_cleared(tmp)),
             ("the main loop queues the spool batch ahead of the transcript blocks read after it",
              lambda: _check_queue_inputs_order(tmp)),
