@@ -67,11 +67,13 @@ extension SelfTest {
     private static func checkHoverClose() {
         let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
         func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
-        func close(_ crossings: [HoverClose.Crossing], delay: Double = 6) -> Date? {
-            HoverClose(openedAt: t0, delay: delay, crossings: crossings).closeTime
+        func close(_ crossings: [HoverClose.Crossing], delay: Double = 6, untouchedDelay: Double = 6) -> Date? {
+            HoverClose(openedAt: t0, delay: delay, crossings: crossings, untouchedDelay: untouchedDelay).closeTime
         }
-        check("a pointer that never comes in closes the panel one delay after it opens", close([]) == at(6))
-        check("the delay is the configured one", close([], delay: 20) == at(20))
+        check("a pointer that never comes in closes the panel one untouched delay after it opens", close([], delay: 6, untouchedDelay: 60) == at(60))
+        check("a hovered then left panel closes one leave delay after the pointer leaves", close([.init(at: at(2), inside: true), .init(at: at(9), inside: false)], delay: 6, untouchedDelay: 60) == at(15))
+        check("the leave delay is the configured one", close([.init(at: at(2), inside: true), .init(at: at(4), inside: false)], delay: 20) == at(24))
+        check("a default HoverClose closes one untouched delay after it opens", HoverClose(openedAt: t0, delay: 6).closeTime == at(6))
         check("a pointer inside keeps the panel", close([.init(at: at(2), inside: true)]) == nil)
         check("a pointer that left closes one delay after it left", close([.init(at: at(2), inside: true), .init(at: at(9), inside: false)]) == at(15))
         check("coming back in cancels the close", close([.init(at: at(2), inside: true), .init(at: at(9), inside: false), .init(at: at(12), inside: true)]) == nil)
@@ -157,6 +159,12 @@ extension SelfTest {
             check("a stored close delay is used", AttentionPolicy(defaults: defaults).closeDelay == 20)
             defaults.set(7.0, forKey: AttentionPolicy.closeDelayKey)
             check("a stored delay that is not an option falls back to 6", AttentionPolicy(defaults: defaults).closeDelay == 6)
+            check("the untouched close delay offers 3, 6, 10, 20, 30 and 60 seconds", AttentionPolicy.untouchedDelays == [3, 6, 10, 20, 30, 60])
+            check("the untouched close delay defaults to 6", AttentionPolicy().untouchedDelay == 6 && AttentionPolicy(defaults: defaults).untouchedDelay == 6)
+            defaults.set(60.0, forKey: AttentionPolicy.untouchedDelayKey)
+            check("a stored untouched close delay is used", AttentionPolicy(defaults: defaults).untouchedDelay == 60)
+            defaults.set(7.0, forKey: AttentionPolicy.untouchedDelayKey)
+            check("a stored untouched delay that is not an option falls back to 6", AttentionPolicy(defaults: defaults).untouchedDelay == 6)
         }
     }
 

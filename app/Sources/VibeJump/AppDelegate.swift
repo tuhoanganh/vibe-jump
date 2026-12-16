@@ -265,7 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func armHoverClose(_ timed: Bool) {
         stopHoverClose()
         guard timed else { return }
-        hoverClose = HoverClose(openedAt: Date(), delay: AttentionPolicy(defaults: defaults).closeDelay)
+        let policy = AttentionPolicy(defaults: defaults)
+        hoverClose = HoverClose(openedAt: Date(), delay: policy.closeDelay, untouchedDelay: policy.untouchedDelay)
         hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.hoverTick() }
         }

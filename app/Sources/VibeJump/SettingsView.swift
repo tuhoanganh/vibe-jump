@@ -199,8 +199,18 @@ struct SettingsView: View {
                 SettingsFooter("A sound plays even when the panel stays closed.")
             }
             Section("Closing") {
+                SettingsRow(title: "Close an auto-opened panel you never hover after",
+                            detail: "An auto-opened panel closes this long after it opens if the pointer never comes in. A click or key press keeps it open.") {
+                    Picker("Close an auto-opened panel you never hover after", selection: Binding(get: { policy.untouchedDelay }, set: {
+                        policy.untouchedDelay = $0
+                        defaults.set($0, forKey: AttentionPolicy.untouchedDelayKey)
+                    })) {
+                        ForEach(AttentionPolicy.untouchedDelays, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
+                    .labelsHidden()
+                }
                 SettingsRow(title: "Close the panel after the pointer leaves it",
-                            detail: "A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves, or after it opens if the pointer never comes in. A click or key press keeps it open.") {
+                            detail: "A panel opened by a finished session stays while the pointer is over it, and closes this long after the pointer leaves. A click or key press keeps it open.") {
                     Picker("Close the panel after the pointer leaves it", selection: Binding(get: { policy.closeDelay }, set: {
                         policy.closeDelay = $0
                         defaults.set($0, forKey: AttentionPolicy.closeDelayKey)

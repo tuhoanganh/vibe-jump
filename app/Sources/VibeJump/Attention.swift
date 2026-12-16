@@ -58,9 +58,13 @@ struct AttentionPolicy {
     static let closeDelayKey = "panelCloseDelay"
     static let closeDelays: [TimeInterval] = [3, 6, 10, 20, 30]
     static let defaultCloseDelay: TimeInterval = 6
+    static let untouchedDelayKey = "panelUntouchedCloseDelay"
+    static let untouchedDelays: [TimeInterval] = [3, 6, 10, 20, 30, 60]
+    static let defaultUntouchedDelay: TimeInterval = 6
 
     private var reactions = Dictionary(uniqueKeysWithValues: AttentionTrigger.allCases.map { ($0, $0.defaultReaction) })
     var closeDelay = defaultCloseDelay
+    var untouchedDelay = defaultUntouchedDelay
 
     init() {}
 
@@ -74,6 +78,8 @@ struct AttentionPolicy {
         }
         let stored = defaults.double(forKey: Self.closeDelayKey)
         closeDelay = Self.closeDelays.contains(stored) ? stored : Self.defaultCloseDelay
+        let storedUntouched = defaults.double(forKey: Self.untouchedDelayKey)
+        untouchedDelay = Self.untouchedDelays.contains(storedUntouched) ? storedUntouched : Self.defaultUntouchedDelay
     }
 
     subscript(trigger: AttentionTrigger) -> AttentionReaction {
@@ -129,7 +135,7 @@ struct AttentionPolicy {
     }
 }
 
-/// A timed panel closes `delay` after the pointer last left it, or after it opened if the pointer never came in. Nil while the pointer is inside.
+/// A timed panel closes `delay` after the pointer last left it, or `untouchedDelay` after it opened if the pointer never came in. Nil while the pointer is inside.
 struct HoverClose {
     struct Crossing: Equatable {
         let at: Date
@@ -139,6 +145,7 @@ struct HoverClose {
     var openedAt: Date
     var delay: TimeInterval
     var crossings: [Crossing] = []
+    var untouchedDelay: TimeInterval = 6
 
     var isInside: Bool { crossings.last?.inside ?? false }
 
@@ -151,7 +158,8 @@ struct HoverClose {
 
     var closeTime: Date? {
         guard !isInside else { return nil }
-        return (crossings.last?.at ?? openedAt).addingTimeInterval(delay)
+        guard let last = crossings.last else { return openedAt.addingTimeInterval(untouchedDelay) }
+        return last.at.addingTimeInterval(delay)
     }
 }
 
