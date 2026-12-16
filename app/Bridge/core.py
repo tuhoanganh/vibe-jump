@@ -12,12 +12,15 @@ leaves only when Telegram confirms it.
 """
 from __future__ import annotations
 
+import html
 import os
 import re
+import secrets
 from dataclasses import dataclass, field, replace
 from typing import Sequence
 
 import asks
+import commands
 import conversation
 import prompts
 import reducer
@@ -28,12 +31,14 @@ from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused
                    AnswerUnknown, AnsweringQuestion, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
                    DeleteMessage, Done,
                    Drop, DropReason, EditAgentList,
-                   EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen,
+                   EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, KeyDone, KeyJob, KillConfirm,
+                   KillDone, KillJob, Live, MessagePost, MetaSeen,
                    NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
                    PanesSeen, Pinned, PostAgentList, PostAsk, PostAskPrompt, PostMessage, PostOpening, PostStatus,
                    Press, Priority, ProbeDone, ProbeTopic, PromptDone, PromptJob, QuestionJob, RecordKind, Refused,
                    ReopenTopic,
-                   RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp,
+                   RenameTopic, ScreenDone, ScreenJob, SendNote, SessionId, SpoolBatch, StatusMeta, Text,
+                   ThreadGone, TitleFacts, TopicOp,
                    TopicRecord, TopicView, TranscriptSeen, Update)
 
 SPOOL_TICK_S = 0.25
@@ -44,6 +49,8 @@ MAX_LIVE_LISTS = 5
 _SID_RE = re.compile(r"[A-Za-z0-9]{1,8}")
 # Not starting: an auto-compact mid-turn sends SessionStart(source=compact), and the turn's answer still follows.
 _TURN_OVER = frozenset(("done", "waiting", "failed", "ended"))
+KILL_CONFIRM_TTL_S = 60.0
+_COMMAND_REPLIES = {reply.value: reply for reply in commands.CommandReply}
 
 
 class _Poison(Exception):
@@ -168,7 +175,7 @@ class Core:
         self.progress: dict[SessionId, ProgressLane] = {}
         # The turn's posted answer, so a block a later tool call confirms is not posted a second time.
         self.last_replies: dict[SessionId, str] = {}
-        self.kill_confirms: dict[str, object] = {}
+        self.kill_confirms: dict[str, KillConfirm] = {}
         self.turn_notices: dict[SessionId, TurnNotice] = {}
         self.last_stats = Stats()
         self.dropped = 0
@@ -273,6 +280,15 @@ class Core:
                 probes.append(msg)
             elif isinstance(msg, PromptDone):
                 self._on_prompt_done(msg, now)
+            elif isinstance(msg, ScreenDone):
+                self._on_screen_done(msg)
+                changed = True
+            elif isinstance(msg, KeyDone):
+                self._on_key_done(msg)
+                changed = True
+            elif isinstance(msg, KillDone):
+                self._on_kill_done(msg)
+                changed = True
             elif isinstance(msg, TranscriptSeen):
                 self._on_transcript(msg)
         for session_id in sorted(self.progress):
@@ -762,6 +778,9 @@ class Core:
         return True
 
     def _on_press(self, press: Press, now: float) -> None:
+        if press.kind == "kill":
+            self._on_kill_press(press, now)
+            return
         result = self.asks.press(press.token, press.index) if press.kind == "ask" else asks.PressReply("expired")
         if isinstance(result, asks.PressReply):
             self._log_unbound(result)
@@ -807,10 +826,93 @@ class Core:
             queue.observe(self._gate_state(session_id))
             self._log("tg prompt in", sid=_sid8(session_id), msg=item.message_id)
             self._prompt_actions(session_id, queue.receive(item.message_id, item.text, now), now)
-        elif record.closed is not None:
-            self._respond(session_id, item.message_id, prompts.Reply.ENDED)
+        elif isinstance(item, Command):
+            self._on_command(session_id, item, now)
         else:
             self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+
+    def _on_command(self, session_id: SessionId, item: Command, now: float) -> None:
+        command = commands.TopicCommand.parse(item.name.value, item.args)
+        gate = self._gate_state(session_id)
+        age = None if item.sent_at is None else int(now) - item.sent_at
+        state = commands.CommandState(gate.phase, gate.ask, gate.topic_open, gate.terminal, "vm", age)
+        action = commands.CommandPlan.decide(command, state)
+        self._log("tg command", sid=_sid8(session_id), msg=item.message_id, name=item.name.value,
+                  action=action.kind)
+        if action.kind == "not_yet":
+            self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+            return
+        if action.kind == "reply":
+            self._command_reply(session_id, item.message_id, _COMMAND_REPLIES[action.value])
+            return
+        session = self.sessions.get(session_id)
+        if session is None:
+            return
+        if action.kind == "screen":
+            self._jobs.append(ScreenJob(session_id, session.pane, item.message_id))
+        elif action.kind == "key":
+            self._jobs.append(KeyJob(session_id, session.pane, item.message_id, commands.CommandKey(action.value)))
+        elif action.kind == "rename":
+            session.name = action.value
+            self._command_react(session_id, item.message_id)
+        elif action.kind == "confirm_kill":
+            token = secrets.token_urlsafe(8)
+            self.kill_confirms[token] = KillConfirm(session_id, session.pane, item.message_id,
+                                                    now + KILL_CONFIRM_TTL_S)
+            self._add_note(str(session_id), asks.escape(commands.CommandReply.KILL_CONFIRM.text), True,
+                           Priority.NOTICE, item.message_id,
+                           keyboard=((("Confirm", f"kill:{token}:0"),),))
+        elif action.kind == "status":
+            text = topics.status_text(session.live, session.meta, session.pane is None, now)
+            self._add_note(str(session_id), html.escape(text), True, Priority.NOTICE, item.message_id)
+
+    def _command_reply(self, session_id: SessionId, message_id: int, reply: commands.CommandReply) -> None:
+        self._add_note(str(session_id), asks.escape(reply.text), reply.silent, Priority.NOTICE, message_id)
+
+    def _command_react(self, session_id: SessionId, message_id: int) -> None:
+        self._add_note(str(session_id), "\U0001F440", True, Priority.REPLY, message_id, reaction=True)
+
+    def _on_screen_done(self, done: ScreenDone) -> None:
+        job = done.job
+        if done.html is None:
+            self._command_reply(job.session_id, job.message_id, commands.CommandReply.TERMINAL_FAILED)
+            return
+        self._add_note(str(job.session_id), done.html, True, Priority.NOTICE, job.message_id)
+
+    def _on_key_done(self, done: KeyDone) -> None:
+        job = done.job
+        if done.outcome == "sent":
+            self._command_react(job.session_id, job.message_id)
+        elif done.outcome == "busy":
+            self._command_reply(job.session_id, job.message_id, commands.CommandReply.ANSWER_BUSY)
+        else:
+            self._command_reply(job.session_id, job.message_id, commands.CommandReply.TERMINAL_FAILED)
+
+    def _on_kill_done(self, done: KillDone) -> None:
+        job = done.job
+        if done.outcome == "killed":
+            session = self.sessions.get(job.session_id)
+            if session is not None:
+                session.pane_gone = True
+            return
+        reply = commands.CommandReply.KILL_REFUSED if done.outcome == "refused" else commands.CommandReply.KILL_FAILED
+        self._command_reply(job.session_id, job.message_id, reply)
+
+    def _on_kill_press(self, press: Press, now: float) -> None:
+        confirm = self.kill_confirms.pop(press.token, None)
+        if confirm is None or now > confirm.expires:
+            self._pending_ops.append(AnswerPress(press.callback_id, commands.CommandReply.EXPIRED.text))
+            return
+        session = self.sessions.get(confirm.session_id)
+        record = self.topics.get(confirm.session_id)
+        ended = (session is None or reducer.phase_kind(session.live.phase) == "ended"
+                 or session.pane != confirm.pane or session.pane_gone
+                 or record is None or record.closed is not None)
+        if ended:
+            self._pending_ops.append(AnswerPress(press.callback_id, commands.CommandReply.ENDED.text))
+            return
+        self._pending_ops.append(AnswerPress(press.callback_id, commands.CommandReply.KILLING.text))
+        self._jobs.append(KillJob(confirm.session_id, confirm.pane, confirm.message_id))
 
     def _gate_state(self, session_id: SessionId) -> prompts.GateState:
         """The topic's view, not its record, says whether it is open: a deleted topic has no record while it is
@@ -1253,9 +1355,9 @@ class Core:
         self.last_stats.phases += stats.phases
         self.last_stats.torn += stats.torn
 
-    def _log(self, name: str, **fields: object) -> None:
+    def _log(self, event: str, /, **fields: object) -> None:
         if self._logger is not None:
-            self._logger.event(name, **fields)
+            self._logger.event(event, **fields)
 
 
 def _op_session(op: TopicOp) -> SessionId | None:

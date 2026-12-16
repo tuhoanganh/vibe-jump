@@ -26,11 +26,12 @@ import sys
 import time
 from pathlib import Path
 
+import commands
 import store
 from model import (AnswerDone, AnswerJob, AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, KeyDone, KeyJob,
                    KillDone, KillJob, PaneId, ProbeDone, ProbeJob, PromptDone, PromptJob, QuestionJob, ScreenDone,
                    ScreenJob)
-from prompts import Box, BoxKind, Outcome, classify_box
+from prompts import Box, BoxKind, Outcome, _cells, classify_box
 
 ANSWER_PY = store.BRIDGE_DIR.parent / "answer.py"
 # answer.py polls 2 s for the dialog to clear and gives its notice 2 s.
@@ -167,13 +168,41 @@ class Hands:
             return ProbeDone(job, None) if isinstance(job, ProbeJob) else AnswerDone(job, AnswerUnknown())
 
     def screen(self, job: ScreenJob) -> str | None:
-        return None
+        """One tmux call reads the pane size and the styled screen, then renders it for Telegram."""
+        out = self._tmux("display-message", "-p", "-t", job.pane.value, "#{pane_width} #{pane_height}", ";",
+                         "capture-pane", "-p", "-e", "-t", job.pane.value, "-S", "-60")
+        if out is None:
+            return None
+        head, _, screen = out.partition("\n")
+        try:
+            width, height = (int(part) for part in head.split())
+        except ValueError:
+            return None
+        return commands.render_screen([_cells(line) for line in screen.split("\n")], width, height)
 
     def key(self, job: KeyJob) -> str:
-        return "failed"
+        """One allowlisted key. quiet=False skips the 2 s quiet window; a held lock still means an answer
+        is being typed."""
+        fd = pane_lock(job.pane, self._locks, quiet=False)
+        if fd is Locked.HELD:
+            return "busy"
+        try:
+            sent = self._tmux("send-keys", "-t", job.pane.value, job.key.tmux) is not None
+            if sent:
+                _stamp(fd)
+            return "sent" if sent else "failed"
+        finally:
+            os.close(fd)
 
     def kill(self, job: KillJob) -> str:
-        return "failed"
+        """Kill only a Claude pane: the engine's do_kill rule (command claude, or a claude-* session)."""
+        out = self._tmux("display-message", "-p", "-t", job.pane.value, "#{pane_current_command} #{session_name}")
+        if out is None:
+            return "failed"
+        command, _, session = out.strip().partition(" ")
+        if command != "claude" and not session.startswith("claude-"):
+            return "refused"
+        return "killed" if self._tmux("kill-pane", "-t", job.pane.value) is not None else "failed"
 
     def prompt(self, job: PromptJob) -> Outcome:
         """Types the prompt when the box reads empty under the pane lock. A lock another answer holds means a

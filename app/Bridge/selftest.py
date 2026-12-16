@@ -911,7 +911,7 @@ def _check_op_keys() -> None:
     _eq([call[0] for call in calls], ["editForumTopic"])
     _eq(calls[0][1], {"chat_id": CHAT, "message_thread_id": 42, "name": "t"})
     kill_note = model.SendNote(sid, 42, 7, "Kill this session?", True, model.Priority.NOTICE, 21,
-                               False, (("Confirm", "kill:tok:0"),))
+                               False, ((("Confirm", "kill:tok:0"),),))
     _eq(topics.op_key(kill_note), ("note", 7))
     _eq(topics.priority(kill_note), model.Priority.NOTICE)
     _eq(topics.cost(kill_note), 1)
@@ -1290,8 +1290,8 @@ class _CaptureLog:
     def __init__(self) -> None:
         self.events = []
 
-    def event(self, name: str, **fields) -> None:
-        self.events.append((name, fields))
+    def event(self, event: str, /, **fields) -> None:
+        self.events.append((event, fields))
 
 
 def _check_core_phase_log(tmp: Path) -> None:
@@ -4092,7 +4092,7 @@ def _check_core_kill_confirm(tmp: Path) -> None:
     note = next(op for op in eff.ops if isinstance(op, model.SendNote))
     _eq((note.html, note.silent, note.reply_to, len(note.keyboard)),
         (asks.escape(commands.CommandReply.KILL_CONFIRM.text), True, 21, 1))
-    label, data = note.keyboard[0]
+    label, data = note.keyboard[0][0]
     _eq((label, data.startswith("kill:") and data.endswith(":0")), ("Confirm", True))
     _eq(eff.jobs, ())
     _eq(core.snapshot().notes, [])
@@ -4120,7 +4120,7 @@ def _check_core_kill_confirm(tmp: Path) -> None:
         other = _command_core()
         kill_eff = _send_command(other, "kill", message_id=22)
         kill_note = next(op for op in kill_eff.ops if isinstance(op, model.SendNote))
-        token2 = kill_note.keyboard[0][1].split(":")[1]
+        token2 = kill_note.keyboard[0][0][1].split(":")[1]
         pressed = other.handle([model.Update(other.last_update_id + 1,
                                              model.Press(callback_id, 610, "kill", token2, 0))], 1001.0)
         job2 = next(job for job in pressed.jobs if isinstance(job, model.KillJob))
@@ -4131,7 +4131,7 @@ def _check_core_kill_confirm(tmp: Path) -> None:
     late_core = _command_core()
     late_eff = _send_command(late_core, "kill", message_id=23, now=1000.0)
     late_note = next(op for op in late_eff.ops if isinstance(op, model.SendNote))
-    token3 = late_note.keyboard[0][1].split(":")[1]
+    token3 = late_note.keyboard[0][0][1].split(":")[1]
     late = late_core.handle([model.Update(late_core.last_update_id + 1,
                                           model.Press("cb5", 620, "kill", token3, 0))], 1061.0)
     _eq(([op.text for op in late.ops if isinstance(op, model.AnswerPress)],
@@ -4141,7 +4141,7 @@ def _check_core_kill_confirm(tmp: Path) -> None:
     ended_core = _command_core()
     ended_eff = _send_command(ended_core, "kill", message_id=24, now=1000.0)
     ended_note = next(op for op in ended_eff.ops if isinstance(op, model.SendNote))
-    token4 = ended_note.keyboard[0][1].split(":")[1]
+    token4 = ended_note.keyboard[0][0][1].split(":")[1]
     ended_core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="other")])], 1000.5)
     ended = ended_core.handle([model.Update(ended_core.last_update_id + 1,
                                             model.Press("cb6", 630, "kill", token4, 0))], 1001.0)

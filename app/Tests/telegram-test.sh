@@ -390,6 +390,9 @@ elif op == "poll-across":
 elif op == "poll-shared":
     polls = {r.get("conn") for r in rows if r.get("method") == "getUpdates"}
     print(sum(1 for r in rows if r.get("method") != "getUpdates" and r.get("conn") in polls))
+elif op == "last-edit-name":
+    names = [r.get("name", "") for r in rows if r.get("method") == "editForumTopic" and r.get("ok")]
+    print(names[-1] if names else "")
 Q_PY
 Q() { python3 -I "$T/q.py" "$STUBLOG" "$@"; }
 until_q() {
@@ -997,8 +1000,7 @@ status_len() {
 rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 tid=int(sys.argv[2])
 sends=[r for r in rows if r.get("method")=="sendMessage" and r.get("ok") and r.get("thread")==tid]
-pins={r.get("message_id") for r in rows if r.get("method")=="pinChatMessage" and r.get("ok")}
-mid=next((s.get("message_id") for s in sends if s.get("message_id") in pins), sends[1].get("message_id") if len(sends)>1 else 0)
+mid=sends[1].get("message_id") if len(sends)>1 else 0
 edits=[r.get("text_len") for r in rows if r.get("method")=="editMessageText" and r.get("ok") and r.get("message_id")==mid]
 print(edits[-1] if edits else next((s.get("text_len") for s in sends if s.get("message_id")==mid), 0))' "$STUBLOG" "$1"
 }
@@ -1015,6 +1017,7 @@ print("yes" if n == 1 else "no")' "$STUBLOG" "$1"
 SCREEN_FAILED_LEN="$(cmd_len terminal_failed)"
 KEY_USAGE_LEN="$(cmd_len key_usage)"
 KILL_MAC_LEN="$(cmd_len kill_mac)"
+sleep 1
 STATUS_LEN="$(status_len "$BUSY_THREAD")"
 cmd_update 910010 "$BUSY_THREAD" 34 "/rename S43 name"
 until_yes 'reacted_on 34' && pass "/rename reacts with eyes on the command" || fail "/rename reacts with eyes on the command"

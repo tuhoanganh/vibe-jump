@@ -500,13 +500,13 @@ class SafeLog:
             return value
         raise TypeError("unsafe log field")
 
-    def event(self, name: str, **fields: object) -> None:
-        if not isinstance(name, str) or not name or "\n" in name:
+    def event(self, event: str, /, **fields: object) -> None:
+        if not isinstance(event, str) or not event or "\n" in event:
             raise TypeError("unsafe log name")
-        if self._token and self._token in name:
+        if self._token and self._token in event:
             raise TypeError("unsafe log name")
         parts = [f"{key}={self._field(value)}" for key, value in fields.items()]
-        self._log.info(name + (" " + " ".join(parts) if parts else ""))
+        self._log.info(event + (" " + " ".join(parts) if parts else ""))
 
     def close(self) -> None:
         self._log.removeHandler(self._handler)

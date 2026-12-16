@@ -629,6 +629,8 @@ def _calls(op: TopicOp, chat_id: int, reply: Ok | None, icon_color: int) -> tupl
             params["message_thread_id"] = op.thread
         if op.reply_to is not None:
             params["reply_parameters"] = {"message_id": op.reply_to, "allow_sending_without_reply": True}
+        if op.keyboard:
+            params["reply_markup"] = _markup(op.keyboard)
         return (("sendMessage", params),)
     if isinstance(op, PostMessage):
         calls = []
