@@ -3299,6 +3299,24 @@ def _check_core_prompt_dialog(tmp: Path) -> None:
     _eq((_prompt_notes(ended), core.snapshot().prompts), ([(prompts.Reply.ENDED.text, 31)], []))
 
 
+def _check_core_prompt_lag(tmp: Path) -> None:
+    core = _prompt_core()
+    _say(core, 22, "4+4")
+    _say(core, 25, "8+8")
+    done = core.handle([_batch([_hook("Stop", SID, pane="%1")])], 1023.0)
+    _eq(_prompt_jobs(done), [(22, ("4+4",))])
+    _eq(_prompt_jobs(_settle(core, done, prompts.Outcome.HELD_BUSY, 1023.0)), [])
+    _eq(_prompt_jobs(core.handle([], 1023.9)), [])
+    first = core.handle([], 1024.0)
+    _eq(_prompt_jobs(first), [(22, ("4+4",))])
+    _settle(core, first, prompts.Outcome.DELIVERED, 1024.0)
+    turn = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="4+4"),
+                                _hook("Stop", SID, pane="%1")])], 1025.0)
+    _eq(_prompt_jobs(turn), [(25, ("8+8",))])
+    _eq(_prompt_jobs(_settle(core, turn, prompts.Outcome.HELD_QUIET, 1025.0)), [])
+    _eq(_prompt_jobs(core.handle([], 1026.0)), [(25, ("8+8",))])
+
+
 def _check_core_prompt_restart(tmp: Path) -> None:
     core = _prompt_core()
     _say(core, 41, "kept only as a ref")
@@ -3784,6 +3802,8 @@ def main(argv: list[str]) -> int:
             ("a dialog holds a queued prompt with no second reply, a held check retries after 10 s, and an end "
              "drains the queue",
              lambda: _check_core_prompt_dialog(tmp)),
+            ("a busy box or a quiet window right after a turn ends holds the next prompt 1 s, not 10",
+             lambda: _check_core_prompt_lag(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
             ("each Telegram prompt's answer or error replies to it, two queued prompts each get their own, a "

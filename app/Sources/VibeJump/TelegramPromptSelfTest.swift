@@ -318,6 +318,43 @@ extension SelfTest {
             .tick(26),
             .settle(26, 1202, .delivered),
         ]),
+        PromptScenario(name: "lag-after-turn", steps: [
+            .state(0, .working),
+            .prompt(1, 1401, "4+4"),
+            .prompt(1, 1402, "8+8"),
+            .state(2, .done),
+            .settle(2, 1401, .heldBusy),
+            .tick(2.9),
+            .tick(3),
+            .settle(3, 1401, .delivered),
+            .state(4, .working),
+            .state(5, .done),
+            .settle(5, 1402, .heldQuiet),
+            .tick(6),
+            .settle(6, 1402, .delivered),
+        ]),
+        PromptScenario(name: "lag-backs-off", steps: [
+            .state(0, .done),
+            .prompt(0, 1501, "behind a slow redraw"),
+            .settle(0, 1501, .heldBusy),
+            .tick(1),
+            .settle(1, 1501, .heldBusy),
+            .tick(2.9),
+            .tick(3),
+            .settle(3, 1501, .heldQuiet),
+            .tick(7),
+            .settle(7, 1501, .heldBusy),
+            .tick(15),
+            .settle(15, 1501, .heldBusy),
+            .tick(24.9),
+            .tick(25),
+            .settle(25, 1501, .heldDraft),
+            .tick(34.9),
+            .tick(35),
+            .settle(35, 1501, .heldBusy),
+            .tick(36),
+            .settle(36, 1501, .delivered),
+        ]),
         PromptScenario(name: "ended-resets-wait-move", steps: [
             .state(0, .waiting),
             .prompt(1, 911, "last before the end"),
@@ -702,6 +739,18 @@ extension SelfTest {
               scenario("ended-resets-wait-move")[5] == [.dispatch(912, lines: ["first after a resume"])])
         check("queue: a pending ask holds even a done session",
               move[10] == [.reply(903, .queued)] && move[11] == [.dispatch(903, lines: ["behind an ask"])], "\(move)")
+
+        let lag = scenario("lag-after-turn")
+        check("queue: a box still drawn busy right after Stop holds the prompt 1 s, not 10",
+              lag[4].isEmpty && lag[5].isEmpty && lag[6] == [.dispatch(1401, lines: ["4+4"])], "\(lag)")
+        check("queue: the quiet window after a fast turn holds the next prompt 1 s, not 10",
+              lag[9] == [.dispatch(1402, lines: ["8+8"])] && lag[10].isEmpty
+                  && lag[11] == [.dispatch(1402, lines: ["8+8"])], "\(lag)")
+        let backoff = scenario("lag-backs-off")
+        let again: [PromptAction] = [.dispatch(1501, lines: ["behind a slow redraw"])]
+        check("queue: lag holds back off 1, 2, 4, 8, then 10 s, and a draft hold waits 10 s and starts the backoff over",
+              [3, 6, 8, 10, 13, 16, 18].allSatisfy { backoff[$0] == again } && [5, 12, 15].allSatisfy { backoff[$0].isEmpty }
+                  && replies(backoff) == ["1501 held_busy", "1501 delivered"], "\(backoff)")
     }
 
     private static func checkPromptBoxFixtures(samplesDir: URL) {

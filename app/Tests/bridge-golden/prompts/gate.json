@@ -2116,6 +2116,449 @@
       ]
     },
     {
+      "name" : "lag-after-turn",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1401,
+              "queued"
+            ]
+          ],
+          "id" : 1401,
+          "now" : 1,
+          "refs" : [
+            1401
+          ],
+          "text" : "4+4"
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1402,
+              "queued"
+            ]
+          ],
+          "id" : 1402,
+          "now" : 1,
+          "refs" : [
+            1401,
+            1402
+          ],
+          "text" : "8+8"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1401,
+              [
+                "4+4"
+              ]
+            ]
+          ],
+          "now" : 2,
+          "phase" : "done",
+          "refs" : [
+            1401,
+            1402
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1401,
+          "now" : 2,
+          "outcome" : "held_busy",
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 2.8999999999999999,
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1401,
+          "now" : 3,
+          "outcome" : "delivered",
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 4,
+          "phase" : "working",
+          "refs" : [
+            1401,
+            1402
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 5,
+          "phase" : "done",
+          "refs" : [
+            1401,
+            1402
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1402,
+          "now" : 5,
+          "outcome" : "held_quiet",
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 6,
+          "refs" : [
+            1401,
+            1402
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1402,
+          "now" : 6,
+          "outcome" : "delivered",
+          "refs" : [
+            1401,
+            1402
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "lag-backs-off",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
+          ],
+          "id" : 1501,
+          "now" : 0,
+          "refs" : [
+            1501
+          ],
+          "text" : "behind a slow redraw"
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1501,
+              "held_busy"
+            ]
+          ],
+          "id" : 1501,
+          "now" : 0,
+          "outcome" : "held_busy",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 1,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 1,
+          "outcome" : "held_busy",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 2.8999999999999999,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 3,
+          "outcome" : "held_quiet",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 7,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 7,
+          "outcome" : "held_busy",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
+          ],
+          "now" : 15,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 15,
+          "outcome" : "held_busy",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 24.899999999999999,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
+          ],
+          "now" : 25,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 25,
+          "outcome" : "held_draft",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 34.899999999999999,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
+          ],
+          "now" : 35,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 35,
+          "outcome" : "held_busy",
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+
+          ],
+          "now" : 36,
+          "refs" : [
+            1501
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1501,
+          "now" : 36,
+          "outcome" : "delivered",
+          "refs" : [
+            1501
+          ]
+        }
+      ]
+    },
+    {
       "name" : "ended-resets-wait-move",
       "steps" : [
         {
