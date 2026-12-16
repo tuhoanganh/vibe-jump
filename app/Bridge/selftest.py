@@ -3528,6 +3528,14 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     mark = next(op for op in typed.ops if isinstance(op, model.SendNote))
     _eq(telegram.calls_for(mark, CHAT), (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
                                                                  "reaction": [{"type": "emoji", "emoji": "\U0001F440"}]}),))
+    other = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 2,
+                              model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    answer = model.PostMessage(model.SessionId(SID), mark.thread, 3,
+                               model.MessagePost(("a",), False, True, model.Priority.REPLY, 11))
+    box = telegram.Outbox()
+    for op in (mark, other, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [mark, other, answer])
     path = tmp / "reaction-state.json"
     store.save_state(path, core.snapshot())
     reloaded = core_module.Core.start(store.load_state(path)).notes
@@ -4101,7 +4109,8 @@ def main(argv: list[str]) -> int:
             ("the four answer labels name the source and the machine, and one parse accepts the legacy word",
              _check_answer_labels),
             ("answer.py's output parses at the boundary", _check_hands_parse),
-            ("a prompt queues while busy, goes out on Stop, skips its echo, and is marked with a durable reaction",
+            ("a prompt queues while busy, goes out on Stop, skips its echo, and is marked with a durable reaction "
+             "that goes ahead of its answer and of answers queued after it",
              lambda: _check_core_prompt_gate(tmp)),
             ("queued prompts leave in order, one per move into a deliverable state",
              lambda: _check_core_prompt_fifo(tmp)),

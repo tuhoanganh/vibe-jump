@@ -531,6 +531,16 @@ extension SelfTest {
         let fullOrder = drain(&full, from: start.addingTimeInterval(1.1))
         check("topic order: with room for one more call, the answer takes it ahead of its topic's queued block",
               fullOrder == [reply.key, progress.key], "\(fullOrder)")
+
+        let reaction = TopicOp.notice(key, threadId: 1592, replyTo: 1640, reply: .delivered, id: 1)
+            .telegramOp(chatId: -100) { _ in }
+        let laterOther = post(otherKey, 1329, "Other answer.", .reply, 5)
+        let answer = post(key, 1592, "Answer.", .reply, 6)
+        var acks = TelegramOutbox()
+        for op in [reaction, laterOther, answer] { acks.put(op, now: start) }
+        let ackOrder = drain(&acks, from: start)
+        check("topic order: a delivered prompt's reaction goes ahead of its answer and of answers queued after it",
+              ackOrder == [reaction.key, laterOther.key, answer.key], "\(ackOrder)")
     }
 
     private static func checkTranscriptsDisabled() {
