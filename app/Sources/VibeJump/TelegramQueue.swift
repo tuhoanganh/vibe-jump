@@ -25,10 +25,12 @@ struct TelegramOp: Sendable {
     /// there, so it skips the gap, the window, and a held tier: the client stops the pressed button's spinner
     /// without waiting behind the press's edit or a full window. The VM bridge's `topics.paced` is the same rule.
     let paced: Bool
+    /// The topic a message from this op lands in. A topic's messages go out in queue order whatever their tier.
+    let thread: Int?
     let onResult: @Sendable (TelegramResult) -> Void
 
     init(key: String, priority: TelegramPriority, calls: [TelegramCall], statusTopic: Int? = nil,
-         sid8: String? = nil, dedupe: Bool = true, paced: Bool = true,
+         sid8: String? = nil, dedupe: Bool = true, paced: Bool = true, thread: Int? = nil,
          onResult: @escaping @Sendable (TelegramResult) -> Void = { _ in }) {
         self.key = key
         self.priority = priority
@@ -37,6 +39,7 @@ struct TelegramOp: Sendable {
         self.sid8 = sid8
         self.dedupe = dedupe
         self.paced = paced
+        self.thread = thread
         self.onResult = onResult
     }
 }
@@ -117,6 +120,10 @@ struct TelegramOutbox {
                 blockedUntil = earlier(blockedUntil, gapEnds)
                 continue
             }
+            if let thread = entry.op.thread {
+                let ahead = pending.values.filter { $0.op.thread == thread && $0.seq < entry.seq }
+                if !ahead.isEmpty && !overtakesProgress(entry, ahead) { continue }
+            }
             if let topic = entry.op.statusTopic, let last = statusSent[topic],
                last.addingTimeInterval(Self.statusFloor) > now {
                 blockedUntil = earlier(blockedUntil, last.addingTimeInterval(Self.statusFloor))
@@ -136,6 +143,14 @@ struct TelegramOutbox {
         }
         if let blockedUntil { return .wait(until: blockedUntil) }
         return .idle
+    }
+
+    /// In-between text yields its place in the topic only when the window lacks room for it and the later message,
+    /// so an answer never waits on the budget behind it. The VM bridge's `Outbox.next_due` is the same rule.
+    private func overtakesProgress(_ entry: Pending, _ ahead: [Pending]) -> Bool {
+        guard entry.op.priority != .progress, ahead.allSatisfy({ $0.op.priority == .progress }) else { return false }
+        let cap = entry.op.priority == .ask ? Self.budget : Self.budget - Self.askReserve
+        return sent.count + ahead.reduce(0) { $0 + $1.op.calls.count } + entry.op.calls.count > cap
     }
 
     /// An op of a higher tier is due, so a multi-call op in flight yields to it between two calls.

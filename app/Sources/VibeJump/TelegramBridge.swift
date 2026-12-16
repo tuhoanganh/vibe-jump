@@ -179,6 +179,14 @@ enum TopicOp: Equatable, Sendable {
         }
     }
 
+    var postThread: Int? {
+        switch self {
+        case .postMessage(_, let threadId, _), .postList(_, let threadId, _, _): threadId
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postStatus, .editStatus, .pinStatus,
+             .probeTopic, .deleteMessage, .editList, .ask, .notice: nil
+        }
+    }
+
     /// A lifecycle op may repeat the same call after an intervening state change, as a reopen does after a close.
     var dedupe: Bool {
         switch self {
@@ -253,7 +261,7 @@ enum TopicOp: Equatable, Sendable {
     func telegramOp(chatId: Int64, onResult: @escaping @Sendable (TelegramResult) -> Void) -> TelegramOp {
         TelegramOp(key: queueKey, priority: queuePriority, calls: calls(chatId: chatId),
                    statusTopic: statusFloorThread, sid8: String(key.sessionId.prefix(8)),
-                   dedupe: dedupe, onResult: onResult)
+                   dedupe: dedupe, thread: postThread, onResult: onResult)
     }
 }
 
@@ -749,7 +757,7 @@ final class TelegramBridge {
     }
 
     /// Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows the
-    /// turn's text and waits behind at most two messages of it.
+    /// turn's text; under a full window the queue lets the answer go first.
     private func flushProgress(_ key: SessionKey, track: Bool = true) {
         guard var lane = progress[key], !lane.backlog.isEmpty else { return }
         let texts = lane.backlog
@@ -1169,6 +1177,7 @@ final class TelegramBridge {
         case .reply(_, let text):
             let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
             replyProgress(key, stripped)
+            flushProgress(key, track: false)
             lastReplies[key] = stripped
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
@@ -1223,6 +1232,7 @@ final class TelegramBridge {
                                      priority: .notice, sequence: nextSequence())]
             }
         case .failure(_, let kind):
+            flushProgress(key, track: false)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
                                  sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
         case .compacting(_, let started):
@@ -1260,8 +1270,6 @@ final class TelegramBridge {
             pruneLists(key)
         }
         hold(posts, for: key)
-        if case .reply = hook { flushProgress(key, track: false) }
-        if case .failure = hook { flushProgress(key, track: false) }
     }
 
     /// Re-reads every running row and plans the edits their new numbers need. A list with no running

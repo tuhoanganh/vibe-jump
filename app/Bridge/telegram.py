@@ -433,7 +433,8 @@ class Outbox:
     """Keyed priority queue with one rate budget, a 1 s gap, and a per-topic status floor.
 
     A newer op with the same key replaces a queued one. Ordering is (priority, seq), except that a topic's
-    posts keep their queue order. A sliding 61 s window holds at most 20 accepted chat writes; an op at ASK
+    posts keep their queue order, and in-between text yields its place only when the window lacks room for it and
+    the later post (_overtakes_progress). A sliding 61 s window holds at most 20 accepted chat writes; an op at ASK
     priority may use all 20, any other op only 19 so an ask always has a slot. A callback answer is unpaced
     (topics.paced): it skips the gap, the window, and a held tier. A 429 on any call pauses the whole outbox
     for retry_after and requeues the failing op from the failed call. A network failure requeues from the
@@ -481,7 +482,7 @@ class Outbox:
             if paced and (tier in held_tiers or gap is not None):
                 continue
             thread = topics.post_thread(entry.op)
-            if thread is not None and heads[thread] != entry.seq:
+            if thread is not None and heads[thread] != entry.seq and not self._overtakes_progress(entry, thread):
                 continue
             if entry.not_before > now:
                 blocked = _earlier(blocked, entry.not_before)
@@ -509,6 +510,19 @@ class Outbox:
         if blocked is not None:
             return None, max(0.0, blocked - now)
         return None, 0.0
+
+    def _overtakes_progress(self, entry: Pending, thread: int) -> bool:
+        """The Mac's TelegramOutbox.overtakesProgress: a post passes its topic's queued in-between text only when the
+        window lacks room for both, so an answer never waits on the budget behind it."""
+        tier = topics.priority(entry.op)
+        if tier == Priority.PROGRESS:
+            return False
+        ahead = [other for other in self.pending.values()
+                 if topics.post_thread(other.op) == thread and other.seq < entry.seq]
+        if any(topics.priority(other.op) != Priority.PROGRESS for other in ahead):
+            return False
+        cap = self.budget if tier == Priority.ASK else self.budget - ASK_RESERVE
+        return len(self.sent_at) + sum(topics.cost(other.op) for other in ahead) + topics.cost(entry.op) > cap
 
     def record_call(self, now: float, status_topic: int | None, paced: bool = True) -> None:
         if paced:
