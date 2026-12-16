@@ -5,7 +5,8 @@ enum TelegramPriority: Int, CaseIterable, Comparable, Sendable {
     case lifecycle = 1
     case reply = 2
     case notice = 3
-    case status = 4
+    case progress = 4
+    case status = 5
 
     static func < (lhs: TelegramPriority, rhs: TelegramPriority) -> Bool { lhs.rawValue < rhs.rawValue }
 }

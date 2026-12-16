@@ -49,7 +49,7 @@ struct TopicView: Equatable, Sendable {
 }
 
 enum TopicOpKind: String, Sendable {
-    case create, close, reopen, rename, status, pin, opening, probe, message, list, listEdit, ask, notice
+    case create, close, reopen, rename, status, pin, opening, probe, message, delete, list, listEdit, ask, notice
 }
 
 struct TopicOpKey: Hashable, Sendable {
@@ -75,6 +75,8 @@ enum TopicOp: Equatable, Sendable {
     case postList(SessionKey, threadId: Int, listId: Int, text: String)
     case editList(SessionKey, threadId: Int, messageId: Int, listId: Int, text: String)
     case ask(AskOp)
+    /// A progress message taken back out of its topic when the Stop reply carries the same text.
+    case deleteMessage(SessionKey, messageId: Int)
     /// A prompt gate reply to the owner's prompt message. `id` keeps two replies to one message apart.
     case notice(SessionKey, threadId: Int, replyTo: Int, reply: PromptReply, id: Int)
 
@@ -84,7 +86,7 @@ enum TopicOp: Equatable, Sendable {
         case .create(let key, _, _, _), .rename(let key, _, _, _), .close(let key, _, _), .reopen(let key, _),
              .postOpening(let key, _, _, _), .editOpening(let key, _, _),
              .postStatus(let key, _, _), .editStatus(let key, _, _, _), .pinStatus(let key, _),
-             .probeTopic(let key, _, _), .postMessage(let key, _, _),
+             .probeTopic(let key, _, _), .postMessage(let key, _, _), .deleteMessage(let key, _),
              .postList(let key, _, _, _), .editList(let key, _, _, _, _), .notice(let key, _, _, _, _):
             key
         }
@@ -101,6 +103,7 @@ enum TopicOp: Equatable, Sendable {
         case .pinStatus: .pin
         case .probeTopic: .probe
         case .postMessage: .message
+        case .deleteMessage: .delete
         case .postList: .list
         case .editList: .listEdit
         case .ask: .ask
@@ -118,7 +121,7 @@ enum TopicOp: Equatable, Sendable {
             threadId
         case .ask(let op):
             op.threadId
-        case .create, .editOpening, .pinStatus:
+        case .create, .editOpening, .pinStatus, .deleteMessage:
             nil
         }
     }
@@ -141,6 +144,8 @@ enum TopicOp: Equatable, Sendable {
             "statuspin:\(messageId)"
         case .postMessage(_, _, let post):
             "message:\(key.host):\(key.sessionId):\(post.sequence)"
+        case .deleteMessage(let key, let messageId):
+            "delete:\(key.host):\(key.sessionId):\(messageId)"
         case .postList(_, _, let listId, _):
             "list:\(key.host):\(key.sessionId):\(listId)"
         case .editList(_, _, let messageId, let listId, _):
@@ -159,6 +164,7 @@ enum TopicOp: Equatable, Sendable {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
         case .postOpening, .editOpening, .notice: .notice
         case .postMessage(_, _, let post): post.priority
+        case .deleteMessage: .reply
         case .postList, .editList: .reply
         case .create, .rename, .close, .reopen: .lifecycle
         case .ask: .ask
@@ -169,7 +175,7 @@ enum TopicOp: Equatable, Sendable {
         switch self {
         case .postStatus(_, let threadId, _), .editStatus(_, let threadId, _, _): threadId
         case .pinStatus, .create, .rename, .close, .reopen, .postOpening, .editOpening, .probeTopic,
-             .postMessage, .postList, .editList, .ask, .notice: nil
+             .postMessage, .deleteMessage, .postList, .editList, .ask, .notice: nil
         }
     }
 
@@ -177,8 +183,8 @@ enum TopicOp: Equatable, Sendable {
     var dedupe: Bool {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: true
-        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage, .postList,
-             .editList, .ask, .notice: false
+        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postMessage, .deleteMessage,
+             .postList, .editList, .ask, .notice: false
         }
     }
 
@@ -223,6 +229,8 @@ enum TopicOp: Equatable, Sendable {
                 }
                 return .json("sendMessage", fields)
             }
+        case .deleteMessage(_, let messageId):
+            return [.json("deleteMessage", ["chat_id": chatId, "message_id": messageId])]
         case .postList(_, let threadId, _, let text):
             return [.json("sendMessage", ["chat_id": chatId, "message_thread_id": threadId, "text": text,
                                           "disable_notification": true, "parse_mode": "HTML"])]
@@ -613,9 +621,17 @@ final class TelegramBridge {
     /// A session's in-between text on its way out. One post is out at a time: `held` is its last sequence
     /// until the queue answers it, and blocks that arrive meanwhile wait in `backlog` to go as one merged post,
     /// so a slow window costs one message per session, not one per block.
+    private struct ProgressPost {
+        var sequence: Int
+        var texts: [String]
+        var messageId: Int? = nil
+        var drop = false
+    }
+
     private struct ProgressLane {
         var backlog: [String] = []
         var held: Int? = nil
+        var posts: [ProgressPost] = []
     }
 
     private struct ListState {
@@ -668,10 +684,18 @@ final class TelegramBridge {
         switch change {
         case .dropped(let keys):
             ended.formUnion(keys)
-            for key in keys { turnPrompts[key] = nil }
+            for key in keys {
+                turnPrompts[key] = nil
+                lastReplies[key] = nil
+                progress[key] = nil
+            }
         case .live:
             for (key, live) in store.live.records where key.host == SessionKey.local && !live.phase.isEnded {
                 ended.remove(key)
+            }
+            for (key, live) in store.live.records where key.host == SessionKey.local && live.phase.isEnded {
+                lastReplies[key] = nil
+                progress[key] = nil
             }
         case .telegram(let hook):
             receive(hook)
@@ -695,7 +719,11 @@ final class TelegramBridge {
 
     @discardableResult
     private func followTranscripts() -> Bool {
-        guard running, isEnabled() else { return false }
+        guard running else { return false }
+        guard isEnabled() else {
+            transcripts.reset()
+            return false
+        }
         var paths: [SessionKey: String] = [:]
         for (key, live) in store.live.records
         where key.host == SessionKey.local && !live.phase.isEnded && !live.transcriptPath.isEmpty {
@@ -713,24 +741,76 @@ final class TelegramBridge {
 
     private func releaseProgress(_ key: SessionKey) {
         guard let lane = progress[key], lane.held == nil else { return }
-        if lane.backlog.isEmpty { progress[key] = nil } else { flushProgress(key) }
+        if !lane.backlog.isEmpty {
+            flushProgress(key)
+        } else if lane.posts.isEmpty {
+            progress[key] = nil
+        }
     }
 
     /// Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows the
     /// turn's text and waits behind at most two messages of it.
-    private func flushProgress(_ key: SessionKey) {
+    private func flushProgress(_ key: SessionKey, track: Bool = true) {
         guard var lane = progress[key], !lane.backlog.isEmpty else { return }
-        log("tg progress \(sid8(key)) blocks=\(lane.backlog.count)")
-        let parts = TelegramHTML.parts(lane.backlog.joined(separator: "\n\n"))
+        let texts = lane.backlog
+        log("tg progress \(sid8(key)) blocks=\(texts.count)")
+        let parts = TelegramHTML.parts(texts.joined(separator: "\n\n"))
         var posts: [MessagePost] = []
         for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
+            let sequence = nextSequence()
             posts.append(MessagePost(parts: Array(parts[start..<min(start + Self.partsPerOp, parts.count)]),
-                                     silent: true, html: true, priority: .reply, sequence: nextSequence()))
+                                     silent: true, html: true, priority: .progress, sequence: sequence))
+            if track { lane.posts.append(ProgressPost(sequence: sequence, texts: texts)) }
         }
         lane.backlog = []
         lane.held = posts.last?.sequence
         progress[key] = lane
         hold(posts, for: key)
+    }
+
+    private func replyProgress(_ key: SessionKey, _ reply: String) {
+        guard var lane = progress[key], !reply.isEmpty else { return }
+        let backlog = lane.backlog.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines) != reply }
+        var earlier: [String] = []
+        var kept: [ProgressPost] = []
+        for post in lane.posts {
+            let matched = post.texts.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == reply }
+            if var held = pending[key], let index = held.firstIndex(where: { $0.sequence == post.sequence }) {
+                held.remove(at: index)
+                pending[key] = held
+                if lane.held == post.sequence { lane.held = nil }
+                earlier += post.texts.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines) != reply }
+            } else if let messageId = post.messageId {
+                if matched {
+                    dispatch(.deleteMessage(key, messageId: messageId))
+                    log("tg progress delete \(sid8(key)) message=\(messageId)")
+                }
+            } else if matched {
+                var record = post
+                record.drop = true
+                kept.append(record)
+            }
+        }
+        lane.backlog = earlier + backlog
+        lane.posts = kept
+        if lane.held == nil && lane.backlog.isEmpty && lane.posts.isEmpty {
+            progress[key] = nil
+        } else {
+            progress[key] = lane
+        }
+    }
+
+    private func progressSent(_ key: SessionKey, _ sequence: Int, _ reply: TelegramReply) {
+        guard var lane = progress[key], let index = lane.posts.firstIndex(where: { $0.sequence == sequence })
+        else { return }
+        guard let messageId = reply.messageId else { return }
+        lane.posts[index].messageId = messageId
+        if lane.posts[index].drop {
+            dispatch(.deleteMessage(key, messageId: messageId))
+            log("tg progress delete \(sid8(key)) message=\(messageId)")
+            lane.posts.remove(at: index)
+        }
+        progress[key] = lane
     }
 
     /// Not starting: an auto-compact mid-turn sends SessionStart(source=compact), and the turn's answer still follows.
@@ -916,11 +996,28 @@ final class TelegramBridge {
     func finish(_ op: TopicOp, _ result: TelegramResult) {
         inflight.remove(op.opKey)
         if case .ask(let ask) = op { return finishAsk(ask, result) }
+        if case .deleteMessage(let key, let messageId) = op {
+            switch result {
+            case .ok, .notModified: log("tg progress deleted \(sid8(key)) message=\(messageId)")
+            case .failed, .threadGone: log("tg progress delete failed \(sid8(key))")
+            default: break
+            }
+            reconcile()
+            return
+        }
         if case .postList = op { return finishList(op, result) }
         if case .editList = op { return finishList(op, result) }
         if case .postMessage(let key, _, let post) = op {
             let left = (sending[key] ?? 1) - 1
             sending[key] = left > 0 ? left : nil
+            switch result {
+            case .ok(let reply):
+                progressSent(key, post.sequence, reply)
+            case .failed:
+                progress[key]?.posts.removeAll { $0.sequence == post.sequence && $0.messageId == nil }
+            default:
+                break
+            }
             if result != .threadGone, progress[key]?.held == post.sequence {
                 progress[key]?.held = nil
                 releaseProgress(key)
@@ -1070,8 +1167,9 @@ final class TelegramBridge {
         var posts: [MessagePost] = []
         switch hook {
         case .reply(_, let text):
-            flushProgress(key)
-            lastReplies[key] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            replyProgress(key, stripped)
+            lastReplies[key] = stripped
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
             let replyTo = turnPrompts.removeValue(forKey: key)
@@ -1082,6 +1180,7 @@ final class TelegramBridge {
             }
         case .prompt(_, let text, let raw):
             lastReplies[key] = nil
+            progress[key]?.posts.removeAll { !$0.drop }
             resetList(key)
             turnNotices[key] = TurnNotice()
             turnPrompts[key] = echoes.take(raw, for: key, at: clock())
@@ -1098,6 +1197,7 @@ final class TelegramBridge {
             }
         case .systemTurn:
             lastReplies[key] = nil
+            progress[key]?.posts.removeAll { !$0.drop }
             turnPrompts[key] = nil
         case .notification(_, let type):
             let line: String?
@@ -1123,7 +1223,6 @@ final class TelegramBridge {
                                      priority: .notice, sequence: nextSequence())]
             }
         case .failure(_, let kind):
-            flushProgress(key)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
                                  sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
         case .compacting(_, let started):
@@ -1161,6 +1260,8 @@ final class TelegramBridge {
             pruneLists(key)
         }
         hold(posts, for: key)
+        if case .reply = hook { flushProgress(key, track: false) }
+        if case .failure = hook { flushProgress(key, track: false) }
     }
 
     /// Re-reads every running row and plans the edits their new numbers need. A list with no running
@@ -1231,6 +1332,7 @@ final class TelegramBridge {
         held.sort { $0.sequence < $1.sequence }
         if let lane = progress[key]?.held, held.dropLast(Self.pendingCap).contains(where: { $0.sequence == lane }) {
             progress[key]?.held = nil
+            progress[key]?.posts.removeAll { $0.sequence == lane && $0.messageId == nil }
         }
         pending[key] = Array(held.suffix(Self.pendingCap))
     }
@@ -1453,7 +1555,7 @@ final class TelegramBridge {
             guard var record = map[key] else { return false }
             record.statusText = text
             map[key] = record
-        case .pinStatus, .probeTopic, .postMessage, .postList, .editList, .ask, .notice:
+        case .pinStatus, .probeTopic, .postMessage, .deleteMessage, .postList, .editList, .ask, .notice:
             return true
         }
         return true
@@ -1476,7 +1578,7 @@ final class TelegramBridge {
             return "tg opening fill \(id)"
         case .postStatus(_, let threadId, _):
             return "tg status post \(id) thread=\(threadId) message=\(map[op.key]?.statusMessageId ?? 0)"
-        case .editStatus, .pinStatus, .probeTopic:
+        case .editStatus, .pinStatus, .probeTopic, .deleteMessage:
             return nil
         case .postMessage(_, let threadId, let post):
             return "tg message post \(id) thread=\(threadId) parts=\(post.parts.count)\(post.silent ? " silent" : "")"

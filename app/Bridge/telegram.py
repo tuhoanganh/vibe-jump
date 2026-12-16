@@ -27,6 +27,7 @@ from model import (
     Config,
     Conflict,
     CreateTopic,
+    DeleteMessage,
     DeleteStray,
     Drop,
     DropReason,
@@ -629,6 +630,8 @@ def _calls(op: TopicOp, chat_id: int, reply: Ok | None, icon_color: int) -> tupl
                                      "parse_mode": "HTML"}),)
     if isinstance(op, DeleteStray):
         return (("deleteMessage", {"chat_id": op.chat_id, "message_id": op.message_id}),)
+    if isinstance(op, DeleteMessage):
+        return (("deleteMessage", {"chat_id": chat_id, "message_id": op.message_id}),)
     if isinstance(op, AnswerPress):
         return (("answerCallbackQuery", {"callback_query_id": op.callback_id, "text": op.text}),)
     if isinstance(op, PostAsk):

@@ -34,6 +34,7 @@ import queue
 import re
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import asks
@@ -1377,6 +1378,21 @@ def _user_line(text: str) -> bytes:
     return (json.dumps({"type": "user", "message": {"content": text}}) + "\n").encode()
 
 
+def _stamp(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _timed_said(text: str, epoch: float) -> bytes:
+    return (json.dumps({"type": "assistant", "timestamp": _stamp(epoch),
+                        "message": {"content": [{"type": "text", "text": text}]}}) + "\n").encode()
+
+
+def _timed_tool(epoch: float) -> bytes:
+    return (json.dumps({"type": "assistant", "timestamp": _stamp(epoch),
+                        "message": {"content": [{"type": "tool_use", "id": "c", "name": "Read", "input": {}}]}})
+            + "\n").encode()
+
+
 def _append(path: Path, data: bytes) -> None:
     with open(path, "ab") as handle:
         handle.write(data)
@@ -1423,12 +1439,46 @@ def _check_transcript_tails(tmp: Path) -> None:
 
     later = tmp / "later.jsonl"
     moved = {"s": str(later)}
-    _eq(restarted.read(moved), ())
-    _append(later, _said("from the first byte") + _tool_use())
-    _eq(restarted.read(moved), (("s", ("from the first byte",)),))
-    _eq(restarted.read({}), ())
+    clock = 1_800_000_000.0
+    fresh = transcript.Tails(now=lambda: clock)
+    _eq(fresh.read(moved), ())
+    _append(later, _timed_said("old", clock - 300) + _timed_tool(clock - 300) + _said("no stamp") + _tool_use()
+            + _timed_said("from the first byte", clock + 300) + _timed_tool(clock + 300))
+    _eq(fresh.read(moved), (("s", ("from the first byte",)),))
+    _eq(fresh.read({}), ())
     _append(later, _said("unwatched") + _tool_use())
-    _eq(restarted.read(moved), ())
+    _eq(fresh.read(moved), ())
+
+    history = tmp / "history.jsonl"
+    history.write_bytes(_timed_said("before", clock - 300) + _timed_tool(clock - 300)
+                        + _said("no stamp") + _tool_use())
+    old_tail = transcript.Tails(now=lambda: clock)
+    _eq(old_tail.read({"s": str(history)}), ())
+
+    cap_path = tmp / "cap.jsonl"
+    cap_path.write_bytes(b"")
+    capped = transcript.Tails()
+    cap_paths = {"s": str(cap_path)}
+    capped.watch(cap_paths)
+    _eq(capped.read(cap_paths), ())
+    saved_cap = transcript.READ_CAP
+    transcript.READ_CAP = 32
+    try:
+        _append(cap_path, _said("capped") + _tool_use())
+        tail = capped._tails["s"]
+        start = tail.offset
+        _eq(capped.read(cap_paths), ())
+        _eq((tail.offset, len(tail.partial)), (start + 32, 32))
+        _eq(capped.read(cap_paths), ())
+        _eq(tail.offset, start + 64)
+        seen = []
+        for _ in range(60):
+            seen.extend(text for _, texts in capped.read(cap_paths) for text in texts)
+            if seen:
+                break
+        _eq(seen, ["capped"])
+    finally:
+        transcript.READ_CAP = saved_cap
 
 
 def _check_core_progress_lane(tmp: Path) -> None:
@@ -1445,13 +1495,85 @@ def _check_core_progress_lane(tmp: Path) -> None:
     _eq([m.post.parts for m in merged], [tuple(tghtml.parts("B\n\nC"))])
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("D",)),))], 1000.0)), [])
     effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Done.")])], 1000.0)
-    _eq([(m.post.parts, m.post.silent) for m in _messages(effects)], [(("D",), True), (("Done.",), False)])
+    stop_posts = _messages(effects)
+    _eq([(m.post.parts, m.post.silent) for m in stop_posts], [(("Done.",), False), (("D",), True)])
+    _eq([m.post.priority for m in stop_posts], [model.Priority.REPLY, model.Priority.PROGRESS])
     core.handle(_accepted(effects) + [_accept(merged[0])], 1000.0)
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, (" Done.\n",)),))], 1000.0)), [])
     _eq(core.progress, {})
     _eq("tg progress" in _names(log), True)
     if any("Done." in repr(fields) or "<b>A</b>" in repr(fields) for _, fields in log.events):
         raise AssertionError("progress text reached the log")
+    _eq(model.Priority.NOTICE < model.Priority.PROGRESS < model.Priority.STATUS, True)
+
+
+def _check_core_progress_reply(tmp: Path) -> None:
+    sid = model.SessionId(SID)
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="go")])], 1000.0)
+    first = _messages(core.handle([model.TranscriptSeen(((sid, ("**Final**",)),))], 1000.0))
+    core.handle([_accept(first[0], message_id=700)], 1000.0)
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message=" **Final** ")])], 1000.0)
+    deletes = [op for op in effects.ops if isinstance(op, model.DeleteMessage)]
+    _eq(deletes, [model.DeleteMessage(sid, 700)])
+    _eq([(m.post.parts, m.post.silent, m.post.reply_to) for m in _messages(effects)],
+        [(("<b>Final</b>",), False, None)])
+    core.handle(_accepted(effects), 1000.0)
+    _eq(core.progress, {})
+
+    other = core_module.Core.start(store.Saved(), home="/home/jun")
+    _open_session(other)
+    other.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="go")])], 1000.0)
+    effects = other.handle([
+        model.TranscriptSeen(((sid, ("Kept",)),)),
+        model.TranscriptSeen(((sid, ("Dropped",)),)),
+        model.TranscriptSeen(((sid, ("Also",)),)),
+        _batch([_hook("Stop", SID, pane="%1", last_assistant_message="Dropped")]),
+    ], 1000.0)
+    posts = _messages(effects)
+    _eq([(m.post.parts, m.post.silent) for m in posts],
+        [(("Dropped",), False), (tuple(tghtml.parts("Kept\n\nAlso")), True)])
+    _eq([op for op in effects.ops if isinstance(op, model.DeleteMessage)], [])
+
+    pending = core_module.Core.start(store.Saved(), home="/home/jun")
+    _open_session(pending)
+    pending.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="go")])], 1000.0)
+    post = _messages(pending.handle([model.TranscriptSeen(((sid, ("Late",)),))], 1000.0))
+    effects = pending.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Late")])], 1000.0)
+    _eq([type(op) for op in effects.ops if isinstance(op, model.DeleteMessage)], [])
+    effects = pending.handle([_accept(post[0], message_id=701)], 1000.0)
+    deletes = [op for op in effects.ops if isinstance(op, model.DeleteMessage)]
+    _eq(deletes, [model.DeleteMessage(sid, 701)])
+
+
+def _check_core_reply_cleared(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved(), home="/home/jun")
+    _open_session(core)
+    sid = model.SessionId(SID)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="go")])], 1000.0)
+    core.handle([model.TranscriptSeen(((sid, ("In between",)),))], 1000.0)
+    core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Final.")])], 1000.0)
+    _eq(core.last_replies.get(sid), "Final.")
+    core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="exit")])], 1000.0)
+    _eq(core.last_replies.get(sid), None)
+    _eq(core.progress.get(sid), None)
+
+
+def _check_queue_inputs_order(tmp: Path) -> None:
+    import __main__ as entry
+    path = tmp / "ordered.jsonl"
+    path.write_bytes(b"")
+    tails = transcript.Tails()
+    paths = {"s": str(path)}
+    tails.watch(paths)
+    _append(path, _said("fresh") + _tool_use())
+    batch = model.SpoolBatch((), model.Cursor(1, 0), 0, True)
+    pending = [model.MetaSeen({})]
+    entry._queue_inputs(pending, batch, tails, paths)
+    _eq([type(msg) for msg in pending], [model.MetaSeen, model.SpoolBatch, model.TranscriptSeen])
+    _eq(pending[2].entries, (("s", ("fresh",)),))
 
 
 def _check_link_previews_off() -> None:
@@ -1465,6 +1587,8 @@ def _check_link_previews_off() -> None:
         [("sendMessage", {"is_disabled": True})] * 3 + [("editMessageText", {"is_disabled": True}),
                                                         ("sendMessage", {"is_disabled": True}),
                                                         ("pinChatMessage", None)])
+    _eq(telegram.calls_for(model.DeleteMessage(model.SessionId(SID), 700), CHAT),
+        (("deleteMessage", {"chat_id": CHAT, "message_id": 700}),))
 
 
 def _check_core_reply_and_echo(tmp: Path) -> None:
@@ -1924,6 +2048,15 @@ def _check_outbox_tier_order() -> None:
         at += 1.1
     _eq(order, [echo, reply, status])
 
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    other = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 2,
+                              model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    status2 = model.PostStatus(sid, 42, "done")
+    tier_box = telegram.Outbox()
+    for op in (progress, other, status2):
+        tier_box.put(op, 0.0)
+    _eq(_drain(tier_box, 0.0), [other, progress, status2])
+
     # A reply waiting on backoff holds the later reply-priority op behind it.
     box = telegram.Outbox()
     blocked = model.PostMessage(sid, 42, 1, model.MessagePost(("a",), False, True, model.Priority.REPLY))
@@ -2017,6 +2150,8 @@ def _replay_conversation_turns(steps: list) -> None:
 def _replay_conversation_steps(steps: list, path: str) -> None:
     core = core_module.Core.start(store.Saved())
     tails = transcript.Tails()
+    counter = 100
+    sent = {}
     for index, step in enumerate(steps):
         if "transcript" in step:
             with open(path, "ab") as handle:
@@ -2039,15 +2174,28 @@ def _replay_conversation_steps(steps: list, path: str) -> None:
             tails.watch(core.transcripts())
             name = body["hook_event_name"] if body is not None else "transcript"
         got = []
+        deleted = []
         for _ in range(10):
             if not effects.ops and not effects.jobs:
                 break
             got += _post_dicts(message.post for message in _messages(effects))
+            results = []
+            for op in effects.ops:
+                counter += 1
+                reply = model.Ok(42 if isinstance(op, model.CreateTopic) else None,
+                                 None if isinstance(op, model.CreateTopic) else counter)
+                if isinstance(op, model.PostMessage):
+                    sent[counter] = list(op.post.parts)
+                if isinstance(op, model.DeleteMessage):
+                    deleted.append(sent.get(op.message_id, []))
+                results.append(model.OpResult(op, reply, reply))
             typed = [model.PromptDone(job, prompts.Outcome.DELIVERED) for job in effects.jobs
                      if isinstance(job, model.PromptJob)]
-            effects = core.handle(_accepted(effects) + typed, 1000.0)
+            effects = core.handle(results + typed, 1000.0)
         if got != step["posts"]:
             raise AssertionError(f"step {index} {name}: {got!r} != {step['posts']!r}")
+        if deleted != step.get("deleted", []):
+            raise AssertionError(f"step {index} {name} deleted: {deleted!r} != {step.get('deleted', [])!r}")
 
 
 def _step_meta(step: dict) -> subagents.Meta | None:
@@ -3925,8 +4073,13 @@ def main(argv: list[str]) -> int:
             ("a transcript tail posts a block once a tool call follows it, never history, a final answer, a "
              "subagent's text, or a block twice across a restart, a partial line, a replaced file, or a truncate",
              lambda: _check_transcript_tails(tmp)),
-            ("in-between text goes one post at a time, blocks that queue merge, a reply flushes them ahead of it, "
-             "and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
+            ("in-between text goes one post at a time, blocks that queue merge, a reply is queued ahead of "
+             "unsent progress and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
+            ("a reply deletes a posted progress message with the same text, drops an unsent one from the backlog, "
+             "and posts the other unsent blocks after it merged", lambda: _check_core_progress_reply(tmp)),
+            ("the reply text and progress state are cleared when the session ends", lambda: _check_core_reply_cleared(tmp)),
+            ("the main loop queues the spool batch ahead of the transcript blocks read after it",
+             lambda: _check_queue_inputs_order(tmp)),
             ("every sendMessage and editMessageText turns link previews off", _check_link_previews_off),
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
              "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",

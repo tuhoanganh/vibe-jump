@@ -120,24 +120,17 @@
         {
           "html" : true,
           "parts" : [
-            "Running the tests."
-          ],
-          "silent" : true
-        },
-        {
-          "html" : true,
-          "parts" : [
-            "All green."
-          ],
-          "silent" : true
-        },
-        {
-          "html" : true,
-          "parts" : [
             "Fixed it."
           ],
           "reply_to" : 7201,
           "silent" : false
+        },
+        {
+          "html" : true,
+          "parts" : [
+            "Running the tests.\n\nAll green."
+          ],
+          "silent" : true
         }
       ],
       "transcript" : "{\"message\":{\"content\":[{\"content\":\"ok\",\"tool_use_id\":\"call\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Running the tests.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Bash\",\"input\":{},\"name\":\"Bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"All green.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Bash\",\"input\":{},\"name\":\"Bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Fixed it.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"

@@ -454,7 +454,8 @@ class Priority(IntEnum):
     LIFECYCLE = 1
     REPLY = 2
     NOTICE = 3
-    STATUS = 4
+    PROGRESS = 4
+    STATUS = 5
 
 
 @dataclass(frozen=True)
@@ -592,6 +593,13 @@ class DeleteStray:
 
 
 @dataclass(frozen=True)
+class DeleteMessage:
+    """A progress message taken back out of its topic when the Stop reply carries the same text."""
+    session_id: SessionId
+    message_id: int
+
+
+@dataclass(frozen=True)
 class AnswerPress:
     callback_id: str
     text: str
@@ -633,7 +641,7 @@ class PostAskPrompt:
 
 TopicOp = Union[CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic, ProbeTopic,
                 CloseTopic, ReopenTopic, SendNote, PostMessage, PostAgentList, EditAgentList, DeleteStray,
-                AnswerPress, PostAsk, EditAsk, PostAskPrompt]
+                DeleteMessage, AnswerPress, PostAsk, EditAsk, PostAskPrompt]
 
 
 class PaneAnswer(enum.Enum):

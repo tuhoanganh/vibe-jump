@@ -110,6 +110,8 @@ class Handler(BaseHTTPRequestHandler):
     threads_by_message = {}
     # Messages that landed in General and are still there, so deleteMessage can take them back out.
     in_general = set()
+    # Every message the bot sent and has not deleted, so deleteMessage can take back any of them.
+    sent_messages = set()
 
     def mode(self):
         try:
@@ -250,11 +252,13 @@ class Handler(BaseHTTPRequestHandler):
             self.log(method, params, 400, False)
             return self.send(400, {"ok": False, "error_code": 400, "description": "Bad Request: REACTION_INVALID"})
         if method == "deleteMessage":
-            if params.get("message_id") not in Handler.in_general:
+            target = params.get("message_id")
+            if target not in Handler.sent_messages:
                 self.log(method, params, 400, False)
                 return self.send(400, {"ok": False, "error_code": 400,
                                        "description": "Bad Request: message to delete not found"})
-            Handler.in_general.discard(params.get("message_id"))
+            Handler.sent_messages.discard(target)
+            Handler.in_general.discard(target)
         if method == "editForumTopic":
             thread = params.get("message_thread_id")
             if Handler.names.get(thread) == params.get("name"):
@@ -325,6 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             assigned = (result.get("result") or {}).get("message_id")
             if assigned is not None:
                 entry["message_id"] = assigned
+                Handler.sent_messages.add(assigned)
                 if "message_thread_id" in params:
                     Handler.threads_by_message[assigned] = params["message_thread_id"]
         if params.get("disable_notification"):

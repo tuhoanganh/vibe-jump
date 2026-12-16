@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 import reducer
-from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteStray, EditAgentList, EditAsk,
+from model import (AnswerPress, CloseReason, CloseTopic, CreateTopic, DeleteMessage, DeleteStray, EditAgentList, EditAsk,
                    EditOpening, EditStatus, Live, OpeningAwaitingFill, OpeningOwed, OpeningView,
                    PostAgentList, PostAsk, PostAskPrompt, PostMessage, PostOpening, PostStatus, Priority, ProbeTopic,
                    RenameTopic,
@@ -181,6 +181,8 @@ def op_key(op: TopicOp) -> tuple:
         return ("agentedit", op.session_id, op.list_id)
     if isinstance(op, DeleteStray):
         return ("stray", op.chat_id, op.message_id)
+    if isinstance(op, DeleteMessage):
+        return ("delete", op.session_id, op.message_id)
     if isinstance(op, AnswerPress):
         return ("press", op.callback_id)
     if isinstance(op, PostAsk):
@@ -203,6 +205,8 @@ def priority(op: TopicOp) -> Priority:
         return op.priority
     if isinstance(op, PostMessage):
         return op.post.priority
+    if isinstance(op, DeleteMessage):
+        return Priority.REPLY
     if isinstance(op, (PostAgentList, EditAgentList)):
         return Priority.REPLY
     if isinstance(op, (PostOpening, EditOpening)):

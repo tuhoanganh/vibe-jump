@@ -5,13 +5,18 @@ A main-thread assistant text block is in-between once a tool_use follows it in t
 entry other than a tool result starts a turn, so the text before it was a final answer, which the Stop
 hook posts. A tail starts at the end of the file the first time it is seen, and again after the file is
 replaced or shrinks, so no block is read twice and no history is posted. A file that did not exist yet
-is new from its first byte. Text is never logged.
+is read from its first byte, skipping entries stamped before the tail was created and entries with no
+stamp. Each read resumes where the last stopped and reads at most READ_CAP bytes. Text is never logged.
 """
 from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
+from datetime import datetime
+
+READ_CAP = 1 << 20
 
 
 @dataclass
@@ -20,9 +25,20 @@ class Tail:
     ident: tuple[int, int] | None
     offset: int
     pending: list[str] = field(default_factory=list)
+    partial: bytearray = field(default_factory=bytearray)
+    since: float | None = None
 
 
-def scan(lines: list[bytes], pending: list[str]) -> tuple[list[str], list[str]]:
+def _stamp(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def scan(lines: list[bytes], pending: list[str], since: float | None = None) -> tuple[list[str], list[str]]:
     """(confirmed in-between texts, texts still waiting for a tool call) after the complete lines."""
     confirmed: list[str] = []
     pending = list(pending)
@@ -33,6 +49,10 @@ def scan(lines: list[bytes], pending: list[str]) -> tuple[list[str], list[str]]:
             continue
         if not isinstance(entry, dict) or entry.get("isSidechain") is True:
             continue
+        if since is not None:
+            stamp = _stamp(entry.get("timestamp"))
+            if stamp is None or stamp < since:
+                continue
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         kind = entry.get("type")
@@ -58,8 +78,9 @@ class Tails:
     """One tail per watched session. The shell calls read before core.handle and watch after it, so a
     session core just learned starts at the end of its file before the next lines land."""
 
-    def __init__(self) -> None:
+    def __init__(self, now=time.time) -> None:
         self._tails: dict[str, Tail] = {}
+        self._now = now
 
     def watch(self, paths: dict) -> None:
         for session_id in list(self._tails):
@@ -86,7 +107,7 @@ class Tails:
         try:
             info = os.stat(path)
         except OSError:
-            self._tails[session_id] = Tail(path, None, 0)
+            self._tails[session_id] = Tail(path, None, 0, since=self._now())
             return
         self._tails[session_id] = Tail(path, (info.st_dev, info.st_ino), info.st_size)
 
@@ -101,16 +122,24 @@ class Tails:
                     tail.ident = ident
                     tail.offset = info.st_size
                     tail.pending = []
+                    tail.partial.clear()
+                    tail.since = None
                     return []
-                if info.st_size == tail.offset:
-                    return []
-                handle.seek(tail.offset)
-                data = handle.read(info.st_size - tail.offset)
+                if info.st_size > tail.offset:
+                    want = min(info.st_size - tail.offset, READ_CAP)
+                    handle.seek(tail.offset)
+                    data = handle.read(want)
+                    tail.offset += len(data)
+                    tail.partial.extend(data)
+                since = tail.since
+                if tail.offset >= info.st_size:
+                    tail.since = None
         except OSError:
             return []
-        end = data.rfind(b"\n")
+        end = tail.partial.rfind(b"\n")
         if end < 0:
             return []
-        tail.offset += end + 1
-        confirmed, tail.pending = scan(data[:end].split(b"\n"), tail.pending)
+        complete = bytes(tail.partial[:end])
+        del tail.partial[:end + 1]
+        confirmed, tail.pending = scan(complete.split(b"\n"), tail.pending, since)
         return confirmed

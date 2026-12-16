@@ -52,6 +52,8 @@ extension SelfTest {
         checkTelegramAvatar()
         checkTranscriptTails()
         checkProgressLane()
+        checkProgressReply()
+        checkTranscriptsDisabled()
         checkLinkPreviewsOff()
 
         let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
@@ -239,14 +241,19 @@ extension SelfTest {
         ((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()) + Data("\n".utf8)
     }
 
-    private static func saidLine(_ text: String, sidechain: Bool = false) -> Data {
-        transcriptLine(["type": "assistant", "isSidechain": sidechain,
-                        "message": ["content": [["type": "text", "text": text]]]])
+    private static func saidLine(_ text: String, sidechain: Bool = false, stamp: String? = nil) -> Data {
+        var object: [String: Any] = ["type": "assistant", "isSidechain": sidechain,
+                                     "message": ["content": [["type": "text", "text": text]]]]
+        if let stamp { object["timestamp"] = stamp }
+        return transcriptLine(object)
     }
 
-    private static func toolLine(sidechain: Bool = false) -> Data {
-        transcriptLine(["type": "assistant", "isSidechain": sidechain,
-                        "message": ["content": [["type": "tool_use", "id": "c", "name": "Read", "input": [String: Any]()]]]])
+    private static func toolLine(sidechain: Bool = false, stamp: String? = nil) -> Data {
+        var object: [String: Any] = ["type": "assistant", "isSidechain": sidechain,
+                                     "message": ["content": [["type": "tool_use", "id": "c", "name": "Read",
+                                                              "input": [String: Any]()]]]]
+        if let stamp { object["timestamp"] = stamp }
+        return transcriptLine(object)
     }
 
     private static func append(_ data: Data, to path: String) {
@@ -305,13 +312,43 @@ extension SelfTest {
 
         let later = dir.appendingPathComponent("later.jsonl").path
         let moved = [key: later]
-        let before = texts(restarted.read(moved))
-        append(saidLine("from the first byte") + toolLine(), to: later)
-        check("tails: a file that did not exist yet is new from its first byte",
-              before.isEmpty && texts(restarted.read(moved)) == ["from the first byte"])
-        _ = restarted.read([:])
+        let clock = Date(timeIntervalSince1970: 1_800_000_000)
+        var fresh = TranscriptTails(now: { clock })
+        let before = texts(fresh.read(moved))
+        let old = "2027-01-15T07:55:00.000Z"
+        let now = "2027-01-15T08:05:00.000Z"
+        append(saidLine("old", stamp: old) + toolLine(stamp: old) + saidLine("no stamp") + toolLine()
+               + saidLine("from the first byte", stamp: now) + toolLine(stamp: now), to: later)
+        check("tails: a file that did not exist yet is new from its first byte, skipping older and unstamped entries",
+              before.isEmpty && texts(fresh.read(moved)) == ["from the first byte"])
+        _ = fresh.read([:])
         append(saidLine("unwatched") + toolLine(), to: later)
-        check("tails: a session that leaves the list starts over at the end", texts(restarted.read(moved)).isEmpty)
+        check("tails: a session that leaves the list starts over at the end", texts(fresh.read(moved)).isEmpty)
+
+        let history = dir.appendingPathComponent("history.jsonl").path
+        append(saidLine("before", stamp: old) + toolLine(stamp: old) + saidLine("no stamp") + toolLine(),
+               to: history)
+        var oldTail = TranscriptTails(now: { clock })
+        check("tails: a new file holding only older and unstamped entries posts nothing",
+              texts(oldTail.read([key: history])).isEmpty)
+
+        let capPath = dir.appendingPathComponent("cap.jsonl").path
+        FileManager.default.createFile(atPath: capPath, contents: Data())
+        var capped = TranscriptTails()
+        let capPaths = [key: capPath]
+        _ = capped.read(capPaths)
+        let savedCap = TranscriptTails.readCap
+        TranscriptTails.readCap = 32
+        append(saidLine("capped") + toolLine(), to: capPath)
+        var cappedTexts = texts(capped.read(capPaths))
+        let firstCapped = cappedTexts
+        cappedTexts += texts(capped.read(capPaths))
+        for _ in 0..<60 where cappedTexts.isEmpty {
+            cappedTexts += texts(capped.read(capPaths))
+        }
+        TranscriptTails.readCap = savedCap
+        check("tails: one read is capped and the next resumes where it stopped",
+              firstCapped.isEmpty && cappedTexts == ["capped"], "\(firstCapped) \(cappedTexts)")
     }
 
     /// One progress post is out at a time; blocks that queue behind an unanswered one merge, and a reply
@@ -365,11 +402,123 @@ extension SelfTest {
         hook(.stop(lastAssistantMessage: "Done."))
         bridge.handle(.telegram(.reply(key, text: "Done.")))
         let ending = posts(recorder.take())
-        check("progress: a reply flushes the waiting block ahead of itself and waits behind no more",
-              ending.map { [$0.parts.joined(), String($0.silent)] } == [["D", "true"], ["Done.", "false"]], "\(ending)")
+        check("progress: a reply is queued ahead of unsent progress, which follows it",
+              ending.map { [$0.parts.joined(), String($0.silent)] } == [["Done.", "false"], ["D", "true"]], "\(ending)")
         check("progress: the log counts blocks and never carries their text",
               log.all.contains("tg progress 5e0c1a2b blocks=1") && log.all.contains("tg progress 5e0c1a2b blocks=2")
                 && !log.all.joined().contains("Done.") && !log.all.joined().contains("<b>A</b>"), "\(log.all)")
+    }
+
+    private static func checkProgressReply() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-progress-reply-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("t.jsonl").path
+        FileManager.default.createFile(atPath: path, contents: Data())
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir.appendingPathComponent("support"), isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "5e0c1a2b-0000-4000-8000-000000000028"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        func hook(_ kind: HookEventKind) {
+            let event = HookEvent(sessionId: sid, cwd: "/tmp/progress", transcriptPath: path, permissionMode: nil, kind: kind)
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        }
+        func posts(_ ops: [TopicOp]) -> [MessagePost] {
+            ops.compactMap { if case .postMessage(_, _, let post) = $0 { return post } else { return nil } }
+        }
+        func deletes(_ ops: [TopicOp]) -> [Int] {
+            ops.compactMap { if case .deleteMessage(_, let messageId) = $0 { return messageId } else { return nil } }
+        }
+        hook(.sessionStart(source: "startup"))
+        bridge.handle(.live)
+        for reply in [TelegramReply(threadId: 55), TelegramReply(messageId: 98), TelegramReply(messageId: 99), TelegramReply()] {
+            for op in recorder.take() { bridge.finish(op, .ok(reply)) }
+        }
+        _ = recorder.take()
+
+        append(saidLine("**Final**") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        let progress = recorder.take()
+        for op in progress { bridge.finish(op, .ok(TelegramReply(messageId: 700))) }
+        _ = recorder.take()
+        hook(.stop(lastAssistantMessage: " **Final** "))
+        bridge.handle(.telegram(.reply(key, text: " **Final** ")))
+        let duplicate = recorder.take()
+        check("progress reply: a posted block with the reply's text is deleted and the reply sounds once",
+              deletes(duplicate) == [700] && posts(duplicate).map { [$0.parts.joined(), String($0.silent)] }
+                == [["<b>Final</b>", "false"]], "\(duplicate)")
+
+        append(saidLine("Unsent") + toolLine(), to: path)
+        bridge.handle(.telegram(.reply(key, text: "Unsent")))
+        let pendingMatch = recorder.take()
+        check("progress reply: an unsent progress post with the reply's text is dropped",
+              deletes(pendingMatch).isEmpty
+                && posts(pendingMatch).map { [$0.parts.joined(), String($0.silent)] } == [["Unsent", "false"]],
+              "\(pendingMatch)")
+
+        append(saidLine("Kept") + toolLine() + saidLine("Dropped") + toolLine(), to: path)
+        bridge.handle(.telegram(.reply(key, text: "Dropped")))
+        let merged = recorder.take()
+        check("progress reply: the reply is queued ahead of the turn's unsent progress, which follows merged",
+              posts(merged).map { [$0.parts.joined(), String($0.silent)] }
+                == [["Dropped", "false"], [TelegramHTML.parts("Kept").joined(), "true"]]
+                && posts(merged).map(\.priority) == [.reply, .progress], "\(merged)")
+
+        hook(.sessionEnd(reason: "other"))
+        bridge.handle(.live)
+        hook(.sessionStart(source: "resume"))
+        bridge.handle(.live)
+        _ = recorder.take()
+        append(saidLine("Dropped") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        let afterEnd = posts(recorder.take())
+        check("progress reply: ending the session clears the reply text and progress state",
+              afterEnd.map { $0.parts.joined() } == ["Dropped"], "\(afterEnd)")
+    }
+
+    private static func checkTranscriptsDisabled() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-disabled-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("t.jsonl").path
+        FileManager.default.createFile(atPath: path, contents: Data())
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var enabled = true
+        let bridge = TelegramBridge(store: store, supportDir: dir.appendingPathComponent("support"),
+                                    isEnabled: { enabled }, transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "5e0c1a2b-0000-4000-8000-000000000029"
+        let event = HookEvent(sessionId: sid, cwd: "/tmp/disabled", transcriptPath: path, permissionMode: nil,
+                              kind: .sessionStart(source: "startup"))
+        store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        bridge.handle(.live)
+        for reply in [TelegramReply(threadId: 55), TelegramReply(messageId: 98), TelegramReply(messageId: 99), TelegramReply()] {
+            for op in recorder.take() { bridge.finish(op, .ok(reply)) }
+        }
+        _ = recorder.take()
+        func posts(_ ops: [TopicOp]) -> [MessagePost] {
+            ops.compactMap { if case .postMessage(_, let thread, let post) = $0, thread == 55 { return post } else { return nil } }
+        }
+        enabled = false
+        append(saidLine("stale") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        enabled = true
+        bridge.tickTranscripts()
+        check("transcripts: re-enabling starts at the end of the file, not with blocks from while disabled",
+              posts(recorder.take()).isEmpty)
+        append(saidLine("fresh") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        check("transcripts: a block appended after re-enabling posts", posts(recorder.take()).map(\.parts) == [["fresh"]])
     }
 
     private static func checkLinkPreviewsOff() {
@@ -1253,6 +1402,14 @@ extension SelfTest {
                                                                        "background_tasks": []])),
                 transcript(tool("Bash")),
             ]),
+            ("turn-progress-answer", ["All set."], [
+                start,
+                telegram(7301, "deploy"),
+                body("UserPromptSubmit", ["prompt": "deploy"]),
+                transcript(typed("deploy") + said("Deploying now.") + tool("Bash")),
+                transcript(toolResult + said("All set.") + tool("TodoWrite")),
+                body("Stop", ["last_assistant_message": "All set.", "background_tasks": []]),
+            ]),
             ("turn-subagent-stop", ["The agent finished."], [
                 start,
                 body("UserPromptSubmit", ["prompt": "run one agent"]),
@@ -1266,10 +1423,11 @@ extension SelfTest {
             ]),
         ]
         for (name, replies, steps) in cases {
-            guard let posts = conversationTurnPosts(steps) else {
+            guard let recorded = conversationTurnPosts(steps) else {
                 check("bridge conversation golden \(name)", false, "a step did not decode")
                 continue
             }
+            let posts = recorded.map(\.posts)
             let sounding = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }
                 .flatMap { $0["parts"] as? [String] ?? [] }
             check("conversation turns \(name): each main-thread turn posts its reply once, and nothing else sounds",
@@ -1278,13 +1436,18 @@ extension SelfTest {
                 let progress = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == true && $0["reply_to"] == nil }
                     .flatMap { $0["parts"] as? [String] ?? [] }
                 let expected = ["Looking at the <b>log</b> first.", "Found it in <code>parse</code>.", "One."]
-                    + TelegramHTML.parts("Two.\n\nThree.") + ["Running the tests.", "All green.",
+                    + TelegramHTML.parts("Two.\n\nThree.") + [TelegramHTML.parts("Running the tests.\n\nAll green.").joined(),
                                                                "<b>Your prompt</b>\n<blockquote expandable>and the docs?</blockquote>"]
                 check("conversation turns: each in-between block posts once and silently, blocks that queue merge, "
                       + "and neither a final answer nor a subagent's text is posted as one", progress == expected, "\(progress)")
                 let threaded = posts.flatMap { $0 }.compactMap { $0["reply_to"] as? Int }
                 check("conversation turns: only the final answer replies to the Telegram prompt", threaded == [7201],
                       "\(threaded)")
+            }
+            if name == "turn-progress-answer" {
+                let deleted = recorded.flatMap(\.deleted)
+                check("conversation turns: a progress post carrying the final answer is deleted when the answer posts",
+                      deleted == [["All set."]], "\(deleted)")
             }
             if name == "turn-telegram-prompts" {
                 let threaded = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }.map { $0["reply_to"] as? Int }
@@ -1294,14 +1457,19 @@ extension SelfTest {
             }
             let document: [String: Any] = [
                 "case": name,
-                "steps": zip(steps, posts).map { step, posts -> [String: Any] in
-                    if let prompt = step["telegram_prompt"] { return ["telegram_prompt": prompt, "posts": posts] }
-                    if let raw = step["transcript"] {
-                        var out: [String: Any] = ["transcript": raw, "posts": posts]
-                        if let hook = step["body"] { out["body"] = hook }
-                        return out
+                "steps": zip(steps, recorded).map { step, out -> [String: Any] in
+                    let posts = out.posts
+                    var fields: [String: Any]
+                    if let prompt = step["telegram_prompt"] {
+                        fields = ["telegram_prompt": prompt, "posts": posts]
+                    } else if let raw = step["transcript"] {
+                        fields = ["transcript": raw, "posts": posts]
+                        if let hook = step["body"] { fields["body"] = hook }
+                    } else {
+                        fields = ["body": step, "posts": posts]
                     }
-                    return ["body": step, "posts": posts]
+                    if !out.deleted.isEmpty { fields["deleted"] = out.deleted }
+                    return fields
                 },
             ]
             do {
@@ -1318,7 +1486,12 @@ extension SelfTest {
     /// Each step's messages, after every op the bridge sends is answered. Nil when a step does not decode.
     /// A transcript step appends its raw text to the file every `/t` transcript path stands for, then runs its
     /// hook, or the transcript tick when it has none.
-    private static func conversationTurnPosts(_ steps: [[String: Any]]) -> [[[String: Any]]]? {
+    private struct TurnStep {
+        let posts: [[String: Any]]
+        let deleted: [[String]]
+    }
+
+    private static func conversationTurnPosts(_ steps: [[String: Any]]) -> [TurnStep]? {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("vj-selftest-turns-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1336,7 +1509,8 @@ extension SelfTest {
         let sink = store.changeFeed.sink { changes.append($0) }
         defer { sink.cancel() }
         var nextMessage = 100
-        var result: [[[String: Any]]] = []
+        var sentParts: [Int: [String]] = [:]
+        var result: [TurnStep] = []
         for step in steps {
             if let raw = step["transcript"] as? String {
                 guard let handle = FileHandle(forWritingAtPath: transcriptPath) else { return nil }
@@ -1360,6 +1534,7 @@ extension SelfTest {
                 bridge.tickTranscripts()
             }
             var posts: [[String: Any]] = []
+            var deleted: [[String]] = []
             for _ in 0..<10 {
                 let ops = recorder.take()
                 if ops.isEmpty { break }
@@ -1369,12 +1544,18 @@ extension SelfTest {
                         if let replyTo = post.replyTo { fields["reply_to"] = replyTo }
                         posts.append(fields)
                     }
+                    if case .deleteMessage(_, let messageId) = op {
+                        deleted.append(sentParts[messageId] ?? [])
+                    }
                     nextMessage += 1
+                    if case .postMessage(_, _, let post) = op {
+                        sentParts[nextMessage] = post.parts
+                    }
                     bridge.finish(op, .ok(op.kind == .create ? TelegramReply(threadId: 55)
                                                              : TelegramReply(messageId: nextMessage)))
                 }
             }
-            result.append(posts)
+            result.append(TurnStep(posts: posts, deleted: deleted))
         }
         return result
     }

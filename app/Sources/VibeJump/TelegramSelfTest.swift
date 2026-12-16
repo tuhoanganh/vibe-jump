@@ -653,17 +653,18 @@ extension SelfTest {
     private static func checkTelegramPriority() {
         var box = TelegramOutbox()
         var now = TelegramFixture.start
-        let tiers: [(String, TelegramPriority)] = [("status", .status), ("notice", .notice), ("reply", .reply),
-                                                   ("close", .lifecycle), ("ask", .ask)]
+        let tiers: [(String, TelegramPriority)] = [("status", .status), ("progress", .progress), ("notice", .notice),
+                                                   ("reply", .reply), ("close", .lifecycle), ("ask", .ask)]
         for (key, priority) in tiers {
             box.put(op(key, priority, ["sendMessage"]), now: now)
         }
         var order: [String] = []
-        while order.count < 5, case .send(let entry) = box.next(now: now) {
+        while order.count < 6, case .send(let entry) = box.next(now: now) {
             order.append(entry.op.key)
             deliver(entry, in: &box, at: &now)
         }
-        check("asks, lifecycle, replies, notices, then status", order == ["ask", "close", "reply", "notice", "status"], "\(order)")
+        check("asks, lifecycle, replies, notices, progress, then status",
+              order == ["ask", "close", "reply", "notice", "progress", "status"], "\(order)")
     }
 
     private static func checkTelegramStatusMerge() {

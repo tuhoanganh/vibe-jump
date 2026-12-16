@@ -53,7 +53,7 @@ def posts_for(event: model.HookEvent) -> tuple[MessagePost, ...]:
 def progress_posts(texts) -> tuple[MessagePost, ...]:
     """The in-between blocks one post carries: silent, rendered like a reply, never a reply to the prompt.
     Blocks that queued together are joined into one message."""
-    return _chunked(tghtml.parts("\n\n".join(texts)), True, True, Priority.REPLY)
+    return _chunked(tghtml.parts("\n\n".join(texts)), True, True, Priority.PROGRESS)
 
 
 def _chunked(parts: list[str], silent: bool, html: bool, priority: Priority) -> tuple[MessagePost, ...]:

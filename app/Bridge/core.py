@@ -25,7 +25,8 @@ import store
 import subagents
 import topics
 from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused, AnswerSent, AnswerSource,
-                   AnswerUnknown, AnsweringQuestion, CloseReason, CloseTopic, Command, CreateTopic, Cursor, Done,
+                   AnswerUnknown, AnsweringQuestion, CloseReason, CloseTopic, Command, CreateTopic, Cursor,
+                   DeleteMessage, Done,
                    Drop, DropReason, EditAgentList,
                    EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, Live, MessagePost, MetaSeen,
                    NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
@@ -79,12 +80,22 @@ class Session:
 
 
 @dataclass
+class ProgressPost:
+    """One progress post this turn. The Stop reply can take back the message that carries the same text."""
+    held: int
+    texts: tuple[str, ...]
+    sent: int | None = None
+    drop: bool = False
+
+
+@dataclass
 class ProgressLane:
     """A session's in-between text on its way out. One post is out at a time: held is its last message id
     while it waits in messages, and blocks that arrive meanwhile wait in backlog to go as one merged post,
     so a slow window costs one message per session, not one per block. Never persisted."""
     backlog: list[str] = field(default_factory=list)
     held: int | None = None
+    posts: list[ProgressPost] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -402,6 +413,9 @@ class Core:
         self._conversation(event, change, session_id, now)
         if reducer.phase_kind(session.live.phase) in _TURN_OVER:
             self.turn_prompts.pop(session_id, None)
+        if isinstance(session.live.phase, Ended):
+            self.last_replies.pop(session_id, None)
+            self.progress.pop(session_id, None)
         phase = reducer.phase_kind(change.new) if change is not None else None
         return "hook", phase, session_id
 
@@ -412,6 +426,9 @@ class Core:
         kind = event.kind
         if kind is EventKind.USER_PROMPT_SUBMIT:
             self.last_replies.pop(session_id, None)
+            lane = self.progress.get(session_id)
+            if lane is not None:
+                lane.posts = [post for post in lane.posts if post.drop]
             posts = conversation.posts_for(event)
             if not posts:
                 self.turn_prompts.pop(session_id, None)
@@ -450,12 +467,15 @@ class Core:
             if self.asks.waiting(session_id):
                 return
         if posts and kind in (EventKind.STOP, EventKind.STOP_FAILURE):
-            self._flush_progress(session_id)
             if kind is EventKind.STOP:
-                self.last_replies[session_id] = (event.message or "").strip()
+                reply = (event.message or "").strip()
+                self._reply_progress(session_id, reply)
+                self.last_replies[session_id] = reply
             posts = (replace(posts[0], reply_to=self.turn_prompts.pop(session_id, None)),) + posts[1:]
         for post in posts:
             self._hold(session_id, post)
+        if posts and kind in (EventKind.STOP, EventKind.STOP_FAILURE):
+            self._flush_progress(session_id, track=False)
 
     def _track_ask(self, session: Session, event, now: float) -> None:
         """A pane permission or question set becomes an ask with buttons. A plan's dialog keys are
@@ -553,18 +573,67 @@ class Core:
         lane.held = None
         if lane.backlog:
             self._flush_progress(session_id)
-        else:
+        elif not lane.posts:
             del self.progress[session_id]
 
-    def _flush_progress(self, session_id: SessionId) -> None:
-        """Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows
-        the turn's text and waits behind at most two messages of it."""
+    def _reply_progress(self, session_id: SessionId, reply: str) -> None:
+        """Drop the reply text from unsent progress, requeue the rest for after the reply, and delete a
+        posted progress message that already carries it."""
+        lane = self.progress.get(session_id)
+        if lane is None or not reply:
+            return
+        backlog = [text for text in lane.backlog if text.strip() != reply]
+        earlier: list[str] = []
+        kept: list[ProgressPost] = []
+        for post in lane.posts:
+            matched = any(text.strip() == reply for text in post.texts)
+            if post.held in self.messages and ("message", post.held) not in self.inflight:
+                del self.messages[post.held]
+                if lane.held == post.held:
+                    lane.held = None
+                earlier.extend(text for text in post.texts if text.strip() != reply)
+            elif post.sent is not None:
+                if matched:
+                    self._pending_ops.append(DeleteMessage(session_id, post.sent))
+                    self._log("tg progress delete", sid=_sid8(session_id), msg=post.sent)
+            elif matched:
+                post.drop = True
+                kept.append(post)
+        lane.backlog = earlier + backlog
+        lane.posts = kept
+
+    def _progress_sent(self, session_id: SessionId, message_id: int, reply) -> None:
+        lane = self.progress.get(session_id)
+        if lane is None:
+            return
+        for post in list(lane.posts):
+            if post.held != message_id:
+                continue
+            if reply is not None and reply.message_id is not None:
+                post.sent = reply.message_id
+            if post.drop and post.sent is not None:
+                self._pending_ops.append(DeleteMessage(session_id, post.sent))
+                self._log("tg progress delete", sid=_sid8(session_id), msg=post.sent)
+                lane.posts.remove(post)
+            break
+
+    def _progress_refused(self, session_id: SessionId, message_id: int) -> None:
+        lane = self.progress.get(session_id)
+        if lane is not None:
+            lane.posts = [post for post in lane.posts if post.held != message_id]
+
+    def _flush_progress(self, session_id: SessionId, track: bool = True) -> None:
+        """Holds the waiting blocks as one post now, after any reply already held for the turn."""
         lane = self.progress.get(session_id)
         if lane is None or not lane.backlog:
             return
+        texts = tuple(lane.backlog)
         self._log("tg progress", sid=_sid8(session_id), blocks=len(lane.backlog))
-        for post in conversation.progress_posts(lane.backlog):
-            lane.held = self._hold(session_id, post)
+        for post in conversation.progress_posts(texts):
+            held = self._hold(session_id, post)
+            if track:
+                lane.posts.append(ProgressPost(held, texts))
+            lane.held = held
         lane.backlog = []
 
     def _subagents(self, event) -> None:
@@ -812,6 +881,12 @@ class Core:
     def _on_result(self, result: OpResult, now: float) -> bool:
         op = result.op
         self.inflight.discard(topics.op_key(op))
+        if isinstance(op, DeleteMessage):
+            if isinstance(result.result, (Ok, NotModified)):
+                self._log("tg progress deleted", sid=_sid8(op.session_id), msg=op.message_id)
+            else:
+                self._log("tg progress delete failed", sid=_sid8(op.session_id))
+            return False
         if isinstance(op, (PostAsk, EditAsk, PostAskPrompt)):
             gone = isinstance(result.result, ThreadGone)
             accepted = isinstance(result.result, (Ok, NotModified))
@@ -866,6 +941,8 @@ class Core:
             elif len(key) == 2 and key[0] in ("status", "opening") and key[1] == session_id:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "note" and _note_session(self.notes.get(key[1])) == session_id:
+                drop.add(key)
+            elif len(key) == 3 and key[0] == "delete" and key[1] == session_id:
                 drop.add(key)
             elif len(key) == 2 and key[0] == "message":
                 held = self.messages.get(key[1])
@@ -965,8 +1042,10 @@ class Core:
         if isinstance(op, PostMessage):
             if refused:
                 self.messages.pop(op.message, None)
+                self._progress_refused(op.session_id, op.message)
                 self._log(f"tg message failed {_sid8(op.session_id)}")
                 return True
+            self._progress_sent(op.session_id, op.message, reply)
             return self.messages.pop(op.message, None) is not None
         return False
 
@@ -1177,8 +1256,8 @@ class Core:
 
 def _op_session(op: TopicOp) -> SessionId | None:
     if isinstance(op, (CreateTopic, PostOpening, EditOpening, PostStatus, EditStatus, RenameTopic,
-                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage, PostAgentList, EditAgentList, PostAsk,
-                       EditAsk, PostAskPrompt)):
+                       ProbeTopic, CloseTopic, ReopenTopic, PostMessage, PostAgentList, EditAgentList, DeleteMessage,
+                       PostAsk, EditAsk, PostAskPrompt)):
         return op.session_id
     if isinstance(op, SendNote) and op.session_id is not None:
         return SessionId(op.session_id)

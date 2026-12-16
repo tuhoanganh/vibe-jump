@@ -51,6 +51,14 @@ def _get_me(api: telegram.BotApi) -> tuple[str, int] | None:
     return None
 
 
+def _queue_inputs(pending: list, batch, tails, paths: dict) -> None:
+    pending.append(batch)
+    if batch.at_eof:
+        seen = tails.read(paths)
+        if seen:
+            pending.append(TranscriptSeen(seen))
+
+
 def _tick_seconds() -> float:
     raw = os.environ.get("VJ_BRIDGE_TICK_S")
     try:
@@ -225,12 +233,9 @@ def run() -> int:
         updates_seen += sum(1 for msg in pending if isinstance(msg, Update))
         batch = reader.read(core.cursor)
         # Read after the spool, so a Stop in this batch finds every tool call before it, and only once the spool
-        # is caught up, so a replay's older replies are not overtaken by newer text.
-        if batch.at_eof:
-            seen = tails.read(core.transcripts())
-            if seen:
-                pending.append(TranscriptSeen(seen))
-        pending.append(batch)
+        # is caught up, so a replay's older replies are not overtaken by newer text. Queue it after the batch,
+        # since the batch's events happened before the lines read after it.
+        _queue_inputs(pending, batch, tails, core.transcripts())
 
         effects = core.handle(pending, time.time())
         tails.watch(core.transcripts())
