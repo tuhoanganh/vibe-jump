@@ -178,9 +178,10 @@ while True:
     ready, _, _ = select.select([0], [], [], 0.05)
     if ready:
         chunk = os.read(0, 4096)
+        if not chunk:
+            sys.exit(0)
         pending += chunk
-        if chunk:
-            continue
+        continue
     if not pending:
         continue
     if pending.startswith(b"\033[200~"):
@@ -305,7 +306,10 @@ while True:
             drawn = state
     ready, _, _ = select.select([0], [], [], 0.05)
     if ready:
-        for ch in decoder.decode(os.read(0, 4096)):
+        data = os.read(0, 4096)
+        if not data:
+            sys.exit(0)
+        for ch in decoder.decode(data):
             key(ch)
 '
 box
