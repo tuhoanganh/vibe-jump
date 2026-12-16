@@ -355,6 +355,37 @@ extension SelfTest {
             .tick(36),
             .settle(36, 1501, .delivered),
         ]),
+        PromptScenario(name: "lag-resets-on-move", steps: [
+            .state(0, .done),
+            .prompt(0, 1601, "held through a turn"),
+            .settle(0, 1601, .heldBusy),
+            .tick(1),
+            .settle(1, 1601, .heldBusy),
+            .tick(3),
+            .settle(3, 1601, .heldBusy),
+            .state(4, .working),
+            .state(20, .done),
+            .settle(20, 1601, .heldBusy),
+            .tick(20.9),
+            .tick(21),
+            .settle(21, 1601, .delivered),
+        ]),
+        PromptScenario(name: "lag-resets-on-end", steps: [
+            .state(0, .done),
+            .prompt(0, 1701, "held at the end"),
+            .settle(0, 1701, .heldBusy),
+            .tick(1),
+            .settle(1, 1701, .heldBusy),
+            .tick(3),
+            .settle(3, 1701, .heldBusy),
+            .state(4, .ended),
+            .state(5, .done),
+            .prompt(5, 1702, "first after a resume"),
+            .settle(5, 1702, .heldBusy),
+            .tick(5.9),
+            .tick(6),
+            .settle(6, 1702, .delivered),
+        ]),
         PromptScenario(name: "ended-resets-wait-move", steps: [
             .state(0, .waiting),
             .prompt(1, 911, "last before the end"),
@@ -752,6 +783,14 @@ extension SelfTest {
         check("queue: lag holds back off 1, 2, 4, 8, then 10 s, and a draft hold waits 10 s and starts the backoff over",
               [3, 6, 8, 10, 13, 16, 18].allSatisfy { backoff[$0] == again } && [5, 12, 15].allSatisfy { backoff[$0].isEmpty }
                   && replies(backoff) == ["1501 held_busy", "1501 delivered"], "\(backoff)")
+        let moved = scenario("lag-resets-on-move")
+        check("queue: a turn between lag holds starts the backoff over at 1 s",
+              moved[8] == [.dispatch(1601, lines: ["held through a turn"])] && moved[10].isEmpty
+                  && moved[11] == [.dispatch(1601, lines: ["held through a turn"])], "\(moved)")
+        let resumed = scenario("lag-resets-on-end")
+        check("queue: a resumed session's first lag hold waits 1 s, whatever the ended session's holds were",
+              resumed[7] == [.reply(1701, .ended)] && resumed[11].isEmpty
+                  && resumed[12] == [.dispatch(1702, lines: ["first after a resume"])], "\(resumed)")
     }
 
     private static func checkPromptBoxFixtures(samplesDir: URL) {

@@ -3317,6 +3317,21 @@ def _check_core_prompt_lag(tmp: Path) -> None:
     _eq(_prompt_jobs(core.handle([], 1026.0)), [(25, ("8+8",))])
 
 
+def _check_core_prompt_lag_endless(tmp: Path) -> None:
+    core = _prompt_core()
+    _say(core, 26, "behind a box that stays busy")
+    now = 1001.0
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1")])], now)
+    for _ in range(1100):
+        _settle(core, effects, prompts.Outcome.HELD_BUSY, now)
+        now += prompts.RETRY_S
+        effects = core.handle([], now)
+        _eq(_prompt_jobs(effects), [(26, ("behind a box that stays busy",))])
+    _settle(core, effects, prompts.Outcome.HELD_BUSY, now)
+    _eq(_prompt_jobs(core.handle([], now + prompts.RETRY_S - 0.1)), [])
+    _eq(_prompt_jobs(core.handle([], now + prompts.RETRY_S)), [(26, ("behind a box that stays busy",))])
+
+
 def _check_core_prompt_restart(tmp: Path) -> None:
     core = _prompt_core()
     _say(core, 41, "kept only as a ref")
@@ -3805,6 +3820,8 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_prompt_dialog(tmp)),
             ("a busy box or a quiet window right after a turn ends holds the next prompt 1 s, not 10",
              lambda: _check_core_prompt_lag(tmp)),
+            ("a box drawn busy through 1100 holds in a row keeps retrying every 10 s",
+             lambda: _check_core_prompt_lag_endless(tmp)),
             ("a queued prompt persists as a ref with no text and is dropped with a reply on restart",
              lambda: _check_core_prompt_restart(tmp)),
             ("each Telegram prompt's answer or error replies to it, two queued prompts each get their own, a "
