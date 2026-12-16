@@ -9,11 +9,93 @@ enum CommandKey: String, CaseIterable, Sendable {
     case one = "1", two = "2", three = "3", four = "4", five = "5"
     case six = "6", seven = "7", eight = "8", nine = "9"
 
-    var label: String { "" }
-    var tmux: String { "" }
-    var bytes: String { "" }
+    var label: String {
+        switch self {
+        case .enter: "Enter"
+        case .esc: "Esc"
+        case .tab: "Tab"
+        case .shiftTab: "Shift-Tab"
+        case .up: "Up"
+        case .down: "Down"
+        case .left: "Left"
+        case .right: "Right"
+        case .space: "Space"
+        case .ctrlU: "Ctrl-U"
+        case .ctrlC: "Ctrl-C"
+        case .one: "1"
+        case .two: "2"
+        case .three: "3"
+        case .four: "4"
+        case .five: "5"
+        case .six: "6"
+        case .seven: "7"
+        case .eight: "8"
+        case .nine: "9"
+        }
+    }
 
-    static func parse(_ word: String) -> CommandKey? { nil }
+    var tmux: String {
+        switch self {
+        case .enter: "Enter"
+        case .esc: "Escape"
+        case .tab: "Tab"
+        case .shiftTab: "BTab"
+        case .up: "Up"
+        case .down: "Down"
+        case .left: "Left"
+        case .right: "Right"
+        case .space: "Space"
+        case .ctrlU: "C-u"
+        case .ctrlC: "C-c"
+        case .one: "1"
+        case .two: "2"
+        case .three: "3"
+        case .four: "4"
+        case .five: "5"
+        case .six: "6"
+        case .seven: "7"
+        case .eight: "8"
+        case .nine: "9"
+        }
+    }
+
+    var bytes: String {
+        switch self {
+        case .enter: "\r"
+        case .esc: "\u{1b}"
+        case .tab: "\t"
+        case .shiftTab: "\u{1b}[Z"
+        case .up: "\u{1b}[A"
+        case .down: "\u{1b}[B"
+        case .left: "\u{1b}[D"
+        case .right: "\u{1b}[C"
+        case .space: " "
+        case .ctrlU: "\u{15}"
+        case .ctrlC: "\u{03}"
+        case .one: "1"
+        case .two: "2"
+        case .three: "3"
+        case .four: "4"
+        case .five: "5"
+        case .six: "6"
+        case .seven: "7"
+        case .eight: "8"
+        case .nine: "9"
+        }
+    }
+
+    /// The canonical name or an alias, lowercased. Ctrl-C is never accepted by /key: two idle Ctrl-C exit Claude.
+    static func parse(_ word: String) -> CommandKey? {
+        let lowered = word.lowercased()
+        switch lowered {
+        case "return": return .enter
+        case "escape": return .esc
+        case "btab", "s-tab": return .shiftTab
+        case "c-u": return .ctrlU
+        case "ctrl-c", "c-c": return nil
+        default: return CommandKey(rawValue: lowered)
+        }
+    }
 }
 
 enum CommandReply: String, CaseIterable, Sendable {
@@ -81,7 +163,25 @@ enum TopicCommand: Equatable, Sendable {
     case usage(CommandReply)
 
     static func parse(name: String, args: String) -> TopicCommand {
-        .general(name)
+        switch name.lowercased() {
+        case "screen": return .screen
+        case "esc": return .esc
+        case "interrupt": return .interrupt
+        case "kill": return .kill
+        case "status": return .status
+        case "key":
+            let word = args.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty, !word.contains(where: \.isWhitespace),
+                  let key = CommandKey.parse(word) else { return .usage(.keyUsage) }
+            return .key(key)
+        case "rename":
+            let clean = args.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if clean.isEmpty { return .usage(.renameUsage) }
+            if clean.unicodeScalars.count > 64 { return .usage(.renameLong) }
+            return .rename(clean)
+        case "list", "new": return .general(name.lowercased())
+        default: return .general(name)
+        }
     }
 }
 
@@ -121,7 +221,38 @@ enum CommandAction: Equatable, Sendable {
 
 enum CommandPlan {
     static func decide(_ command: TopicCommand, _ state: CommandState) -> CommandAction {
-        .notYet
+        switch command {
+        case .general: return .notYet
+        case .usage(let reply): return .reply(reply)
+        default: break
+        }
+        if GateDecision.decide(state.gate) == .ended { return .reply(.ended) }
+        if isKeystroke(command), let age = state.age, age > 120 { return .reply(.stale) }
+        if command == .kill, state.host == .mac { return .reply(.killMac) }
+        if !state.gate.terminal {
+            switch command {
+            case .screen, .esc, .interrupt, .key, .kill: return .reply(.readOnly)
+            default: break
+            }
+        }
+        switch command {
+        case .screen: return .screen
+        case .esc: return .key(.esc)
+        case .key(let key): return .key(key)
+        case .interrupt:
+            return [.working, .thinking, .compacting].contains(state.gate.phase) ? .key(.ctrlC) : .key(.esc)
+        case .rename(let name): return .rename(name)
+        case .kill: return .confirmKill
+        case .status: return .status
+        case .general, .usage: return .notYet
+        }
+    }
+
+    private static func isKeystroke(_ command: TopicCommand) -> Bool {
+        switch command {
+        case .esc, .interrupt, .key, .kill: true
+        default: false
+        }
     }
 }
 
@@ -134,6 +265,34 @@ enum ScreenText {
     }
 
     static func render(rows: [[Cell]], columns: Int, height: Int) -> String {
-        ""
+        let plain = rows.map { $0.map(\.text).joined() }
+        var cells = rows
+        if let (marker, bottom) = PromptBox.box(in: plain) {
+            for row in marker..<bottom {
+                cells[row] = rows[row].enumerated().map { column, cell in
+                    Cell(text: cell.faint && (row > marker || column >= 2) ? " " : cell.text, faint: cell.faint)
+                }
+            }
+        }
+        var lines = cells.map { $0.map(\.text).joined() }.map { line -> String in
+            var end = line.endIndex
+            while end > line.startIndex {
+                let previous = line.index(before: end)
+                guard line[previous].isWhitespace else { break }
+                end = previous
+            }
+            return String(line[..<end])
+        }
+        while lines.last == "" { lines.removeLast() }
+        if lines.count > 60 { lines.removeFirst(lines.count - 60) }
+        while !lines.isEmpty, lines.joined(separator: "\n").utf16.count > 3900 { lines.removeFirst() }
+        let body = lines.isEmpty ? "(blank)" : escape(lines.joined(separator: "\n"))
+        return "\(columns)x\(height)\n<pre>\(body)</pre>"
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }

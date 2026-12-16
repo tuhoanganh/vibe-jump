@@ -21,7 +21,7 @@ private final class CommandLog: @unchecked Sendable {
 }
 
 @MainActor private final class FakeCommandTerminal: MacCommandTerminalProtocol {
-    var screenHTML: String? = "<80>x<24>\n<pre>screen</pre>"
+    var screenHTML: String? = "80x24\n<pre>screen</pre>"
     var keyResult = true
     private(set) var screens: [SessionPlace?] = []
     private(set) var keys: [(SessionPlace?, CommandKey)] = []
@@ -454,11 +454,11 @@ extension SelfTest {
         let byName = Dictionary(uniqueKeysWithValues: screenCases.map { ($0.name, $0) })
         let literals: [(String, String)] = [
             ("empty-box-suggestion",
-             "<80>x<24>\n<pre>header\n────────\n❯\n────────\n ? for shortcuts</pre>"),
-            ("draft-kept", "<120>x<30>\n<pre>────────\n❯ hello world\n────────</pre>"),
-            ("faint-outside-box", "<80>x<24>\n<pre>dim\n────────\n❯\n────────</pre>"),
-            ("trailing-blanks", "<80>x<24>\n<pre>one\ntwo</pre>"),
-            ("html-escape", "<40>x<10>\n<pre>a &lt;b&gt; &amp; c</pre>"),
+             "80x24\n<pre>header\n────────\n❯\n────────\n ? for shortcuts</pre>"),
+            ("draft-kept", "120x30\n<pre>────────\n❯ hello world\n────────</pre>"),
+            ("faint-outside-box", "80x24\n<pre>dim\n────────\n❯\n────────</pre>"),
+            ("trailing-blanks", "80x24\n<pre>one\ntwo</pre>"),
+            ("html-escape", "40x10\n<pre>a &lt;b&gt; &amp; c</pre>"),
         ]
         for (name, want) in literals {
             guard let screen = byName[name] else { check("screen case \(name) exists", false); continue }
@@ -467,12 +467,12 @@ extension SelfTest {
         }
         if let blank = byName["all-blank"] {
             let got = ScreenText.render(rows: blank.cells, columns: 80, height: 24)
-            check("screen empty body is (blank)", got == "<80>x<24>\n<pre>(blank)</pre>", got)
+            check("screen empty body is (blank)", got == "80x24\n<pre>(blank)</pre>", got)
         }
         for screen in screenCases {
             let got = ScreenText.render(rows: screen.cells, columns: screen.columns, height: screen.height)
             check("screen \(screen.name) has the pre header",
-                  got.hasPrefix("<\(screen.columns)>x<\(screen.height)>\n<pre>") && got.hasSuffix("</pre>"), got)
+                  got.hasPrefix("\(screen.columns)x\(screen.height)\n<pre>") && got.hasSuffix("</pre>"), got)
         }
         check("no reply text has a long dash", !CommandReply.allCases.contains { $0.text.contains("\u{2014}") })
     }
@@ -493,7 +493,7 @@ extension SelfTest {
         check("bridge: /screen posts HTML replying to the command, silent",
               rig.terminal.screens.count == 1 && screens.count == 1 && screens.first?.to == 40
                   && screens.first?.html == true && screens.first?.silent == true
-                  && screens.first?.text == "<80>x<24>\n<pre>screen</pre>", "\(screens)")
+                  && screens.first?.text == "80x24\n<pre>screen</pre>", "\(screens)")
         if let call = screens.first?.op.calls(chatId: -100).first {
             let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
             let reply = fields["reply_parameters"] as? [String: Any] ?? [:]

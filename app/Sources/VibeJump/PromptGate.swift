@@ -338,7 +338,7 @@ enum PromptBox {
         return lines.contains(where: isPointer) ? .dialog : .unknown
     }
 
-    private static func box(in lines: [String]) -> (marker: Int, bottom: Int)? {
+    static func box(in lines: [String]) -> (marker: Int, bottom: Int)? {
         guard let marker = lines.indices.last(where: { $0 > 0 && isMarker(lines[$0]) && isRule(lines[$0 - 1]) }),
               let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) else { return nil }
         return (marker, bottom)
@@ -358,12 +358,12 @@ enum PromptBox {
         return !digits.isEmpty && number.dropFirst(digits.count).first == "."
     }
 
-    private static func isRule(_ line: String) -> Bool {
+    static func isRule(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         return !trimmed.isEmpty && trimmed.allSatisfy { $0 == "─" }
     }
 
-    private static func isMarker(_ line: String) -> Bool {
+    static func isMarker(_ line: String) -> Bool {
         line.hasPrefix("❯ ") || line.hasPrefix("❯\u{a0}")
     }
 }

@@ -2,7 +2,7 @@
   "case" : "commands",
   "decisions" : [
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -14,7 +14,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -26,7 +26,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -38,7 +38,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -50,7 +50,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -62,7 +62,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -74,7 +74,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -86,7 +86,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -98,7 +98,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -110,7 +110,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -122,7 +122,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -134,7 +134,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -146,7 +146,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -158,7 +158,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -170,7 +170,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -182,7 +182,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -194,7 +194,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -206,7 +206,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -218,7 +218,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -230,7 +230,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -242,7 +242,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -254,7 +254,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -266,7 +266,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -278,7 +278,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -290,7 +290,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -302,7 +302,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -314,7 +314,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -326,7 +326,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -338,7 +338,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -350,7 +350,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -362,7 +362,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -374,7 +374,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -386,7 +386,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -398,7 +398,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -410,7 +410,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -422,7 +422,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "screen",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -434,7 +434,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -443,10 +443,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -455,10 +456,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -467,10 +469,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -479,10 +482,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -491,10 +495,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -503,10 +508,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -515,10 +521,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -527,10 +534,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -539,10 +547,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -551,10 +560,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -563,10 +573,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -575,10 +586,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -587,10 +599,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -599,10 +612,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -611,10 +625,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -623,10 +638,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -635,10 +651,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -647,10 +664,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -659,10 +677,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -671,10 +690,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -683,10 +703,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -695,10 +716,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -707,10 +729,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -719,10 +742,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -731,10 +755,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -743,10 +768,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -755,10 +781,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -767,10 +794,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -779,10 +807,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -791,10 +820,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -803,10 +833,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -815,10 +846,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -827,10 +859,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -839,10 +872,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -851,10 +885,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -863,10 +898,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -875,10 +911,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -887,10 +924,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -899,10 +937,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -911,10 +950,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -923,10 +963,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -935,10 +976,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -947,10 +989,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -959,10 +1002,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -971,10 +1015,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -983,10 +1028,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -995,10 +1041,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1007,10 +1054,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1019,10 +1067,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1031,10 +1080,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1043,10 +1093,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1055,10 +1106,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1067,10 +1119,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1079,10 +1132,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1091,10 +1145,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1103,10 +1158,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1115,10 +1171,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1127,10 +1184,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1139,10 +1197,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1151,10 +1210,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1163,10 +1223,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1175,10 +1236,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1187,10 +1249,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1199,10 +1262,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ctrl-c"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1211,10 +1275,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1223,10 +1288,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1235,10 +1301,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1247,10 +1314,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1259,10 +1327,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1271,10 +1340,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1283,10 +1353,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1295,10 +1366,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1307,10 +1379,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1319,10 +1392,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1331,10 +1405,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1343,10 +1418,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1355,10 +1431,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1367,10 +1444,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1379,10 +1457,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1391,10 +1470,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1403,10 +1483,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1415,10 +1496,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1427,10 +1509,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1439,10 +1522,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1452,10 +1536,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1465,10 +1550,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1478,10 +1564,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1491,10 +1578,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1504,10 +1592,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1517,10 +1606,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1530,10 +1620,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1543,10 +1634,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1556,10 +1648,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1569,10 +1662,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1582,10 +1676,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1595,10 +1690,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1608,10 +1704,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1621,10 +1718,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1634,10 +1732,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1647,10 +1746,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1660,10 +1760,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1673,10 +1774,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1686,10 +1788,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1699,10 +1802,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1712,10 +1816,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1725,10 +1830,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1738,10 +1844,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1751,10 +1858,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1764,10 +1872,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1777,10 +1886,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1790,10 +1900,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1803,10 +1914,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1816,10 +1928,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1829,10 +1942,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1842,10 +1956,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1855,10 +1970,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1868,10 +1984,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1881,10 +1998,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1894,10 +2012,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1907,10 +2026,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "up"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1920,10 +2040,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1933,10 +2054,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1946,10 +2068,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1959,10 +2082,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1972,10 +2096,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -1985,10 +2110,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -1998,10 +2124,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2011,10 +2138,11 @@
       "host" : "vm",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2024,10 +2152,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2037,10 +2166,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2050,10 +2180,11 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2063,10 +2194,11 @@
       "host" : "vm",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2076,10 +2208,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2089,10 +2222,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2102,10 +2236,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2115,10 +2250,11 @@
       "host" : "vm",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2128,10 +2264,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2141,10 +2278,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2154,10 +2292,11 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2167,10 +2306,11 @@
       "host" : "vm",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2180,10 +2320,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2193,10 +2334,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2206,10 +2348,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2219,10 +2362,11 @@
       "host" : "vm",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2232,10 +2376,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2245,10 +2390,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2258,10 +2404,11 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2271,10 +2418,11 @@
       "host" : "vm",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2284,10 +2432,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2297,10 +2446,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2310,10 +2460,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2323,10 +2474,11 @@
       "host" : "vm",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2336,10 +2488,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2349,10 +2502,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2362,10 +2516,11 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2375,10 +2530,11 @@
       "host" : "vm",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2388,10 +2544,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2401,10 +2558,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2414,10 +2572,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "rename",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2427,10 +2586,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "name"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2440,10 +2600,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2453,10 +2614,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2466,10 +2628,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2479,10 +2642,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2491,10 +2655,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2506,7 +2671,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2515,10 +2680,11 @@
       "host" : "mac",
       "phase" : "starting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2530,7 +2696,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2539,36 +2705,13 @@
       "host" : "mac",
       "phase" : "working",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
-      "phase" : "working",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "phase" : "working",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
       "command" : {
         "kind" : "kill"
       },
@@ -2578,7 +2721,32 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_mac"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2587,10 +2755,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2602,7 +2771,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2611,10 +2780,11 @@
       "host" : "mac",
       "phase" : "thinking",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2626,7 +2796,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2635,36 +2805,13 @@
       "host" : "mac",
       "phase" : "waiting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
-      "phase" : "waiting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "phase" : "waiting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
       "command" : {
         "kind" : "kill"
       },
@@ -2674,7 +2821,32 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_mac"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2683,10 +2855,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2698,7 +2871,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2707,10 +2880,11 @@
       "host" : "mac",
       "phase" : "compacting",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2722,7 +2896,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2731,36 +2905,13 @@
       "host" : "mac",
       "phase" : "failed",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
-      "phase" : "failed",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "phase" : "failed",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
       "command" : {
         "kind" : "kill"
       },
@@ -2770,7 +2921,32 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_mac"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2779,10 +2955,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2794,7 +2971,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2803,10 +2980,11 @@
       "host" : "mac",
       "phase" : "permission",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2818,7 +2996,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2827,36 +3005,13 @@
       "host" : "mac",
       "phase" : "question",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
-      "phase" : "question",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "phase" : "question",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "not_yet",
-      "age" : null,
-      "ask" : true,
       "command" : {
         "kind" : "kill"
       },
@@ -2866,7 +3021,32 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_mac"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2875,10 +3055,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2890,7 +3071,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2899,10 +3080,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "kill_mac"
     },
     {
-      "action" : "not_yet",
+      "action" : "confirm_kill",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2914,7 +3096,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2923,10 +3105,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2935,10 +3118,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2947,10 +3131,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2959,10 +3144,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2974,7 +3160,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -2986,7 +3172,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -2998,7 +3184,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3010,7 +3196,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3022,7 +3208,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3034,7 +3220,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3046,7 +3232,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3058,7 +3244,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3070,7 +3256,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3082,7 +3268,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3094,7 +3280,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3106,7 +3292,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3118,7 +3304,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3130,7 +3316,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3142,7 +3328,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3154,7 +3340,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3166,7 +3352,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3178,7 +3364,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3190,7 +3376,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3202,7 +3388,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3214,7 +3400,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3226,7 +3412,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3238,7 +3424,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3250,7 +3436,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3262,7 +3448,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3274,7 +3460,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3286,7 +3472,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3298,7 +3484,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3310,7 +3496,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3322,7 +3508,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3334,7 +3520,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3346,7 +3532,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3358,7 +3544,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3370,7 +3556,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3382,7 +3568,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3394,7 +3580,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3403,10 +3589,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3415,10 +3602,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3427,10 +3615,11 @@
       "host" : "mac",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : true,
       "command" : {
@@ -3439,10 +3628,11 @@
       "host" : "vm",
       "phase" : "ended",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3451,10 +3641,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : false
+      "topic_open" : false,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3463,10 +3654,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : false,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "read_only"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : 120,
       "ask" : false,
       "command" : {
@@ -3475,10 +3667,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : 121,
       "ask" : false,
       "command" : {
@@ -3487,10 +3680,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "stale"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3499,10 +3693,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : false
+      "topic_open" : false,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3511,10 +3706,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : false,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "read_only"
     },
     {
-      "action" : "not_yet",
+      "action" : "key",
       "age" : 120,
       "ask" : false,
       "command" : {
@@ -3523,10 +3719,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "esc"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : 121,
       "ask" : false,
       "command" : {
@@ -3535,10 +3732,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
+      "topic_open" : true,
+      "value" : "stale"
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3547,10 +3745,11 @@
       "host" : "mac",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : false
+      "topic_open" : false,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3562,7 +3761,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : 120,
       "ask" : false,
       "command" : {
@@ -3574,7 +3773,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : 121,
       "ask" : false,
       "command" : {
@@ -3586,7 +3785,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "reply",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3595,10 +3794,11 @@
       "host" : "vm",
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : false
+      "topic_open" : false,
+      "value" : "ended"
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : null,
       "ask" : false,
       "command" : {
@@ -3610,7 +3810,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : 120,
       "ask" : false,
       "command" : {
@@ -3622,7 +3822,7 @@
       "topic_open" : true
     },
     {
-      "action" : "not_yet",
+      "action" : "status",
       "age" : 121,
       "ask" : false,
       "command" : {
@@ -3636,172 +3836,167 @@
   ],
   "keys" : {
     "1" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "1",
+      "label" : "1",
+      "tmux" : "1"
     },
     "2" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "2",
+      "label" : "2",
+      "tmux" : "2"
     },
     "3" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "3",
+      "label" : "3",
+      "tmux" : "3"
     },
     "4" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "4",
+      "label" : "4",
+      "tmux" : "4"
     },
     "5" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "5",
+      "label" : "5",
+      "tmux" : "5"
     },
     "6" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "6",
+      "label" : "6",
+      "tmux" : "6"
     },
     "7" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "7",
+      "label" : "7",
+      "tmux" : "7"
     },
     "8" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "8",
+      "label" : "8",
+      "tmux" : "8"
     },
     "9" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "9",
+      "label" : "9",
+      "tmux" : "9"
     },
     "ctrl-c" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u0003",
+      "label" : "Ctrl-C",
+      "tmux" : "C-c"
     },
     "ctrl-u" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u0015",
+      "label" : "Ctrl-U",
+      "tmux" : "C-u"
     },
     "down" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b[B",
+      "label" : "Down",
+      "tmux" : "Down"
     },
     "enter" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\r",
+      "label" : "Enter",
+      "tmux" : "Enter"
     },
     "esc" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b",
+      "label" : "Esc",
+      "tmux" : "Escape"
     },
     "left" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b[D",
+      "label" : "Left",
+      "tmux" : "Left"
     },
     "right" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b[C",
+      "label" : "Right",
+      "tmux" : "Right"
     },
     "shift-tab" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b[Z",
+      "label" : "Shift-Tab",
+      "tmux" : "BTab"
     },
     "space" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : " ",
+      "label" : "Space",
+      "tmux" : "Space"
     },
     "tab" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\t",
+      "label" : "Tab",
+      "tmux" : "Tab"
     },
     "up" : {
-      "bytes" : "",
-      "label" : "",
-      "tmux" : ""
+      "bytes" : "\u001b[A",
+      "label" : "Up",
+      "tmux" : "Up"
     }
   },
   "parses" : [
     {
       "args" : "ignored",
-      "kind" : "general",
-      "name" : "screen",
-      "value" : "screen"
+      "kind" : "screen",
+      "name" : "screen"
     },
     {
       "args" : "x",
-      "kind" : "general",
-      "name" : "esc",
-      "value" : "esc"
+      "kind" : "esc",
+      "name" : "esc"
     },
     {
       "args" : "x",
-      "kind" : "general",
-      "name" : "interrupt",
-      "value" : "interrupt"
+      "kind" : "interrupt",
+      "name" : "interrupt"
     },
     {
       "args" : "x",
-      "kind" : "general",
-      "name" : "kill",
-      "value" : "kill"
+      "kind" : "kill",
+      "name" : "kill"
     },
     {
       "args" : "x",
-      "kind" : "general",
-      "name" : "status",
-      "value" : "status"
+      "kind" : "status",
+      "name" : "status"
     },
     {
       "args" : "",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "rename_usage"
     },
     {
       "args" : "   ",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "rename_usage"
     },
     {
       "args" : "a\n  b",
-      "kind" : "general",
+      "kind" : "rename",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "a b"
     },
     {
       "args" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "kind" : "general",
+      "kind" : "rename",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
       "args" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "rename_long"
     },
     {
       "args" : "émoji 👨‍👩‍👧",
-      "kind" : "general",
+      "kind" : "rename",
       "name" : "rename",
-      "value" : "rename"
+      "value" : "émoji 👨‍👩‍👧"
     },
     {
       "args" : "",
@@ -3817,201 +4012,201 @@
     },
     {
       "args" : "enter",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "enter"
     },
     {
       "args" : "esc",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "esc"
     },
     {
       "args" : "tab",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "tab"
     },
     {
       "args" : "shift-tab",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "shift-tab"
     },
     {
       "args" : "up",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "up"
     },
     {
       "args" : "down",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "down"
     },
     {
       "args" : "left",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "left"
     },
     {
       "args" : "right",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "right"
     },
     {
       "args" : "space",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "space"
     },
     {
       "args" : "ctrl-u",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "ctrl-u"
     },
     {
       "args" : "ctrl-c",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "1",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "1"
     },
     {
       "args" : "2",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "2"
     },
     {
       "args" : "3",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "3"
     },
     {
       "args" : "4",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "4"
     },
     {
       "args" : "5",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "5"
     },
     {
       "args" : "6",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "6"
     },
     {
       "args" : "7",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "7"
     },
     {
       "args" : "8",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "8"
     },
     {
       "args" : "9",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "9"
     },
     {
       "args" : "return",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "enter"
     },
     {
       "args" : "escape",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "esc"
     },
     {
       "args" : "btab",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "shift-tab"
     },
     {
       "args" : "s-tab",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "shift-tab"
     },
     {
       "args" : "c-u",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "ctrl-u"
     },
     {
       "args" : "ctrl-c",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "c-c",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "Enter",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "enter"
     },
     {
       "args" : "ENTER",
-      "kind" : "general",
+      "kind" : "key",
       "name" : "key",
-      "value" : "key"
+      "value" : "enter"
     },
     {
       "args" : "0",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "10",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "up down",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     },
     {
       "args" : "",
-      "kind" : "general",
+      "kind" : "usage",
       "name" : "key",
-      "value" : "key"
+      "value" : "key_usage"
     }
   ],
   "replies" : {
@@ -4043,7 +4238,7 @@
     {
       "columns" : 80,
       "height" : 24,
-      "html" : "",
+      "html" : "80x24\n<pre>header\n──────────\n❯\n──────────\n ? for shortcuts</pre>",
       "name" : "empty-box-suggestion",
       "rows" : [
         {
@@ -4089,7 +4284,7 @@
     {
       "columns" : 120,
       "height" : 30,
-      "html" : "",
+      "html" : "120x30\n<pre>──────────\n❯ hello world\n──────────</pre>",
       "name" : "draft-kept",
       "rows" : [
         {
@@ -4115,7 +4310,7 @@
     {
       "columns" : 80,
       "height" : 24,
-      "html" : "",
+      "html" : "80x24\n<pre>dim\n──────────\n❯\n──────────</pre>",
       "name" : "faint-outside-box",
       "rows" : [
         {
@@ -4149,7 +4344,7 @@
     {
       "columns" : 80,
       "height" : 80,
-      "html" : "",
+      "html" : "80x80\n<pre>line 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79\nline 80</pre>",
       "name" : "eighty-lines",
       "rows" : [
         {
@@ -4637,7 +4832,7 @@
     {
       "columns" : 80,
       "height" : 24,
-      "html" : "",
+      "html" : "80x24\n<pre>one\ntwo</pre>",
       "name" : "trailing-blanks",
       "rows" : [
         {
@@ -4669,7 +4864,7 @@
     {
       "columns" : 40,
       "height" : 10,
-      "html" : "",
+      "html" : "40x10\n<pre>a &lt;b&gt; &amp; c</pre>",
       "name" : "html-escape",
       "rows" : [
         {
@@ -4683,7 +4878,7 @@
     {
       "columns" : 60,
       "height" : 20,
-      "html" : "",
+      "html" : "60x20\n<pre>émoji 👨‍👩‍👧 漢字</pre>",
       "name" : "emoji-cjk",
       "rows" : [
         {
@@ -4697,7 +4892,7 @@
     {
       "columns" : 200,
       "height" : 50,
-      "html" : "",
+      "html" : "200x50\n<pre>dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\neeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff</pre>",
       "name" : "over-3900",
       "rows" : [
         {
@@ -4741,7 +4936,7 @@
     {
       "columns" : 80,
       "height" : 24,
-      "html" : "",
+      "html" : "80x24\n<pre>(blank)</pre>",
       "name" : "all-blank",
       "rows" : [
         {
