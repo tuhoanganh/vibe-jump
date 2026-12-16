@@ -372,14 +372,15 @@ def _parse_admitted(message: dict, cfg: Config) -> object:
     if isinstance(replied, dict):
         reply_to = _int(replied.get("message_id"))
     if text.startswith("/"):
-        head, _, args = text.partition(" ")
+        at = next((i for i, ch in enumerate(text) if ch in " \t\n"), None)
+        head, args = (text, "") if at is None else (text[:at], text[at + 1:])
         name = head[1:]
         if "@" in name:
             name, at_bot = name.split("@", 1)
             if not cfg.bot_username or at_bot.lower() != cfg.bot_username.lower():
                 return Drop(DropReason.OTHER_BOT)
         try:
-            return Command(thread, message_id, CommandName(name), args, None)
+            return Command(thread, message_id, CommandName(name), args, _int(message.get("date")))
         except ValueError:
             return Text(thread, message_id, reply_to, text)
     return Text(thread, message_id, reply_to, text)

@@ -36,6 +36,7 @@ struct TelegramMessage: Decodable, Equatable, Sendable {
     let messageId: Int?
     let messageThreadId: Int?
     let text: String?
+    let date: Int?
     let chat: TelegramChat?
     let from: TelegramUser?
     let replyToMessage: TelegramMessageRef?
@@ -92,9 +93,9 @@ enum TelegramInboundParser {
 
         let head: Substring
         let args: String
-        if let space = text.firstIndex(of: " ") {
-            head = text[..<space]
-            args = String(text[text.index(after: space)...])
+        if let breakAt = text.firstIndex(where: { $0 == " " || $0 == "\t" || $0 == "\n" }) {
+            head = text[..<breakAt]
+            args = String(text[text.index(after: breakAt)...])
         } else {
             head = Substring(text)
             args = ""
@@ -111,7 +112,7 @@ enum TelegramInboundParser {
         guard TelegramCommandName(rawValue: name) != nil else {
             return .prompt(threadId: thread, messageId: messageId, text: text)
         }
-        return .command(threadId: thread, messageId: messageId, name: name, args: args, sentAt: nil)
+        return .command(threadId: thread, messageId: messageId, name: name, args: args, sentAt: message.date)
     }
 
     private static func parseCallback(_ query: TelegramCallbackQuery, chatId: Int64,
@@ -447,6 +448,9 @@ final class TelegramPoller: @unchecked Sendable {
             case .prompt(let thread?, let messageId, let text) where onPrompt != nil:
                 accepted += 1
                 await onPrompt?(thread, messageId, text)
+            case .command(let thread?, let messageId, let name, let args, let sentAt) where onCommand != nil:
+                accepted += 1
+                await onCommand?(thread, messageId, name, args, sentAt)
             case .prompt(let thread, _, _), .command(let thread, _, _, _, _):
                 accepted += 1
                 await deliver(notice("Not yet", chatId: config.chatId, thread: thread,

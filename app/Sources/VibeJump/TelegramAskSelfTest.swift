@@ -241,7 +241,7 @@ extension SelfTest {
         func press(from id: Int64) -> TelegramInbound {
             let update = TelegramUpdate(updateId: 1, message: nil, callbackQuery: TelegramCallbackQuery(
                 id: "cbq", data: "ask:0123456789abcdef:1", from: TelegramUser(id: id),
-                message: TelegramMessage(messageId: 9, messageThreadId: 55, text: nil, chat: TelegramChat(id: -100),
+                message: TelegramMessage(messageId: 9, messageThreadId: 55, text: nil, date: nil, chat: TelegramChat(id: -100),
                                          from: nil, replyToMessage: nil)))
             return TelegramInboundParser.parse(update, chatId: -100, allowlist: allowlist, pins: [:], botUsername: "vj").inbound
         }
@@ -492,7 +492,7 @@ extension SelfTest {
         let allowlist = TelegramAllowlist(parsing: "263847120")
         func reply(from id: Int64, to replyTo: Int) -> TelegramInbound {
             let update = TelegramUpdate(updateId: 2, message: TelegramMessage(
-                messageId: 30, messageThreadId: 55, text: "my own words", chat: TelegramChat(id: -100), from: TelegramUser(id: id),
+                messageId: 30, messageThreadId: 55, text: "my own words", date: nil, chat: TelegramChat(id: -100), from: TelegramUser(id: id),
                 replyToMessage: TelegramMessageRef(messageId: replyTo)), callbackQuery: nil)
             return TelegramInboundParser.parse(update, chatId: -100, allowlist: allowlist, pins: [:], botUsername: "vj",
                                                isForceReply: { $0 == 800 }).inbound

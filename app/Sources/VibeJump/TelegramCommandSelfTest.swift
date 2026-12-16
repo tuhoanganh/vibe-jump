@@ -45,6 +45,7 @@ private final class CommandLog: @unchecked Sendable {
     let terminal = FakeCommandTerminal()
     let dir: URL
     let bridge: TelegramBridge
+    let hookIterm: String?
     let sid = "b6f2544e-fb61-4cc9-811d-6f6f217ab16b"
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     var key: SessionKey { SessionKey(host: SessionKey.local, sessionId: sid) }
@@ -52,6 +53,7 @@ private final class CommandLog: @unchecked Sendable {
 
     init(dir: URL, iterm: String? = "w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091") {
         self.dir = dir
+        self.hookIterm = iterm
         let log = self.log
         let terminal = self.terminal
         let now = self.now
@@ -59,7 +61,7 @@ private final class CommandLog: @unchecked Sendable {
                                 clock: { now }, terminal: terminal, log: { log.append($0) })
         bridge.start()
         sink = store.changeFeed.sink { [bridge] change in MainActor.assumeIsolated { bridge.handle(change) } }
-        apply(.sessionStart(source: "startup"), iterm: iterm)
+        apply(.sessionStart(source: "startup"))
         for reply in [TelegramReply(threadId: 55), TelegramReply(messageId: 98), TelegramReply(messageId: 99),
                       TelegramReply()] {
             for op in recorder.take() { bridge.finish(op, .ok(reply)) }
@@ -68,8 +70,8 @@ private final class CommandLog: @unchecked Sendable {
         _ = log.all.count
     }
 
-    func apply(_ kind: HookEventKind, iterm: String? = "w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091") {
-        store.apply(SelfTest.hook(kind, session: sid, host: nil, pane: nil, iterm: iterm))
+    func apply(_ kind: HookEventKind) {
+        store.apply(SelfTest.hook(kind, session: sid, host: nil, pane: nil, iterm: hookIterm))
     }
 
     func command(_ name: String, _ args: String = "", messageId: Int = 40, sentAt: Int? = nil) async {
@@ -454,9 +456,9 @@ extension SelfTest {
         let byName = Dictionary(uniqueKeysWithValues: screenCases.map { ($0.name, $0) })
         let literals: [(String, String)] = [
             ("empty-box-suggestion",
-             "80x24\n<pre>header\n────────\n❯\n────────\n ? for shortcuts</pre>"),
-            ("draft-kept", "120x30\n<pre>────────\n❯ hello world\n────────</pre>"),
-            ("faint-outside-box", "80x24\n<pre>dim\n────────\n❯\n────────</pre>"),
+             "80x24\n<pre>header\n──────────\n❯\n──────────\n ? for shortcuts</pre>"),
+            ("draft-kept", "120x30\n<pre>──────────\n❯ hello world\n──────────</pre>"),
+            ("faint-outside-box", "80x24\n<pre>dim\n──────────\n❯\n──────────</pre>"),
             ("trailing-blanks", "80x24\n<pre>one\ntwo</pre>"),
             ("html-escape", "40x10\n<pre>a &lt;b&gt; &amp; c</pre>"),
         ]
@@ -556,11 +558,14 @@ extension SelfTest {
               status.map(\.text) == [statusWant] && !statusWant.isEmpty && status.first?.html == false
                   && status.first?.silent == true && status.first?.to == 48, "\(status) vs \(statusWant)")
 
-        rig.apply(.sessionEnd(reason: "other"))
-        await rig.command("esc", messageId: 49)
+        let ended = CommandRig(dir: commandDir("ended"))
+        defer { try? FileManager.default.removeItem(at: ended.dir) }
+        ended.apply(.sessionEnd(reason: "other"))
+        let endedKeys = ended.terminal.keys.count
+        await ended.command("esc", messageId: 49)
         check("bridge: a command in an ended session replies ended and types nothing",
-              rig.replies().map(\.text) == [CommandReply.ended.text]
-                  && rig.terminal.keys.count == beforeBogus + 1, "\(rig.replies())")
+              ended.replies().map(\.text) == [CommandReply.ended.text]
+                  && ended.terminal.keys.count == endedKeys, "\(ended.replies())")
 
         let fresh = CommandRig(dir: commandDir("noiterm"), iterm: nil)
         defer { try? FileManager.default.removeItem(at: fresh.dir) }

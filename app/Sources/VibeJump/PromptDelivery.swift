@@ -224,6 +224,33 @@ enum ClaudeSettings {
       return "sent"
     end vjtype
 
+    on vjgrab(sessionId)
+      if application "iTerm2" is not running then return {"gone", ""}
+      set s to my vjsession(sessionId)
+      if s is missing value then return {"gone", ""}
+      tell application "iTerm2"
+        with timeout of 1 second
+          return {"text", contents of s, columns of s, rows of s}
+        end timeout
+      end tell
+    end vjgrab
+
+    on vjkey(sessionId, body)
+      if application "iTerm2" is not running then return "gone"
+      set s to my vjsession(sessionId)
+      if s is missing value then return "gone"
+      tell application "iTerm2"
+        with timeout of 2 seconds
+          try
+            tell s to write text body newline NO
+          on error number code
+            return {"text-failed", code}
+          end try
+        end timeout
+      end tell
+      return "sent"
+    end vjkey
+
     on vjcookie(appName)
       if application "iTerm2" is not running then return ""
       tell application "iTerm2"
@@ -267,6 +294,34 @@ enum ClaudeSettings {
             switch reply.stringValue {
             case "sent": return .sent
             case "changed": return .changed
+            default: return .gone
+            }
+        case .failure(let error):
+            return .failed(error.code)
+        }
+    }
+
+    func grab(session: String) -> ITermGrab {
+        switch call("vjgrab", [session]) {
+        case .success(let reply):
+            guard reply.numberOfItems == 4, reply.atIndex(1)?.stringValue == "text" else { return .gone }
+            return .screen(text: reply.atIndex(2)?.stringValue ?? "",
+                           columns: Int(reply.atIndex(3)?.int32Value ?? 0),
+                           rows: Int(reply.atIndex(4)?.int32Value ?? 0))
+        case .failure(let error):
+            return .failed(error.code)
+        }
+    }
+
+    func key(session: String, bytes: String) -> ITermTyping {
+        switch call("vjkey", [session, bytes]) {
+        case .success(let reply):
+            if reply.numberOfItems == 2, let write = reply.atIndex(1)?.stringValue {
+                let code = Int(reply.atIndex(2)?.int32Value ?? 0)
+                return write == "text-failed" ? ITermTyping(textWriteError: code) : .partial(code)
+            }
+            switch reply.stringValue {
+            case "sent": return .sent
             default: return .gone
             }
         case .failure(let error):

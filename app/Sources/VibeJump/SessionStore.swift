@@ -584,6 +584,9 @@ final class SessionStore: ObservableObject {
     }
 
     func renameSession(_ key: SessionKey, to name: String) {
+        names.rename(name, for: .session(NameKey.hook(host: key.host, sessionId: key.sessionId)))
+        saveNames()
+        changeFeed.send(.names)
     }
 
     private func saveNames() {

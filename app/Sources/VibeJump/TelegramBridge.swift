@@ -881,8 +881,64 @@ final class TelegramBridge {
         step(key) { $0.setState(state, now: now) + $0.receive(id: messageId, text: text, now: now) }
     }
 
-    /// A topic command from an allowlisted sender.
+    /// A topic command from an allowlisted sender. The poller drops other chats, senders, and topics before this.
     func command(thread: Int, messageId: Int, name: String, args: String, sentAt: Int?) async {
+        guard running, isEnabled() else { return }
+        guard let key = map.records.first(where: { $0.value.threadId == thread })?.key else {
+            log("tg command unowned thread=\(thread)")
+            return
+        }
+        let command = TopicCommand.parse(name: name, args: args)
+        let now = clock()
+        let age = sentAt.map { Int(now.timeIntervalSince1970) - $0 }
+        let action = CommandPlan.decide(command, CommandState(gate: gateState(key), host: .mac, age: age))
+        log("tg command \(sid8(key)) message=\(messageId) \(name) \(action.word)")
+        let threadId = map[key]?.threadId ?? thread
+        let place = store.live.records[key]?.place
+        switch action {
+        case .notYet:
+            commandReply(key, threadId: threadId, replyTo: messageId, reply: .notYet)
+        case .reply(let reply):
+            commandReply(key, threadId: threadId, replyTo: messageId, reply: reply)
+        case .react:
+            notice(key, replyTo: messageId, .delivered)
+        case .screen:
+            if let html = terminal.screen(place: place) {
+                commandReply(key, threadId: threadId, replyTo: messageId, text: html, html: true, silent: true)
+            } else {
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .terminalFailed)
+            }
+        case .key(let commandKey):
+            guard terminal.key(place: place, key: commandKey) else {
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .terminalFailed)
+                return
+            }
+            notice(key, replyTo: messageId, .delivered)
+        case .rename(let newName):
+            store.renameSession(key, to: newName)
+            notice(key, replyTo: messageId, .delivered)
+        case .confirmKill:
+            commandReply(key, threadId: threadId, replyTo: messageId, reply: .killMac)
+        case .status:
+            let text: String
+            if let live = store.live.records[key] {
+                text = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
+                                        readOnly: TopicStatus.readOnly(live), now: now)
+            } else {
+                text = CommandReply.ended.text
+            }
+            commandReply(key, threadId: threadId, replyTo: messageId, text: text, html: false, silent: true)
+        }
+    }
+
+    private func commandReply(_ key: SessionKey, threadId: Int, replyTo: Int, reply: CommandReply, id: Int? = nil) {
+        commandReply(key, threadId: threadId, replyTo: replyTo, text: reply.text, html: false, silent: reply.silent)
+    }
+
+    private func commandReply(_ key: SessionKey, threadId: Int, replyTo: Int, text: String, html: Bool, silent: Bool) {
+        noticeSequence += 1
+        dispatch(.commandReply(key, threadId: threadId, replyTo: replyTo, text: text, html: html,
+                               id: noticeSequence, silent: silent))
     }
 
     /// Sends a held prompt again once its retry time has passed.
@@ -1679,6 +1735,7 @@ final class TelegramRuntime {
         guard bridge == nil else { return }
         let transport = QueueTopicTransport(bot: { [weak self] in await self?.bot() })
         let typing = MacPromptDelivery(script: iterm, log: log)
+        let commands = MacCommandTerminal(script: iterm)
         let bridge = TelegramBridge(
             store: store, supportDir: supportDir, threads: threads, forceReplies: forceReplies,
             isEnabled: { [weak self] in self?.readiness == .ready },
@@ -1687,6 +1744,7 @@ final class TelegramRuntime {
                 typing.deliver(prompt: id, place: store.live.records[key]?.place, lines: lines,
                                sid8: String(key.sessionId.prefix(8)))
             },
+            terminal: commands,
             log: log)
         self.bridge = bridge
         bridge.start()
@@ -1742,6 +1800,10 @@ final class TelegramRuntime {
             },
             onPrompt: { [bridge, transport] thread, messageId, text in
                 await MainActor.run { bridge.prompt(thread: thread, messageId: messageId, text: text) }
+                await transport.settle()
+            },
+            onCommand: { [bridge, transport] thread, messageId, name, args, sentAt in
+                await bridge.command(thread: thread, messageId: messageId, name: name, args: args, sentAt: sentAt)
                 await transport.settle()
             },
             isForceReply: { [forceReplies] messageId in forceReplies.contains(messageId) },

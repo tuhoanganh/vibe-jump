@@ -4979,7 +4979,9 @@
     },
     {
       "result" : {
-        "kind" : "prompt"
+        "args" : "up",
+        "kind" : "command",
+        "name" : "key"
       },
       "text" : "/key\tup"
     },
