@@ -428,7 +428,8 @@ extension SelfTest {
              "decision": GateDecision.decide($0).rawValue]
         }
         let queues: [[String: Any]] = promptScenarios.map { ["name": $0.name, "steps": replay($0).steps] }
-        let document: [String: Any] = ["case": "gate", "retry_s": PromptQueue.retry, "move_wait_s": PromptQueue.moveWait,
+        let document: [String: Any] = ["case": "gate", "retry_s": PromptQueue.retry, "lag_retry_s": PromptQueue.lagRetry,
+                                       "move_wait_s": PromptQueue.moveWait,
                                        "replies": replies, "texts": texts, "decisions": decisions, "queues": queues]
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)

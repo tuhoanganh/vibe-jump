@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Union
 
 RETRY_S = 10.0
+LAG_RETRY_S = 1.0
 MOVE_WAIT_S = 15.0
 DELIVERABLE = frozenset(("done", "waiting", "starting"))
 
@@ -134,6 +135,13 @@ class Outcome(enum.Enum):
     def held(self) -> bool:
         return self.value.startswith("held_")
 
+    @property
+    def lag(self) -> bool:
+        """The box or the pane lock is behind the hook that freed the prompt: Claude draws its box busy until its
+        Stop hooks return, and the quiet window after the last prompt's Enter can outlast a fast turn. Time alone
+        ends either, and no hook says when."""
+        return self in (Outcome.HELD_BUSY, Outcome.HELD_QUIET)
+
 
 @dataclass(frozen=True)
 class Respond:
@@ -162,6 +170,8 @@ class PromptQueue:
     # The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
     moved_in_flight: bool = False
     retry_at: float | None = None
+    # Lag holds in a row for the head prompt: each doubles the next retry from LAG_RETRY_S, up to RETRY_S.
+    lags: int = 0
     told: set[int] = field(default_factory=set)
 
     def refs(self) -> list[int]:
@@ -231,6 +241,7 @@ class PromptQueue:
         if item is None or item.message_id != message_id:
             return []
         self.inflight = None
+        lags, self.lags = self.lags, 0
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
             # A move seen while the prompt was typed is the one to wait for: still under way, or already over.
@@ -248,7 +259,11 @@ class PromptQueue:
                 out.append(Respond(message_id, Reply(decision.value)))
             else:
                 self.items.insert(0, item)
-                self.retry_at = now + RETRY_S
+                if outcome.lag:
+                    self.retry_at = now + min(RETRY_S, LAG_RETRY_S * 2 ** lags)
+                    self.lags = lags + 1
+                else:
+                    self.retry_at = now + RETRY_S
                 if message_id not in self.told:
                     out.append(Respond(message_id, Reply(outcome.value)))
                 self.told.add(message_id)

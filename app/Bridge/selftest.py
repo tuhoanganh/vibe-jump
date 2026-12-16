@@ -19,7 +19,7 @@ Python side never writes them.
       {"case": "...", "steps": [{"kind": "call|start|stop|turn", ...}], "texts": [null, "..."]}
 
     bridge-golden/prompts/gate.json
-      {"case": "gate", "retry_s": 10, "move_wait_s": 15, "replies": {"<key>": {"text": "...", "silent": true}},
+      {"case": "gate", "retry_s": 10, "lag_retry_s": 1, "move_wait_s": 15, "replies": {"<key>": {"text": "...", "silent": true}},
        "texts": [{"text": "...", "verdict": "...", "lines": [...]}], "decisions": [{"phase": "...", ...}],
        "queues": [{"name": "...", "steps": [{"do": "state|prompt|settle|tick", "expect": [...], "refs": [...]}]}]}
 
@@ -3652,6 +3652,7 @@ def _check_golden_prompts(root: Path) -> tuple[int, int]:
             ("replies", lambda: _eq({reply.value: {"text": reply.text, "silent": reply.silent}
                                      for reply in prompts.Reply}, document["replies"])),
             ("retry", lambda: _eq(prompts.RETRY_S, float(document["retry_s"]))),
+            ("lag retry", lambda: _eq(prompts.LAG_RETRY_S, float(document["lag_retry_s"]))),
             ("move wait", lambda: _eq(prompts.MOVE_WAIT_S, float(document["move_wait_s"]))),
             ("texts", texts),
             ("decisions", decisions),

@@ -184,6 +184,7 @@
       "topic_open" : false
     }
   ],
+  "lag_retry_s" : 1,
   "move_wait_s" : 15,
   "queues" : [
     {
@@ -2213,7 +2214,13 @@
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1401,
+              [
+                "4+4"
+              ]
+            ]
           ],
           "now" : 3,
           "refs" : [
@@ -2224,13 +2231,16 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1401,
+              "delivered"
+            ]
           ],
           "id" : 1401,
           "now" : 3,
           "outcome" : "delivered",
           "refs" : [
-            1401,
             1402
           ]
         },
@@ -2243,7 +2253,6 @@
           "now" : 4,
           "phase" : "working",
           "refs" : [
-            1401,
             1402
           ],
           "terminal" : true,
@@ -2253,12 +2262,17 @@
           "ask" : false,
           "do" : "state",
           "expect" : [
-
+            [
+              "dispatch",
+              1402,
+              [
+                "8+8"
+              ]
+            ]
           ],
           "now" : 5,
           "phase" : "done",
           "refs" : [
-            1401,
             1402
           ],
           "terminal" : true,
@@ -2273,32 +2287,39 @@
           "now" : 5,
           "outcome" : "held_quiet",
           "refs" : [
-            1401,
             1402
           ]
         },
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1402,
+              [
+                "8+8"
+              ]
+            ]
           ],
           "now" : 6,
           "refs" : [
-            1401,
             1402
           ]
         },
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1402,
+              "delivered"
+            ]
           ],
           "id" : 1402,
           "now" : 6,
           "outcome" : "delivered",
           "refs" : [
-            1401,
-            1402
+
           ]
         }
       ]
@@ -2357,7 +2378,13 @@
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
           ],
           "now" : 1,
           "refs" : [
@@ -2389,7 +2416,13 @@
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
           ],
           "now" : 3,
           "refs" : [
@@ -2411,7 +2444,13 @@
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
           ],
           "now" : 7,
           "refs" : [
@@ -2537,7 +2576,13 @@
         {
           "do" : "tick",
           "expect" : [
-
+            [
+              "dispatch",
+              1501,
+              [
+                "behind a slow redraw"
+              ]
+            ]
           ],
           "now" : 36,
           "refs" : [
@@ -2547,13 +2592,17 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1501,
+              "delivered"
+            ]
           ],
           "id" : 1501,
           "now" : 36,
           "outcome" : "delivered",
           "refs" : [
-            1501
+
           ]
         }
       ]
