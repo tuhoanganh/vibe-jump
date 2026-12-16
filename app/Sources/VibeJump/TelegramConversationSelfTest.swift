@@ -541,6 +541,73 @@ extension SelfTest {
         let ackOrder = drain(&acks, from: start)
         check("topic order: a delivered prompt's reaction goes ahead of its answer and of answers queued after it",
               ackOrder == [reaction.key, laterOther.key, answer.key], "\(ackOrder)")
+
+        let block = post(key, 1592, "Reading the log.", .progress, 4)
+        var roomy = TelegramOutbox()
+        for op in [block, reaction, answer] { roomy.put(op, now: start) }
+        let roomyOrder = drain(&roomy, from: start)
+        check("topic order: a reaction waits behind its topic's queued block when the window has room for both",
+              roomyOrder == [block.key, reaction.key, answer.key], "\(roomyOrder)")
+        var tight = TelegramOutbox()
+        for _ in 0..<(cap - 1) { tight.recordCall(now: start, statusTopic: nil, paced: true) }
+        for op in [block, reaction, answer] { tight.put(op, now: start) }
+        let tightOrder = drain(&tight, from: start.addingTimeInterval(1.1))
+        check("topic order: with room for one more call, a reaction takes it ahead of its topic's queued block",
+              tightOrder == [reaction.key, block.key, answer.key], "\(tightOrder)")
+
+        let ask = TopicOp.ask(.post(key, threadId: 1592, part: AskPart(ask: UUID(), index: 0), text: "Allow?",
+                                    keyboard: [])).telegramOp(chatId: -100) { _ in }
+        let echo = post(key, 1592, "check the config", .reply, 7)
+        var asks = TelegramOutbox()
+        for op in [block, ask] { asks.put(op, now: start) }
+        let askOrder = drain(&asks, from: start)
+        check("topic order: an ask goes ahead of its topic's queued block even when the window has room for both",
+              askOrder == [ask.key, block.key], "\(askOrder)")
+        var echoed = TelegramOutbox()
+        for op in [echo, block, ask] { echoed.put(op, now: start) }
+        let echoOrder = drain(&echoed, from: start)
+        check("topic order: an ask waits behind its topic's prompt echo, then passes the queued block",
+              echoOrder == [echo.key, ask.key, block.key], "\(echoOrder)")
+
+        let opening = TopicOp.postOpening(key, threadId: 1592, text: "opening", complete: true)
+            .telegramOp(chatId: -100) { _ in }
+        let status = TopicOp.postStatus(key, threadId: 1592, text: "status").telegramOp(chatId: -100) { _ in }
+        var fresh = TelegramOutbox()
+        for op in [opening, status, answer] { fresh.put(op, now: start) }
+        let freshOrder = drain(&fresh, from: start)
+        check("topic order: a topic's opening and status post ahead of a message queued after them",
+              freshOrder == [opening.key, status.key, answer.key], "\(freshOrder)")
+
+        var backoff = TelegramOutbox()
+        backoff.put(progress, now: start)
+        if case .send(let sentBlock) = backoff.next(now: start) {
+            backoff.put(reply, now: start)
+            if case .send(let sentReply) = backoff.next(now: start) {
+                backoff.requeue(sentBlock, from: 0, at: start, attempts: 1)
+                backoff.requeue(sentReply, from: 0, at: start.addingTimeInterval(30), attempts: 1)
+            }
+        }
+        backoff.put(otherReply, now: start)
+        let backoffOrder = drain(&backoff, from: start)
+        check("topic order: a post backing off out of its topic's turn holds no other topic's post",
+              backoffOrder == [otherReply.key, progress.key, reply.key], "\(backoffOrder)")
+
+        let split = TopicOp.postMessage(key, threadId: 1592, post: MessagePost(
+            parts: ["p1", "p2", "p3"], silent: true, html: true, priority: .progress, sequence: 8))
+            .telegramOp(chatId: -100) { _ in }
+        let after = post(key, 1592, "After.", .reply, 9)
+        var parts = TelegramOutbox()
+        for _ in 0..<(cap - 4) { parts.recordCall(now: start, statusTopic: nil, paced: true) }
+        parts.put(split, now: start)
+        let resume = start.addingTimeInterval(1.1)
+        if case .send(let first) = parts.next(now: resume) {
+            parts.recordCall(now: resume, statusTopic: nil, paced: true)
+            parts.requeue(first, from: 1, at: resume, attempts: 0)
+        }
+        parts.put(after, now: resume)
+        let partsOrder = drain(&parts, from: resume.addingTimeInterval(1.1))
+        check("topic order: a post passes a split block only when the window lacks room for the block's rest",
+              partsOrder == [split.key, after.key], "\(partsOrder)")
     }
 
     private static func checkTranscriptsDisabled() {

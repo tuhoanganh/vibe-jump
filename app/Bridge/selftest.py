@@ -2006,6 +2006,58 @@ def _check_outbox_topic_order() -> None:
     _eq(_drain(box, 1.1), [reply, progress])
 
 
+def _check_outbox_ask_order() -> None:
+    sid = model.SessionId(SID)
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    echo = model.PostMessage(sid, 42, 2, model.MessagePost(("echo",), True, True, model.Priority.REPLY))
+    ask = model.PostAsk(sid, 42, 8, "ask", ())
+    box = telegram.Outbox()
+    for op in (progress, ask):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [ask, progress])
+
+    box = telegram.Outbox()
+    for op in (echo, progress, ask):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [echo, ask, progress])
+
+    opening = model.PostOpening(sid, 42, "opening", True)
+    status = model.PostStatus(sid, 42, "status")
+    reply = model.PostMessage(sid, 42, 3, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (opening, status, reply):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [opening, status, reply])
+
+
+def _check_outbox_backoff_out_of_turn() -> None:
+    sid = model.SessionId(SID)
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    reply = model.PostMessage(sid, 42, 2, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    other = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 3,
+                              model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (progress, reply, other):
+        box.put(op, 0.0)
+    box.pending[topics.op_key(reply)].not_before = 30.0
+    _eq(_drain(box, 0.0), [other, progress, reply])
+
+
+def _check_outbox_split_progress() -> None:
+    sid = model.SessionId(SID)
+    split = model.PostMessage(sid, 42, 1, model.MessagePost(("p1", "p2", "p3"), True, True, model.Priority.PROGRESS))
+    reply = model.PostMessage(sid, 42, 2, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 4):
+        box.record_call(0.0, None)
+    box.put(split, 0.0)
+    entry, _ = box.next_due(1.1)
+    box.record_call(1.1, None)
+    box.requeue(entry, 1.1, 1, 0)
+    box.put(reply, 1.1)
+    _eq(_drain(box, 2.2), [split, reply])
+
+
 def _check_answer_backoff_holds_nothing() -> None:
     sid = model.SessionId(SID)
     box = telegram.Outbox()
@@ -3536,6 +3588,18 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     for op in (mark, other, answer):
         box.put(op, 0.0)
     _eq(_drain(box, 0.0), [mark, other, answer])
+    block = model.PostMessage(model.SessionId(SID), mark.thread, 1,
+                              model.MessagePost(("b",), True, True, model.Priority.PROGRESS))
+    box = telegram.Outbox()
+    for op in (block, mark, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [block, mark, answer])
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 1):
+        box.record_call(0.0, None)
+    for op in (block, mark, answer):
+        box.put(op, 0.0)
+    _eq(_drain(box, 1.1), [mark, block, answer])
     path = tmp / "reaction-state.json"
     store.save_state(path, core.snapshot())
     reloaded = core_module.Core.start(store.load_state(path)).notes
@@ -4032,6 +4096,11 @@ def main(argv: list[str]) -> int:
             ("a connection the server closed is redialed once, with no repeat", _check_api_redial),
             ("a stalled call ends at its timeout and logs no token", _check_api_timeout),
             ("a topic's posts keep queue order across priorities", _check_outbox_topic_order),
+            ("an ask passes its topic's progress but not its echo; opening and status keep topic order",
+             _check_outbox_ask_order),
+            ("a post backing off out of its topic's turn holds no other topic", _check_outbox_backoff_out_of_turn),
+            ("a post passes a split block only when the window lacks room for the block's rest",
+             _check_outbox_split_progress),
             ("a callback answer's backoff holds no edit", _check_answer_backoff_holds_nothing),
             ("a callback answer is tried twice, a send until it lands", _check_sender_answer_tries),
             ("a SessionStart creates the topic and posts the pinned status", lambda: _check_core_create(tmp)),
