@@ -146,6 +146,11 @@ enum PromptOutcome: String, CaseIterable, Sendable {
         }
     }
 
+    /// The box or the pane lock is behind the hook that freed the prompt: Claude draws its box busy until its Stop
+    /// hooks return, and the quiet window after the last prompt's Enter can outlast a fast turn. Time alone ends
+    /// either, and no hook says when.
+    var lag: Bool { self == .heldBusy || self == .heldQuiet }
+
     /// The outcome of finding the box in this state at delivery, for every state but empty.
     init?(holding box: BoxKind) {
         switch box {
@@ -175,6 +180,7 @@ struct QueuedPrompt: Equatable, Sendable {
 /// `moveWait` has passed with no move seen. Each prompt gets at most one waiting reply, queued or held, over its life.
 struct PromptQueue: Sendable {
     static let retry: TimeInterval = 10
+    static let lagRetry: TimeInterval = 1
     static let moveWait: TimeInterval = 15
 
     private(set) var items: [QueuedPrompt] = []
@@ -185,6 +191,9 @@ struct PromptQueue: Sendable {
     /// The session left a deliverable state while the prompt in flight was typed: the move a delivery waits for.
     private var movedInFlight = false
     private var retryAt: TimeInterval?
+    /// Lag holds in a row for the head prompt since the session last moved: each doubles the next retry from
+    /// `lagRetry`, up to `retry`.
+    private var lags = 0
     private var told: Set<Int> = []
 
     /// What persists, with no text: the prompt being delivered, then the waiting ones in order.
@@ -200,10 +209,12 @@ struct PromptQueue: Sendable {
             items = []
             retryAt = nil
             moveDeadline = nil
+            lags = 0
             return out
         }
         if decision != .deliver {
             moveDeadline = nil
+            lags = 0
             if inflight != nil { movedInFlight = true }
         }
         return drain(now: now)
@@ -234,6 +245,8 @@ struct PromptQueue: Sendable {
     mutating func settle(id: Int, outcome: PromptOutcome, now: TimeInterval) -> [PromptAction] {
         guard let item = inflight, item.id == id else { return [] }
         inflight = nil
+        let lags = self.lags
+        self.lags = 0
         var out: [PromptAction] = []
         switch outcome {
         case .delivered:
@@ -254,7 +267,13 @@ struct PromptQueue: Sendable {
                 out = [.reply(id, .readOnly)]
             case .deliver, .queue:
                 items.insert(item, at: 0)
-                retryAt = now + Self.retry
+                if outcome.lag {
+                    let wait = min(Self.retry, Self.lagRetry * pow(2, Double(lags)))
+                    retryAt = now + wait
+                    self.lags = wait < Self.retry ? lags + 1 : lags
+                } else {
+                    retryAt = now + Self.retry
+                }
                 if let held = outcome.held, !told.contains(id) { out = [.reply(id, held)] }
                 told.insert(id)
             }
