@@ -6,6 +6,7 @@ No I/O. A command's reply text, the 👀 reaction, a key, and a rename are decid
 from __future__ import annotations
 
 import enum
+import unicodedata
 from dataclasses import dataclass
 
 import prompts
@@ -35,19 +36,29 @@ class CommandKey(enum.Enum):
 
     @property
     def label(self) -> str:
-        return ""
+        return _KEY_LABEL[self]
 
     @property
     def tmux(self) -> str:
-        return ""
+        return _KEY_TMUX[self]
 
     @property
     def bytes(self) -> str:
-        return ""
+        return _KEY_BYTES[self]
 
     @classmethod
     def parse(cls, word: str) -> "CommandKey | None":
-        return None
+        """The canonical name or an alias, lowercased. Ctrl-C is never accepted by /key: two idle Ctrl-C
+        exit Claude."""
+        lowered = word.lower()
+        alias = {"return": "enter", "escape": "esc", "btab": "shift-tab", "s-tab": "shift-tab",
+                 "c-u": "ctrl-u", "ctrl-c": None, "c-c": None}.get(lowered, lowered)
+        if alias is None:
+            return None
+        try:
+            return cls(alias)
+        except ValueError:
+            return None
 
 
 class CommandReply(enum.Enum):
@@ -112,6 +123,35 @@ _REPLY_TEXT = {
 }
 
 
+_KEY_LABEL = {
+    CommandKey.ENTER: "Enter", CommandKey.ESC: "Esc", CommandKey.TAB: "Tab",
+    CommandKey.SHIFT_TAB: "Shift-Tab", CommandKey.UP: "Up", CommandKey.DOWN: "Down",
+    CommandKey.LEFT: "Left", CommandKey.RIGHT: "Right", CommandKey.SPACE: "Space",
+    CommandKey.CTRL_U: "Ctrl-U", CommandKey.CTRL_C: "Ctrl-C",
+    CommandKey.ONE: "1", CommandKey.TWO: "2", CommandKey.THREE: "3", CommandKey.FOUR: "4",
+    CommandKey.FIVE: "5", CommandKey.SIX: "6", CommandKey.SEVEN: "7", CommandKey.EIGHT: "8",
+    CommandKey.NINE: "9",
+}
+_KEY_TMUX = {
+    CommandKey.ENTER: "Enter", CommandKey.ESC: "Escape", CommandKey.TAB: "Tab",
+    CommandKey.SHIFT_TAB: "BTab", CommandKey.UP: "Up", CommandKey.DOWN: "Down",
+    CommandKey.LEFT: "Left", CommandKey.RIGHT: "Right", CommandKey.SPACE: "Space",
+    CommandKey.CTRL_U: "C-u", CommandKey.CTRL_C: "C-c",
+    CommandKey.ONE: "1", CommandKey.TWO: "2", CommandKey.THREE: "3", CommandKey.FOUR: "4",
+    CommandKey.FIVE: "5", CommandKey.SIX: "6", CommandKey.SEVEN: "7", CommandKey.EIGHT: "8",
+    CommandKey.NINE: "9",
+}
+_KEY_BYTES = {
+    CommandKey.ENTER: "\r", CommandKey.ESC: "\x1b", CommandKey.TAB: "\t",
+    CommandKey.SHIFT_TAB: "\x1b[Z", CommandKey.UP: "\x1b[A", CommandKey.DOWN: "\x1b[B",
+    CommandKey.LEFT: "\x1b[D", CommandKey.RIGHT: "\x1b[C", CommandKey.SPACE: " ",
+    CommandKey.CTRL_U: "\x15", CommandKey.CTRL_C: "\x03",
+    CommandKey.ONE: "1", CommandKey.TWO: "2", CommandKey.THREE: "3", CommandKey.FOUR: "4",
+    CommandKey.FIVE: "5", CommandKey.SIX: "6", CommandKey.SEVEN: "7", CommandKey.EIGHT: "8",
+    CommandKey.NINE: "9",
+}
+
+
 @dataclass(frozen=True)
 class TopicCommand:
     """One parsed topic command: kind names the word and value holds its argument."""
@@ -120,6 +160,24 @@ class TopicCommand:
 
     @classmethod
     def parse(cls, name: str, args: str) -> "TopicCommand":
+        lowered = name.lower()
+        if lowered in ("screen", "esc", "interrupt", "kill", "status"):
+            return cls(lowered)
+        if lowered == "key":
+            word = args.strip()
+            if not word or any(ch.isspace() for ch in word):
+                return cls("usage", CommandReply.KEY_USAGE.value)
+            key = CommandKey.parse(word)
+            return cls("key", key.value) if key is not None else cls("usage", CommandReply.KEY_USAGE.value)
+        if lowered == "rename":
+            clean = " ".join(args.split())
+            if not clean:
+                return cls("usage", CommandReply.RENAME_USAGE.value)
+            if len(clean) > 64:
+                return cls("usage", CommandReply.RENAME_LONG.value)
+            return cls("rename", clean)
+        if lowered in ("list", "new"):
+            return cls("general", lowered)
         return cls("general", name)
 
 
@@ -149,8 +207,87 @@ class CommandAction:
 class CommandPlan:
     @staticmethod
     def decide(command: TopicCommand, state: CommandState) -> CommandAction:
+        if command.kind == "general":
+            return CommandAction("not_yet")
+        if command.kind == "usage":
+            return CommandAction("reply", command.value)
+        if prompts.decide(state.gate()).value == "ended":
+            return CommandAction("reply", CommandReply.ENDED.value)
+        if command.kind in ("esc", "interrupt", "key", "kill") and state.age is not None and state.age > 120:
+            return CommandAction("reply", CommandReply.STALE.value)
+        if command.kind == "kill" and state.host == "mac":
+            return CommandAction("reply", CommandReply.KILL_MAC.value)
+        if not state.terminal and command.kind in ("screen", "esc", "interrupt", "key", "kill"):
+            return CommandAction("reply", CommandReply.READ_ONLY.value)
+        if command.kind == "screen":
+            return CommandAction("screen")
+        if command.kind == "esc":
+            return CommandAction("key", "esc")
+        if command.kind == "key":
+            return CommandAction("key", command.value)
+        if command.kind == "interrupt":
+            busy = state.phase in ("working", "thinking", "compacting")
+            return CommandAction("key", "ctrl-c" if busy else "esc")
+        if command.kind == "rename":
+            return CommandAction("rename", command.value)
+        if command.kind == "kill":
+            return CommandAction("confirm_kill")
+        if command.kind == "status":
+            return CommandAction("status")
         return CommandAction("not_yet")
 
 
+def _swift_ws(ch: str) -> bool:
+    return ch in (" ", "\t") or unicodedata.category(ch) == "Zs"
+
+
+def _swift_trimmed(text: str) -> str:
+    start, end = 0, len(text)
+    while start < end and _swift_ws(text[start]):
+        start += 1
+    while end > start and _swift_ws(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
+def _is_rule(line: str) -> bool:
+    trimmed = _swift_trimmed(line)
+    return bool(trimmed) and all(ch == "─" for ch in trimmed)
+
+
+def _is_marker(line: str) -> bool:
+    return line.startswith(("❯ ", "❯\u00a0"))
+
+
+def _box(lines: list[str]) -> tuple[int, int] | None:
+    marker = next((i for i in range(len(lines) - 1, 0, -1)
+                   if _is_marker(lines[i]) and _is_rule(lines[i - 1])), None)
+    if marker is None:
+        return None
+    bottom = next((i for i in range(marker + 1, len(lines)) if _is_rule(lines[i])), None)
+    return None if bottom is None else (marker, bottom)
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def render_screen(rows: list[list[tuple[str, bool]]], columns: int, height: int) -> str:
-    return ""
+    """The visible terminal: the last 60 lines, HTML-escaped, with Claude's faint input-box suggestion and
+    placeholder blanked. Must equal ScreenText.render in TopicCommand.swift."""
+    plain = ["".join(ch for ch, _ in line) for line in rows]
+    cells = [[(ch, faint) for ch, faint in line] for line in rows]
+    found = _box(plain)
+    if found is not None:
+        marker, bottom = found
+        for row in range(marker, bottom):
+            cells[row] = [(" " if faint and (row > marker or column >= 2) else ch, faint)
+                          for column, (ch, faint) in enumerate(rows[row])]
+    lines = ["".join(ch for ch, _ in line).rstrip() for line in cells]
+    while lines and lines[-1] == "":
+        lines.pop()
+    lines = lines[-60:]
+    while lines and len("\n".join(lines).encode("utf-16-le")) // 2 > 3900:
+        lines.pop(0)
+    body = _escape("\n".join(lines)) if lines else "(blank)"
+    return f"{columns}x{height}\n<pre>{body}</pre>"
