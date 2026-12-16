@@ -1496,8 +1496,8 @@ def _check_core_progress_lane(tmp: Path) -> None:
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("D",)),))], 1000.0)), [])
     effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Done.")])], 1000.0)
     stop_posts = _messages(effects)
-    _eq([(m.post.parts, m.post.silent) for m in stop_posts], [(("Done.",), False), (("D",), True)])
-    _eq([m.post.priority for m in stop_posts], [model.Priority.REPLY, model.Priority.PROGRESS])
+    _eq([(m.post.parts, m.post.silent) for m in stop_posts], [(("D",), True), (("Done.",), False)])
+    _eq([m.post.priority for m in stop_posts], [model.Priority.PROGRESS, model.Priority.REPLY])
     core.handle(_accepted(effects) + [_accept(merged[0])], 1000.0)
     _eq(_messages(core.handle([model.TranscriptSeen(((sid, (" Done.\n",)),))], 1000.0)), [])
     _eq(core.progress, {})
@@ -1534,7 +1534,7 @@ def _check_core_progress_reply(tmp: Path) -> None:
     ], 1000.0)
     posts = _messages(effects)
     _eq([(m.post.parts, m.post.silent) for m in posts],
-        [(("Dropped",), False), (tuple(tghtml.parts("Kept\n\nAlso")), True)])
+        [(tuple(tghtml.parts("Kept\n\nAlso")), True), (("Dropped",), False)])
     _eq([op for op in effects.ops if isinstance(op, model.DeleteMessage)], [])
 
     pending = core_module.Core.start(store.Saved(), home="/home/jun")
@@ -1987,6 +1987,23 @@ def _check_outbox_topic_order() -> None:
     box.record_call(0.0, None)
     _eq(box.next_due(5.0)[0], None)
     _eq(_drain(box, 30.0), [echo, ask])
+
+    progress = model.PostMessage(sid, 42, 1, model.MessagePost(("p",), True, True, model.Priority.PROGRESS))
+    other_reply = model.PostMessage(model.SessionId("77777777-aaaa-bbbb"), 43, 2,
+                                    model.MessagePost(("o",), False, True, model.Priority.REPLY))
+    reply = model.PostMessage(sid, 42, 3, model.MessagePost(("r",), False, True, model.Priority.REPLY))
+    box = telegram.Outbox()
+    for op in (progress, other_reply, reply):
+        box.put(op, 0.0)
+    _eq(_drain(box, 0.0), [other_reply, progress, reply])
+
+    # With room for one more call, the answer takes it ahead of its topic's queued block.
+    box = telegram.Outbox()
+    for _ in range(box.budget - telegram.ASK_RESERVE - 1):
+        box.record_call(0.0, None)
+    box.put(progress, 0.0)
+    box.put(reply, 0.0)
+    _eq(_drain(box, 1.1), [reply, progress])
 
 
 def _check_answer_backoff_holds_nothing() -> None:
@@ -4111,10 +4128,10 @@ def main(argv: list[str]) -> int:
             ("a transcript tail posts a block once a tool call follows it, never history, a final answer, a "
              "subagent's text, or a block twice across a restart, a partial line, a replaced file, or a truncate",
              lambda: _check_transcript_tails(tmp)),
-            ("in-between text goes one post at a time, blocks that queue merge, a reply is queued ahead of "
-             "unsent progress and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
+            ("in-between text goes one post at a time, blocks that queue merge, unsent progress is queued ahead "
+             "of the reply and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
             ("a reply deletes a posted progress message with the same text, drops an unsent one from the backlog, "
-             "and posts the other unsent blocks after it merged", lambda: _check_core_progress_reply(tmp)),
+             "and posts the other unsent blocks merged ahead of it", lambda: _check_core_progress_reply(tmp)),
             ("the reply text and progress state are cleared when the session ends", lambda: _check_core_reply_cleared(tmp)),
             ("the main loop queues the spool batch ahead of the transcript blocks read after it",
              lambda: _check_queue_inputs_order(tmp)),

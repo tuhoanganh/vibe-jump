@@ -1,0 +1,68 @@
+{
+  "case" : "turn-progress-before-answer",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7401,
+        "text" : "check the config"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "check the config",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Done.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Checking the config."
+          ],
+          "silent" : true
+        },
+        {
+          "html" : true,
+          "parts" : [
+            "Done."
+          ],
+          "reply_to" : 7401,
+          "silent" : false
+        }
+      ],
+      "transcript" : "{\"message\":{\"content\":\"check the config\",\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Checking the config.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Done.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    }
+  ]
+}
