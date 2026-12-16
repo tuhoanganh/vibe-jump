@@ -183,10 +183,12 @@ enum TopicOp: Equatable, Sendable {
 
     var postThread: Int? {
         switch self {
-        case .postMessage(_, let threadId, _), .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _):
+        case .postOpening(_, let threadId, _, _), .postStatus(_, let threadId, _), .postMessage(_, let threadId, _),
+             .postList(_, let threadId, _, _), .notice(_, let threadId, _, _, _):
             threadId
-        case .create, .rename, .close, .reopen, .postOpening, .editOpening, .postStatus, .editStatus, .pinStatus,
-             .probeTopic, .deleteMessage, .editList, .ask: nil
+        case .ask(let op): op.threadId
+        case .create, .rename, .close, .reopen, .editOpening, .editStatus, .pinStatus, .probeTopic, .deleteMessage,
+             .editList: nil
         }
     }
 

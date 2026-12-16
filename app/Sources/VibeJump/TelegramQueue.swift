@@ -110,6 +110,11 @@ struct TelegramOutbox {
         var heldTiers: Set<TelegramPriority> = []
         for entry in pending.values.sorted(by: { ($0.op.priority, $0.seq) < ($1.op.priority, $1.seq) }) {
             if entry.op.paced, heldTiers.contains(entry.op.priority) { continue }
+            // A post that is not its topic's turn yet holds nothing, so its backoff never delays another topic.
+            if let thread = entry.op.thread {
+                let ahead = pending.values.filter { $0.op.thread == thread && $0.seq < entry.seq }
+                if !ahead.isEmpty && !overtakesProgress(entry, ahead) { continue }
+            }
             if entry.notBefore > now {
                 blockedUntil = earlier(blockedUntil, entry.notBefore)
                 // A callback answer orders nothing, so its backoff holds nothing.
@@ -119,10 +124,6 @@ struct TelegramOutbox {
             if entry.op.paced, let gapEnds, gapEnds > now {
                 blockedUntil = earlier(blockedUntil, gapEnds)
                 continue
-            }
-            if let thread = entry.op.thread {
-                let ahead = pending.values.filter { $0.op.thread == thread && $0.seq < entry.seq }
-                if !ahead.isEmpty && !overtakesProgress(entry, ahead) { continue }
             }
             if let topic = entry.op.statusTopic, let last = statusSent[topic],
                last.addingTimeInterval(Self.statusFloor) > now {
@@ -145,12 +146,14 @@ struct TelegramOutbox {
         return .idle
     }
 
-    /// In-between text yields its place in the topic only when the window lacks room for it and the later message,
-    /// so an answer never waits on the budget behind it. The VM bridge's `Outbox.next_due` is the same rule.
+    /// In-between text yields its place in the topic to an ask, which blocks the owner, and to any other message
+    /// only when the window lacks room for the text's unsent calls and the message's, so an answer never waits on
+    /// the budget behind it. The VM bridge's `Outbox._overtakes_progress` is the same rule.
     private func overtakesProgress(_ entry: Pending, _ ahead: [Pending]) -> Bool {
         guard entry.op.priority != .progress, ahead.allSatisfy({ $0.op.priority == .progress }) else { return false }
-        let cap = entry.op.priority == .ask ? Self.budget : Self.budget - Self.askReserve
-        return sent.count + ahead.reduce(0) { $0 + $1.op.calls.count } + entry.op.calls.count > cap
+        if entry.op.priority == .ask { return true }
+        let unsent = ahead.reduce(0) { $0 + $1.op.calls.count - $1.from } + entry.op.calls.count - entry.from
+        return sent.count + unsent > Self.budget - Self.askReserve
     }
 
     /// An op of a higher tier is due, so a multi-call op in flight yields to it between two calls.
