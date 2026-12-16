@@ -591,6 +591,10 @@ final class TelegramBridge {
     private var turnNotices: [SessionKey: TurnNotice] = [:]
     private var echoes = PromptEchoes()
     private var turnPrompts: [SessionKey: Int] = [:]
+    private var transcripts = TranscriptTails()
+    private var progress: [SessionKey: ProgressLane] = [:]
+    /// The turn's posted answer, so a block a later tool call confirms is not posted a second time.
+    private var lastReplies: [SessionKey: String] = [:]
     private var asks: TelegramAsks
     /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves or the
     /// move wait passes, so a prompt that arrives before the delivered one's hook still waits its turn.
@@ -604,6 +608,14 @@ final class TelegramBridge {
     private struct TurnNotice {
         var replied = false
         var idlePosted = false
+    }
+
+    /// A session's in-between text on its way out. One post is out at a time: `held` is its last sequence
+    /// until the queue answers it, and blocks that arrive meanwhile wait in `backlog` to go as one merged post,
+    /// so a slow window costs one message per session, not one per block.
+    private struct ProgressLane {
+        var backlog: [String] = []
+        var held: Int? = nil
     }
 
     private struct ListState {
@@ -652,6 +664,7 @@ final class TelegramBridge {
     }
 
     func handle(_ change: SessionChange) {
+        followTranscripts()
         switch change {
         case .dropped(let keys):
             ended.formUnion(keys)
@@ -671,7 +684,53 @@ final class TelegramBridge {
         }
         dropEndedTurns()
         refreshPrompts()
+        followTranscripts()
         reconcile()
+    }
+
+    /// Reads every live session's transcript for the blocks a tool call confirmed since the last read.
+    func tickTranscripts() {
+        if followTranscripts() { reconcile() }
+    }
+
+    @discardableResult
+    private func followTranscripts() -> Bool {
+        guard running, isEnabled() else { return false }
+        var paths: [SessionKey: String] = [:]
+        for (key, live) in store.live.records
+        where key.host == SessionKey.local && !live.phase.isEnded && !live.transcriptPath.isEmpty {
+            paths[key] = live.transcriptPath
+        }
+        let seen = transcripts.read(paths)
+        for (key, texts) in seen {
+            for text in texts where text.trimmingCharacters(in: .whitespacesAndNewlines) != lastReplies[key] {
+                progress[key, default: ProgressLane()].backlog.append(text)
+                releaseProgress(key)
+            }
+        }
+        return !seen.isEmpty
+    }
+
+    private func releaseProgress(_ key: SessionKey) {
+        guard let lane = progress[key], lane.held == nil else { return }
+        if lane.backlog.isEmpty { progress[key] = nil } else { flushProgress(key) }
+    }
+
+    /// Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows the
+    /// turn's text and waits behind at most two messages of it.
+    private func flushProgress(_ key: SessionKey) {
+        guard var lane = progress[key], !lane.backlog.isEmpty else { return }
+        log("tg progress \(sid8(key)) blocks=\(lane.backlog.count)")
+        let parts = TelegramHTML.parts(lane.backlog.joined(separator: "\n\n"))
+        var posts: [MessagePost] = []
+        for start in stride(from: 0, to: parts.count, by: Self.partsPerOp) {
+            posts.append(MessagePost(parts: Array(parts[start..<min(start + Self.partsPerOp, parts.count)]),
+                                     silent: true, html: true, priority: .reply, sequence: nextSequence()))
+        }
+        lane.backlog = []
+        lane.held = posts.last?.sequence
+        progress[key] = lane
+        hold(posts, for: key)
     }
 
     /// Not starting: an auto-compact mid-turn sends SessionStart(source=compact), and the turn's answer still follows.
@@ -859,9 +918,13 @@ final class TelegramBridge {
         if case .ask(let ask) = op { return finishAsk(ask, result) }
         if case .postList = op { return finishList(op, result) }
         if case .editList = op { return finishList(op, result) }
-        if case .postMessage(let key, _, _) = op {
+        if case .postMessage(let key, _, let post) = op {
             let left = (sending[key] ?? 1) - 1
             sending[key] = left > 0 ? left : nil
+            if result != .threadGone, progress[key]?.held == post.sequence {
+                progress[key]?.held = nil
+                releaseProgress(key)
+            }
         }
         if case .probeTopic = op {
             probeFinished(op, result)
@@ -1007,6 +1070,8 @@ final class TelegramBridge {
         var posts: [MessagePost] = []
         switch hook {
         case .reply(_, let text):
+            flushProgress(key)
+            lastReplies[key] = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let parts = TelegramHTML.parts(text)
             turnNotices[key, default: TurnNotice()].replied = true
             let replyTo = turnPrompts.removeValue(forKey: key)
@@ -1016,6 +1081,7 @@ final class TelegramBridge {
                                          sequence: nextSequence(), replyTo: start == 0 ? replyTo : nil))
             }
         case .prompt(_, let text, let raw):
+            lastReplies[key] = nil
             resetList(key)
             turnNotices[key] = TurnNotice()
             turnPrompts[key] = echoes.take(raw, for: key, at: clock())
@@ -1031,6 +1097,7 @@ final class TelegramBridge {
                                          sequence: nextSequence()))
             }
         case .systemTurn:
+            lastReplies[key] = nil
             turnPrompts[key] = nil
         case .notification(_, let type):
             let line: String?
@@ -1056,6 +1123,7 @@ final class TelegramBridge {
                                      priority: .notice, sequence: nextSequence())]
             }
         case .failure(_, let kind):
+            flushProgress(key)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
                                  sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
         case .compacting(_, let started):
@@ -1161,6 +1229,9 @@ final class TelegramBridge {
         guard !posts.isEmpty else { return }
         var held = (pending[key] ?? []) + posts
         held.sort { $0.sequence < $1.sequence }
+        if let lane = progress[key]?.held, held.dropLast(Self.pendingCap).contains(where: { $0.sequence == lane }) {
+            progress[key]?.held = nil
+        }
         pending[key] = Array(held.suffix(Self.pendingCap))
     }
 
@@ -1486,8 +1557,12 @@ final class TelegramRuntime {
             MainActor.assumeIsolated { self?.bridge?.tick() }
         }
         // A held prompt retries PromptQueue.retry after its hold; with no prompt waiting this is a dictionary read.
+        // The same tick reads each live transcript's new lines, one stat per session when nothing was written.
         promptTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.bridge?.tickPrompts() }
+            MainActor.assumeIsolated {
+                self?.bridge?.tickPrompts()
+                self?.bridge?.tickTranscripts()
+            }
         }
         // objectWillChange fires before the new value is stored, so read readiness on the next turn.
         settingsSink = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in

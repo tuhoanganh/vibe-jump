@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Sequence
 
 import asks
@@ -33,7 +33,7 @@ from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused
                    Press, Priority, ProbeDone, ProbeTopic, PromptDone, PromptJob, QuestionJob, RecordKind, Refused,
                    ReopenTopic,
                    RenameTopic, SendNote, SessionId, SpoolBatch, StatusMeta, Text, ThreadGone, TitleFacts, TopicOp,
-                   TopicRecord, TopicView, Update)
+                   TopicRecord, TopicView, TranscriptSeen, Update)
 
 SPOOL_TICK_S = 0.25
 # The most subagent lists one session keeps live. Each costs at most one edit per refresh tick, so a
@@ -76,6 +76,15 @@ class Session:
     archived: bool = False
     pane_gone: bool = False
     meta: StatusMeta | None = None
+
+
+@dataclass
+class ProgressLane:
+    """A session's in-between text on its way out. One post is out at a time: held is its last message id
+    while it waits in messages, and blocks that arrive meanwhile wait in backlog to go as one merged post,
+    so a slow window costs one message per session, not one per block. Never persisted."""
+    backlog: list[str] = field(default_factory=list)
+    held: int | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +153,9 @@ class Core:
         self.next_message = saved.next_message
         self.echoes = conversation.Echoes()
         self.turn_prompts: dict[SessionId, int] = {}
+        self.progress: dict[SessionId, ProgressLane] = {}
+        # The turn's posted answer, so a block a later tool call confirms is not posted a second time.
+        self.last_replies: dict[SessionId, str] = {}
         self.turn_notices: dict[SessionId, TurnNotice] = {}
         self.last_stats = Stats()
         self.dropped = 0
@@ -248,6 +260,10 @@ class Core:
                 probes.append(msg)
             elif isinstance(msg, PromptDone):
                 self._on_prompt_done(msg, now)
+            elif isinstance(msg, TranscriptSeen):
+                self._on_transcript(msg)
+        for session_id in sorted(self.progress):
+            self._release_progress(session_id)
         # The main loop reads the spool after it takes a probe from the inbox, so a dialog the probe saw has
         # had its PermissionRequest applied above. Without a read to the end, a probe binds no screen.
         for probe in probes:
@@ -395,6 +411,7 @@ class Core:
             return
         kind = event.kind
         if kind is EventKind.USER_PROMPT_SUBMIT:
+            self.last_replies.pop(session_id, None)
             posts = conversation.posts_for(event)
             if not posts:
                 self.turn_prompts.pop(session_id, None)
@@ -433,6 +450,9 @@ class Core:
             if self.asks.waiting(session_id):
                 return
         if posts and kind in (EventKind.STOP, EventKind.STOP_FAILURE):
+            self._flush_progress(session_id)
+            if kind is EventKind.STOP:
+                self.last_replies[session_id] = (event.message or "").strip()
             posts = (replace(posts[0], reply_to=self.turn_prompts.pop(session_id, None)),) + posts[1:]
         for post in posts:
             self._hold(session_id, post)
@@ -504,10 +524,48 @@ class Core:
             self.turn_notices[session_id] = notice
         return notice
 
-    def _hold(self, session_id: SessionId, post: MessagePost) -> None:
+    def _hold(self, session_id: SessionId, post: MessagePost) -> int:
         message_id = self.next_message
         self.next_message += 1
         self.messages[message_id] = HeldMessage(session_id, post)
+        return message_id
+
+    def transcripts(self) -> dict[SessionId, str]:
+        """The shell's transcript tail list: every live session that names a transcript."""
+        return {session_id: session.live.transcript_path for session_id, session in self.sessions.items()
+                if session.live.transcript_path and not isinstance(session.live.phase, Ended)}
+
+    def _on_transcript(self, seen: TranscriptSeen) -> None:
+        for session_id, texts in seen.entries:
+            if session_id not in self.sessions:
+                continue
+            lane = self.progress.setdefault(session_id, ProgressLane())
+            for text in texts:
+                if text.strip() == self.last_replies.get(session_id):
+                    continue
+                lane.backlog.append(text)
+                self._release_progress(session_id)
+
+    def _release_progress(self, session_id: SessionId) -> None:
+        lane = self.progress[session_id]
+        if lane.held is not None and lane.held in self.messages:
+            return
+        lane.held = None
+        if lane.backlog:
+            self._flush_progress(session_id)
+        else:
+            del self.progress[session_id]
+
+    def _flush_progress(self, session_id: SessionId) -> None:
+        """Holds the waiting blocks as one post now. A reply calls it whatever is out, so the answer follows
+        the turn's text and waits behind at most two messages of it."""
+        lane = self.progress.get(session_id)
+        if lane is None or not lane.backlog:
+            return
+        self._log("tg progress", sid=_sid8(session_id), blocks=len(lane.backlog))
+        for post in conversation.progress_posts(lane.backlog):
+            lane.held = self._hold(session_id, post)
+        lane.backlog = []
 
     def _subagents(self, event) -> None:
         """A turn's subagent list, held to the Mac's SubagentList. A user prompt opens a fresh list and

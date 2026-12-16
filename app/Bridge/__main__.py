@@ -28,7 +28,8 @@ import subagents
 import telegram
 import tmux
 import topics
-from model import AgentTicks, Cursor, MetaSeen, PaneId, PanesSeen, Update
+import transcript
+from model import AgentTicks, Cursor, MetaSeen, PaneId, PanesSeen, TranscriptSeen, Update
 from spool import SpoolReader
 
 USAGE = "usage: vj-bridge.pyz run|ensure|service install|uninstall|restart|selftest [golden-dir]"
@@ -183,6 +184,8 @@ def run() -> int:
     signal.signal(signal.SIGTERM, lambda signum, frame: stopping.set())
     signal.signal(signal.SIGINT, lambda signum, frame: stopping.set())
 
+    tails = transcript.Tails()
+    tails.watch(core.transcripts())
     tick = _tick_seconds()
     next_tick = 0.0
     started = time.monotonic()
@@ -221,9 +224,16 @@ def run() -> int:
                     break
         updates_seen += sum(1 for msg in pending if isinstance(msg, Update))
         batch = reader.read(core.cursor)
+        # Read after the spool, so a Stop in this batch finds every tool call before it, and only once the spool
+        # is caught up, so a replay's older replies are not overtaken by newer text.
+        if batch.at_eof:
+            seen = tails.read(core.transcripts())
+            if seen:
+                pending.append(TranscriptSeen(seen))
         pending.append(batch)
 
         effects = core.handle(pending, time.time())
+        tails.watch(core.transcripts())
         if effects.commit:
             saved = core.snapshot()
             _save_or_exit(state_path, saved, log)

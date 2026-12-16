@@ -50,6 +50,9 @@ extension SelfTest {
         checkSubagentListsAcrossTurns()
         checkSubagentFormatting()
         checkTelegramAvatar()
+        checkTranscriptTails()
+        checkProgressLane()
+        checkLinkPreviewsOff()
 
         let appLog = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
         check("conversation: phase changes reach the app log", !appLog.isEmpty)
@@ -230,6 +233,159 @@ extension SelfTest {
         feed(.stop(lastAssistantMessage: "from inside"), agent: AgentOrigin(id: "a1", type: "Explore"),
              session: restartSession)
         check("plumbing: a subagent's Stop posts nothing", hooks.isEmpty, "\(hooks)")
+    }
+
+    private static func transcriptLine(_ object: [String: Any]) -> Data {
+        ((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()) + Data("\n".utf8)
+    }
+
+    private static func saidLine(_ text: String, sidechain: Bool = false) -> Data {
+        transcriptLine(["type": "assistant", "isSidechain": sidechain,
+                        "message": ["content": [["type": "text", "text": text]]]])
+    }
+
+    private static func toolLine(sidechain: Bool = false) -> Data {
+        transcriptLine(["type": "assistant", "isSidechain": sidechain,
+                        "message": ["content": [["type": "tool_use", "id": "c", "name": "Read", "input": [String: Any]()]]]])
+    }
+
+    private static func append(_ data: Data, to path: String) {
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: Data()) }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        handle.seekToEndOfFile()
+        handle.write(data)
+        try? handle.close()
+    }
+
+    /// Mirrors the VM's _check_transcript_tails, so both readers agree on restarts, partial lines, and rotation.
+    private static func checkTranscriptTails() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-tails-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("tail.jsonl").path
+        let key = SessionKey(host: SessionKey.local, sessionId: "s")
+        func texts(_ seen: [(SessionKey, [String])]) -> [String] { seen.flatMap { $0.1 } }
+        append(saidLine("history") + toolLine(), to: path)
+        var tails = TranscriptTails()
+        let paths = [key: path]
+        check("tails: history is not posted", texts(tails.read(paths)).isEmpty && texts(tails.read(paths)).isEmpty)
+        append(saidLine("one") + toolLine(), to: path)
+        check("tails: a block a tool call follows is confirmed", texts(tails.read(paths)) == ["one"])
+        let line = toolLine()
+        append(saidLine("two") + line.prefix(10), to: path)
+        let partial = texts(tails.read(paths))
+        append(line.dropFirst(10), to: path)
+        check("tails: a partial line waits for its end", partial.isEmpty && texts(tails.read(paths)) == ["two"])
+        append(saidLine("final") + transcriptLine(["type": "user", "message": ["content": "next prompt"]]) + toolLine()
+               + saidLine("inside", sidechain: true) + toolLine(sidechain: true), to: path)
+        check("tails: a final answer and a subagent's text are never confirmed", texts(tails.read(paths)).isEmpty)
+
+        var restarted = TranscriptTails()
+        _ = restarted.read(paths)
+        append(toolLine(), to: path)
+        let afterRestart = texts(restarted.read(paths))
+        append(saidLine("after restart") + toolLine(), to: path)
+        check("tails: a restart starts at the end, so nothing is posted twice",
+              afterRestart.isEmpty && texts(restarted.read(paths)) == ["after restart"])
+
+        append(saidLine("pending"), to: path)
+        _ = restarted.read(paths)
+        let replaced = dir.appendingPathComponent("replaced.jsonl").path
+        append(saidLine("rewritten") + toolLine(), to: replaced)
+        _ = try? FileManager.default.replaceItemAt(URL(fileURLWithPath: path), withItemAt: URL(fileURLWithPath: replaced))
+        append(toolLine(), to: path)
+        let rotated = texts(restarted.read(paths))
+        append(saidLine("new file") + toolLine(), to: path)
+        check("tails: a replaced file starts at its end", rotated.isEmpty && texts(restarted.read(paths)) == ["new file"])
+        FileManager.default.createFile(atPath: path, contents: Data())
+        let truncated = texts(restarted.read(paths))
+        append(saidLine("after truncate") + toolLine(), to: path)
+        check("tails: a truncated file starts again", truncated.isEmpty && texts(restarted.read(paths)) == ["after truncate"])
+
+        let later = dir.appendingPathComponent("later.jsonl").path
+        let moved = [key: later]
+        let before = texts(restarted.read(moved))
+        append(saidLine("from the first byte") + toolLine(), to: later)
+        check("tails: a file that did not exist yet is new from its first byte",
+              before.isEmpty && texts(restarted.read(moved)) == ["from the first byte"])
+        _ = restarted.read([:])
+        append(saidLine("unwatched") + toolLine(), to: later)
+        check("tails: a session that leaves the list starts over at the end", texts(restarted.read(moved)).isEmpty)
+    }
+
+    /// One progress post is out at a time; blocks that queue behind an unanswered one merge, and a reply
+    /// flushes them ahead of itself.
+    private static func checkProgressLane() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("vj-selftest-progress-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("t.jsonl").path
+        FileManager.default.createFile(atPath: path, contents: Data())
+        let store = SessionStore(engine: Engine(path: "/nonexistent"))
+        let recorder = ConversationTransport()
+        let log = ConversationLog()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let bridge = TelegramBridge(store: store, supportDir: dir.appendingPathComponent("support"), isEnabled: { true },
+                                    transport: recorder, clock: { now }, log: { log.append($0) })
+        bridge.start()
+        let sid = "5e0c1a2b-0000-4000-8000-000000000027"
+        let key = SessionKey(host: SessionKey.local, sessionId: sid)
+        func hook(_ kind: HookEventKind) {
+            let event = HookEvent(sessionId: sid, cwd: "/tmp/progress", transcriptPath: path, permissionMode: nil, kind: kind)
+            store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
+        }
+        hook(.sessionStart(source: "startup"))
+        bridge.handle(.live)
+        for reply in [TelegramReply(threadId: 55), TelegramReply(messageId: 98), TelegramReply(messageId: 99), TelegramReply()] {
+            for op in recorder.take() { bridge.finish(op, .ok(reply)) }
+        }
+        _ = recorder.take()
+        func posts(_ ops: [TopicOp]) -> [MessagePost] {
+            ops.compactMap { if case .postMessage(_, _, let post) = $0 { return post } else { return nil } }
+        }
+        append(saidLine("**A**") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        let first = recorder.take()
+        check("progress: a confirmed block posts silently, rendered, replying to nothing",
+              posts(first).map { [$0.parts, [String($0.silent)], [String(describing: $0.replyTo)]] }
+                == [[["<b>A</b>"], ["true"], ["nil"]]], "\(posts(first))")
+        append(saidLine("B") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        append(saidLine("C") + toolLine(), to: path)
+        bridge.tickTranscripts()
+        check("progress: blocks wait while the last post is unanswered", posts(recorder.take()).isEmpty)
+        for op in first { bridge.finish(op, .ok(TelegramReply(messageId: 120))) }
+        let merged = recorder.take()
+        check("progress: blocks that queued go as one merged post",
+              posts(merged).map(\.parts) == [TelegramHTML.parts("B\n\nC")], "\(posts(merged))")
+        append(saidLine("D") + toolLine() + saidLine("Done."), to: path)
+        bridge.tickTranscripts()
+        hook(.stop(lastAssistantMessage: "Done."))
+        bridge.handle(.telegram(.reply(key, text: "Done.")))
+        let ending = posts(recorder.take())
+        check("progress: a reply flushes the waiting block ahead of itself and waits behind no more",
+              ending.map { [$0.parts.joined(), String($0.silent)] } == [["D", "true"], ["Done.", "false"]], "\(ending)")
+        check("progress: the log counts blocks and never carries their text",
+              log.all.contains("tg progress 5e0c1a2b blocks=1") && log.all.contains("tg progress 5e0c1a2b blocks=2")
+                && !log.all.joined().contains("Done.") && !log.all.joined().contains("<b>A</b>"), "\(log.all)")
+    }
+
+    private static func checkLinkPreviewsOff() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "s")
+        let post = MessagePost(parts: ["a"], silent: true, html: true, priority: .reply, sequence: 1)
+        let ops: [TopicOp] = [.postMessage(key, threadId: 5, post: post), .editStatus(key, threadId: 5, messageId: 9, text: "s"),
+                              .postStatus(key, threadId: 5, text: "s"), .pinStatus(key, messageId: 9),
+                              .notice(key, threadId: 5, replyTo: 3, reply: .queued, id: 1)]
+        let seen = ops.flatMap { $0.calls(chatId: -100) }.map { call -> String in
+            let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any]
+            let off = (fields?["link_preview_options"] as? [String: Any])?["is_disabled"] as? Bool
+            return "\(call.method) \(off.map(String.init) ?? "-")"
+        }
+        check("every sendMessage and editMessageText turns link previews off",
+              seen == ["sendMessage true", "editMessageText true", "sendMessage true", "pinChatMessage -", "sendMessage true"],
+              "\(seen)")
     }
 
     private static func checkTelegramBridgeMessages() {
@@ -988,6 +1144,31 @@ extension SelfTest {
             ["telegram_prompt": ["message_id": messageId, "text": text]]
         }
         let longAnswer = "16. " + String(repeating: "Eight and eight make sixteen. ", count: 150)
+        func entry(_ object: [String: Any]) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+            return String(decoding: data, as: UTF8.self) + "\n"
+        }
+        func said(_ text: String, sidechain: Bool = false) -> String {
+            entry(["type": "assistant", "isSidechain": sidechain,
+                   "message": ["role": "assistant", "content": [["type": "text", "text": text]]]])
+        }
+        func tool(_ name: String, sidechain: Bool = false) -> String {
+            entry(["type": "assistant", "isSidechain": sidechain,
+                   "message": ["role": "assistant", "content": [["type": "tool_use", "id": "call-\(name)", "name": name,
+                                                                 "input": [String: Any]()]]]])
+        }
+        let toolResult = entry(["type": "user", "message": ["role": "user", "content": [
+            ["type": "tool_result", "tool_use_id": "call", "content": "ok"]]]])
+        func typed(_ text: String) -> String {
+            entry(["type": "user", "message": ["role": "user", "content": text]])
+        }
+        func transcript(_ raw: String, then hook: [String: Any]? = nil) -> [String: Any] {
+            var step: [String: Any] = ["transcript": raw]
+            if let hook { step["body"] = hook }
+            return step
+        }
+        let edit = tool("Edit")
+        let editCut = edit.index(edit.startIndex, offsetBy: edit.count / 2)
         let cases: [(name: String, replies: [String], steps: [[String: Any]])] = [
             ("turn-background-agent", ["Started the <b>review</b>.", "Still reviewing."], [
                 start,
@@ -1051,6 +1232,27 @@ extension SelfTest {
                 body("UserPromptSubmit", ["prompt": "what is 9+9"]),
                 body("StopFailure", ["error": "rate_limit"]),
             ]),
+            ("turn-progress", ["Fixed it.", "Docs updated."], [
+                start,
+                telegram(7201, "fix the bug"),
+                body("UserPromptSubmit", ["prompt": "fix the bug"]),
+                transcript(typed("fix the bug") + said("Looking at the **log** first.")),
+                transcript(tool("Read")),
+                body("PreToolUse", ["tool_name": "Read", "tool_input": readInput, "tool_use_id": "call-read"]),
+                transcript(toolResult + said("Found it in `parse`.") + String(edit[..<editCut])),
+                transcript(String(edit[editCut...])),
+                transcript(toolResult + said("From a subagent.", sidechain: true) + tool("Grep", sidechain: true)
+                           + said("One.") + tool("Read") + said("Two.") + tool("Read") + said("Three.") + tool("Read")),
+                transcript(toolResult + said("Running the tests.") + tool("Bash") + said("All green.") + tool("Bash")
+                           + said("Fixed it."),
+                           then: body("Stop", ["last_assistant_message": "Fixed it.", "background_tasks": []])),
+                idle,
+                body("UserPromptSubmit", ["prompt": "and the docs?"]),
+                transcript(typed("and the docs?") + tool("Read")),
+                transcript(said("Docs updated."), then: body("Stop", ["last_assistant_message": "Docs updated.",
+                                                                       "background_tasks": []])),
+                transcript(tool("Bash")),
+            ]),
             ("turn-subagent-stop", ["The agent finished."], [
                 start,
                 body("UserPromptSubmit", ["prompt": "run one agent"]),
@@ -1072,6 +1274,18 @@ extension SelfTest {
                 .flatMap { $0["parts"] as? [String] ?? [] }
             check("conversation turns \(name): each main-thread turn posts its reply once, and nothing else sounds",
                   sounding == replies, "\(sounding)")
+            if name == "turn-progress" {
+                let progress = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == true && $0["reply_to"] == nil }
+                    .flatMap { $0["parts"] as? [String] ?? [] }
+                let expected = ["Looking at the <b>log</b> first.", "Found it in <code>parse</code>.", "One."]
+                    + TelegramHTML.parts("Two.\n\nThree.") + ["Running the tests.", "All green.",
+                                                               "<b>Your prompt</b>\n<blockquote expandable>and the docs?</blockquote>"]
+                check("conversation turns: each in-between block posts once and silently, blocks that queue merge, "
+                      + "and neither a final answer nor a subagent's text is posted as one", progress == expected, "\(progress)")
+                let threaded = posts.flatMap { $0 }.compactMap { $0["reply_to"] as? Int }
+                check("conversation turns: only the final answer replies to the Telegram prompt", threaded == [7201],
+                      "\(threaded)")
+            }
             if name == "turn-telegram-prompts" {
                 let threaded = posts.flatMap { $0 }.filter { $0["silent"] as? Bool == false }.map { $0["reply_to"] as? Int }
                 check("conversation turns: each Telegram prompt's answer or error replies to it, through an auto-compact, "
@@ -1082,6 +1296,11 @@ extension SelfTest {
                 "case": name,
                 "steps": zip(steps, posts).map { step, posts -> [String: Any] in
                     if let prompt = step["telegram_prompt"] { return ["telegram_prompt": prompt, "posts": posts] }
+                    if let raw = step["transcript"] {
+                        var out: [String: Any] = ["transcript": raw, "posts": posts]
+                        if let hook = step["body"] { out["body"] = hook }
+                        return out
+                    }
                     return ["body": step, "posts": posts]
                 },
             ]
@@ -1097,10 +1316,15 @@ extension SelfTest {
     }
 
     /// Each step's messages, after every op the bridge sends is answered. Nil when a step does not decode.
+    /// A transcript step appends its raw text to the file every `/t` transcript path stands for, then runs its
+    /// hook, or the transcript tick when it has none.
     private static func conversationTurnPosts(_ steps: [[String: Any]]) -> [[[String: Any]]]? {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("vj-selftest-turns-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let transcriptPath = dir.appendingPathComponent("t.jsonl").path
+        FileManager.default.createFile(atPath: transcriptPath, contents: Data())
         let store = SessionStore(engine: Engine(path: "/nonexistent"))
         let recorder = ConversationTransport()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1114,16 +1338,26 @@ extension SelfTest {
         var nextMessage = 100
         var result: [[[String: Any]]] = []
         for step in steps {
+            if let raw = step["transcript"] as? String {
+                guard let handle = FileHandle(forWritingAtPath: transcriptPath) else { return nil }
+                handle.seekToEndOfFile()
+                handle.write(Data(raw.utf8))
+                try? handle.close()
+            }
+            let hook = step["transcript"] == nil ? step : step["body"] as? [String: Any]
             if let prompt = step["telegram_prompt"] as? [String: Any] {
                 guard let messageId = prompt["message_id"] as? Int, let text = prompt["text"] as? String else { return nil }
                 bridge.prompt(thread: 55, messageId: messageId, text: text)
-            } else {
-                guard let data = try? JSONSerialization.data(withJSONObject: step),
+            } else if var hook {
+                if hook["transcript_path"] as? String == "/t" { hook["transcript_path"] = transcriptPath }
+                guard let data = try? JSONSerialization.data(withJSONObject: hook),
                       let event = try? HookEvent.decode(from: data) else { return nil }
                 store.apply(HookRequest(source: HookSource(iterm: "test"), event: event, receivedAt: now))
                 let pending = changes
                 changes = []
                 pending.forEach(bridge.handle)
+            } else {
+                bridge.tickTranscripts()
             }
             var posts: [[String: Any]] = []
             for _ in 0..<10 {

@@ -1,4 +1,4 @@
-"""What a hook event posts into its topic: a reply, a prompt echo, or a one-liner.
+"""What a hook event posts into its topic: a reply, a prompt echo, a one-liner, or the turn's in-between text.
 
 Mirrors the Mac's TelegramBridge.receive, PromptEchoes, and MessagePost. The reply gate and the
 echo skip are state decisions, so core applies them; everything here is a pure transform over one
@@ -48,6 +48,12 @@ def posts_for(event: model.HookEvent) -> tuple[MessagePost, ...]:
         return _chunked(tghtml.parts(text), False, True, Priority.REPLY)
     line = notice_line(event)
     return () if line is None else (line,)
+
+
+def progress_posts(texts) -> tuple[MessagePost, ...]:
+    """The in-between blocks one post carries: silent, rendered like a reply, never a reply to the prompt.
+    Blocks that queued together are joined into one message."""
+    return _chunked(tghtml.parts("\n\n".join(texts)), True, True, Priority.REPLY)
 
 
 def _chunked(parts: list[str], silent: bool, html: bool, priority: Priority) -> tuple[MessagePost, ...]:

@@ -782,6 +782,13 @@ class MetaSeen:
 
 
 @dataclass(frozen=True)
+class TranscriptSeen:
+    """The shell's transcript tail read: ((session_id, texts), ...), each text a main-thread block a tool call
+    followed. Core posts them; it never opens a transcript itself."""
+    entries: tuple = ()
+
+
+@dataclass(frozen=True)
 class AgentTicks:
     """The shell's transcript read for each running subagent: (session_id, agent_id, tokens,
     elapsed_ms). Core applies the numbers to the rows; it never opens a transcript itself."""

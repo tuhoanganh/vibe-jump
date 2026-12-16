@@ -51,6 +51,7 @@ import telegram
 import tghtml
 import tmux
 import topics
+import transcript
 from model import Allowlist, Command, CommandName, Config, Drop, DropReason, Pin, Pinned, Press, Text, Update
 
 TOKEN = "123456789:" + "a" * 32
@@ -1361,6 +1362,111 @@ def _names(log) -> list[str]:
     return [name for name, _ in log.events]
 
 
+def _said(text: str, sidechain: bool = False) -> bytes:
+    return (json.dumps({"type": "assistant", "isSidechain": sidechain,
+                        "message": {"content": [{"type": "text", "text": text}]}}) + "\n").encode()
+
+
+def _tool_use(sidechain: bool = False) -> bytes:
+    return (json.dumps({"type": "assistant", "isSidechain": sidechain,
+                        "message": {"content": [{"type": "tool_use", "id": "c", "name": "Read", "input": {}}]}})
+            + "\n").encode()
+
+
+def _user_line(text: str) -> bytes:
+    return (json.dumps({"type": "user", "message": {"content": text}}) + "\n").encode()
+
+
+def _append(path: Path, data: bytes) -> None:
+    with open(path, "ab") as handle:
+        handle.write(data)
+
+
+def _check_transcript_tails(tmp: Path) -> None:
+    path = tmp / "tail.jsonl"
+    path.write_bytes(_said("history") + _tool_use())
+    tails = transcript.Tails()
+    paths = {"s": str(path)}
+    tails.watch(paths)
+    _eq(tails.read(paths), ())
+    _append(path, _said("one") + _tool_use())
+    _eq(tails.read(paths), (("s", ("one",)),))
+    line = _tool_use()
+    _append(path, _said("two") + line[:10])
+    _eq(tails.read(paths), ())
+    _append(path, line[10:])
+    _eq(tails.read(paths), (("s", ("two",)),))
+    _append(path, _said("final") + _user_line("next prompt") + _tool_use() + _said("inside", sidechain=True)
+            + _tool_use(sidechain=True))
+    _eq(tails.read(paths), ())
+
+    restarted = transcript.Tails()
+    restarted.watch(paths)
+    _append(path, _tool_use())
+    _eq(restarted.read(paths), ())
+    _append(path, _said("after restart") + _tool_use())
+    _eq(restarted.read(paths), (("s", ("after restart",)),))
+
+    _append(path, _said("pending"))
+    _eq(restarted.read(paths), ())
+    replaced = tmp / "replaced.jsonl"
+    replaced.write_bytes(_said("rewritten") + _tool_use())
+    os.replace(replaced, path)
+    _append(path, _tool_use())
+    _eq(restarted.read(paths), ())
+    _append(path, _said("new file") + _tool_use())
+    _eq(restarted.read(paths), (("s", ("new file",)),))
+    path.write_bytes(b"")
+    _eq(restarted.read(paths), ())
+    _append(path, _said("after truncate") + _tool_use())
+    _eq(restarted.read(paths), (("s", ("after truncate",)),))
+
+    later = tmp / "later.jsonl"
+    moved = {"s": str(later)}
+    _eq(restarted.read(moved), ())
+    _append(later, _said("from the first byte") + _tool_use())
+    _eq(restarted.read(moved), (("s", ("from the first byte",)),))
+    _eq(restarted.read({}), ())
+    _append(later, _said("unwatched") + _tool_use())
+    _eq(restarted.read(moved), ())
+
+
+def _check_core_progress_lane(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
+    _open_session(core)
+    sid = model.SessionId(SID)
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="go")])], 1000.0)
+    first = _messages(core.handle([model.TranscriptSeen(((sid, ("**A**",)),))], 1000.0))
+    _eq([(m.post.parts, m.post.silent, m.post.reply_to) for m in first], [(("<b>A</b>",), True, None)])
+    _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("B",)),))], 1000.0)), [])
+    _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("C",)),))], 1000.0)), [])
+    merged = _messages(core.handle([_accept(first[0])], 1000.0))
+    _eq([m.post.parts for m in merged], [tuple(tghtml.parts("B\n\nC"))])
+    _eq(_messages(core.handle([model.TranscriptSeen(((sid, ("D",)),))], 1000.0)), [])
+    effects = core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="Done.")])], 1000.0)
+    _eq([(m.post.parts, m.post.silent) for m in _messages(effects)], [(("D",), True), (("Done.",), False)])
+    core.handle(_accepted(effects) + [_accept(merged[0])], 1000.0)
+    _eq(_messages(core.handle([model.TranscriptSeen(((sid, (" Done.\n",)),))], 1000.0)), [])
+    _eq(core.progress, {})
+    _eq("tg progress" in _names(log), True)
+    if any("Done." in repr(fields) or "<b>A</b>" in repr(fields) for _, fields in log.events):
+        raise AssertionError("progress text reached the log")
+
+
+def _check_link_previews_off() -> None:
+    post = model.MessagePost(("a", "b"), True, True, model.Priority.REPLY, 7)
+    ops = [model.PostMessage(model.SessionId(SID), 42, 1, post),
+           model.SendNote(SID, 42, 1, "n", True, model.Priority.NOTICE),
+           model.EditStatus(model.SessionId(SID), 42, 9, "s"),
+           model.PostStatus(model.SessionId(SID), 42, "s")]
+    calls = [call for op in ops for call in telegram.calls_for(op, -1001, model.Ok(42, 9))]
+    _eq([(method, params.get("link_preview_options")) for method, params in calls],
+        [("sendMessage", {"is_disabled": True})] * 3 + [("editMessageText", {"is_disabled": True}),
+                                                        ("sendMessage", {"is_disabled": True}),
+                                                        ("pinChatMessage", None)])
+
+
 def _check_core_reply_and_echo(tmp: Path) -> None:
     log = _CaptureLog()
     core = core_module.Core.start(store.Saved(), log=log, home="/home/jun")
@@ -1900,9 +2006,21 @@ def _post_dicts(posts) -> list[dict]:
 
 def _replay_conversation_turns(steps: list) -> None:
     """Each step through core, a hook or an owner's Telegram prompt that is typed, every op answered and every
-    prompt delivered, must post what the Mac posted."""
+    prompt delivered, must post what the Mac posted. A transcript step appends to the file every `/t` path stands
+    for; the tails are read before each hook and watched after it, as the main loop does."""
+    with tempfile.TemporaryDirectory() as raw:
+        path = os.path.join(raw, "t.jsonl")
+        open(path, "wb").close()
+        _replay_conversation_steps(steps, path)
+
+
+def _replay_conversation_steps(steps: list, path: str) -> None:
     core = core_module.Core.start(store.Saved())
+    tails = transcript.Tails()
     for index, step in enumerate(steps):
+        if "transcript" in step:
+            with open(path, "ab") as handle:
+                handle.write(step["transcript"].encode("utf-8"))
         prompt = step.get("telegram_prompt")
         if prompt is not None:
             thread = next(iter(core.topics.values())).thread_id
@@ -1910,9 +2028,16 @@ def _replay_conversation_turns(steps: list) -> None:
                                                                      prompt["text"]))], 1000.0)
             name = "telegram_prompt"
         else:
-            effects = core.handle([_batch([model.Record(0, model.RecordKind.HOOK, model.PaneId.parse("%1"),
-                                                        step["body"])])], 1000.0)
-            name = step["body"]["hook_event_name"]
+            seen = tails.read(core.transcripts())
+            msgs = [model.TranscriptSeen(seen)] if seen else []
+            body = step.get("body")
+            if body is not None:
+                if body.get("transcript_path") == "/t":
+                    body = dict(body, transcript_path=path)
+                msgs.append(_batch([model.Record(0, model.RecordKind.HOOK, model.PaneId.parse("%1"), body)]))
+            effects = core.handle(msgs, 1000.0)
+            tails.watch(core.transcripts())
+            name = body["hook_event_name"] if body is not None else "transcript"
         got = []
         for _ in range(10):
             if not effects.ops and not effects.jobs:
@@ -3797,6 +3922,12 @@ def main(argv: list[str]) -> int:
              lambda: _check_api_refusal_logged(tmp)),
             ("a wrapped dim suggestion is an empty box, while wrapped plain text or a plain Try \"…\" is a draft",
              _check_box_wrapped),
+            ("a transcript tail posts a block once a tool call follows it, never history, a final answer, a "
+             "subagent's text, or a block twice across a restart, a partial line, a replaced file, or a truncate",
+             lambda: _check_transcript_tails(tmp)),
+            ("in-between text goes one post at a time, blocks that queue merge, a reply flushes them ahead of it, "
+             "and a block equal to the answer is not posted again", lambda: _check_core_progress_lane(tmp)),
+            ("every sendMessage and editMessageText turns link previews off", _check_link_previews_off),
             ("a prompt is typed line by line from stdin into an empty box only, held by a quiet window, vim normal "
              "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",
              lambda: _check_hands_prompt(tmp)),

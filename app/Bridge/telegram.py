@@ -552,8 +552,18 @@ def _merge_reply(reply: Ok | None, result: Ok) -> Ok:
     return Ok(thread, message_id)
 
 
+# Every text the bot sends or edits turns its link previews off, as on the Mac.
+NO_PREVIEW = {"link_preview_options": {"is_disabled": True}}
+_TEXT_METHODS = frozenset(("sendMessage", "editMessageText"))
+
+
 def calls_for(op: TopicOp, chat_id: int, reply: Ok | None = None, icon_color: int = 0) -> tuple:
     """Op -> ordered (method, params). The only place that names Bot API methods and payload shapes."""
+    return tuple((method, params | NO_PREVIEW if method in _TEXT_METHODS else params)
+                 for method, params in _calls(op, chat_id, reply, icon_color))
+
+
+def _calls(op: TopicOp, chat_id: int, reply: Ok | None, icon_color: int) -> tuple:
     if isinstance(op, CreateTopic):
         return (("createForumTopic",
                  {"chat_id": chat_id, "name": op.title, "icon_color": icon_color}),)

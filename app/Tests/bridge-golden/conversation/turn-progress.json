@@ -1,0 +1,211 @@
+{
+  "case" : "turn-progress",
+  "steps" : [
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "SessionStart",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "source" : "startup",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "telegram_prompt" : {
+        "message_id" : 7201,
+        "text" : "fix the bug"
+      }
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "fix the bug",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "transcript" : "{\"message\":{\"content\":\"fix the bug\",\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Looking at the **log** first.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Looking at the <b>log</b> first."
+          ],
+          "silent" : true
+        }
+      ],
+      "transcript" : "{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "PreToolUse",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "tool_input" : {
+          "file_path" : "/home/jun/proj/notes.md"
+        },
+        "tool_name" : "Read",
+        "tool_use_id" : "call-read",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "transcript" : "{\"message\":{\"content\":[{\"content\":\"ok\",\"tool_use_id\":\"call\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Found it in `parse`.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Edit\",\"input\":{},\""
+    },
+    {
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Found it in <code>parse</code>."
+          ],
+          "silent" : true
+        }
+      ],
+      "transcript" : "name\":\"Edit\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "One."
+          ],
+          "silent" : true
+        },
+        {
+          "html" : true,
+          "parts" : [
+            "Two.\n\nThree."
+          ],
+          "silent" : true
+        }
+      ],
+      "transcript" : "{\"message\":{\"content\":[{\"content\":\"ok\",\"tool_use_id\":\"call\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":true,\"message\":{\"content\":[{\"text\":\"From a subagent.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":true,\"message\":{\"content\":[{\"id\":\"call-Grep\",\"input\":{},\"name\":\"Grep\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"One.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Two.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Three.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Fixed it.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Running the tests."
+          ],
+          "silent" : true
+        },
+        {
+          "html" : true,
+          "parts" : [
+            "All green."
+          ],
+          "silent" : true
+        },
+        {
+          "html" : true,
+          "parts" : [
+            "Fixed it."
+          ],
+          "reply_to" : 7201,
+          "silent" : false
+        }
+      ],
+      "transcript" : "{\"message\":{\"content\":[{\"content\":\"ok\",\"tool_use_id\":\"call\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Running the tests.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Bash\",\"input\":{},\"name\":\"Bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"All green.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Bash\",\"input\":{},\"name\":\"Bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Fixed it.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Notification",
+        "message" : "Claude is waiting for your input",
+        "notification_type" : "idle_prompt",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+
+      ]
+    },
+    {
+      "body" : {
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "UserPromptSubmit",
+        "prompt" : "and the docs?",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "<b>Your prompt</b>\n<blockquote expandable>and the docs?</blockquote>"
+          ],
+          "silent" : true
+        }
+      ]
+    },
+    {
+      "posts" : [
+
+      ],
+      "transcript" : "{\"message\":{\"content\":\"and the docs?\",\"role\":\"user\"},\"type\":\"user\"}\n{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Read\",\"input\":{},\"name\":\"Read\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "body" : {
+        "background_tasks" : [
+
+        ],
+        "cwd" : "/home/jun/proj",
+        "hook_event_name" : "Stop",
+        "last_assistant_message" : "Docs updated.",
+        "session_id" : "60fe5f43-0000-4000-8000-000000000001",
+        "transcript_path" : "/t"
+      },
+      "posts" : [
+        {
+          "html" : true,
+          "parts" : [
+            "Docs updated."
+          ],
+          "silent" : false
+        }
+      ],
+      "transcript" : "{\"isSidechain\":false,\"message\":{\"content\":[{\"text\":\"Docs updated.\",\"type\":\"text\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    },
+    {
+      "posts" : [
+
+      ],
+      "transcript" : "{\"isSidechain\":false,\"message\":{\"content\":[{\"id\":\"call-Bash\",\"input\":{},\"name\":\"Bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},\"type\":\"assistant\"}\n"
+    }
+  ]
+}
