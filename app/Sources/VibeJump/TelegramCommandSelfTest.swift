@@ -44,12 +44,17 @@ private final class CommandLog: @unchecked Sendable {
     }
 }
 
+@MainActor private final class PromptDeliveries {
+    var ids: [Int] = []
+}
+
 /// A store and bridge with a fake iTerm2 terminal and one session's topic settled in thread 55.
 @MainActor private final class CommandRig {
     let store = SessionStore(engine: Engine(path: "/nonexistent"))
     let recorder = CommandTransport()
     let log = CommandLog()
     let terminal = FakeCommandTerminal()
+    let deliveries = PromptDeliveries()
     let dir: URL
     let bridge: TelegramBridge
     let hookIterm: String?
@@ -64,8 +69,12 @@ private final class CommandLog: @unchecked Sendable {
         let log = self.log
         let terminal = self.terminal
         let now = self.now
+        let deliveries = self.deliveries
         bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder,
-                                clock: { now }, terminal: terminal, log: { log.append($0) })
+                                clock: { now }, delivery: { _, id, _ in
+                                    deliveries.ids.append(id)
+                                    return .delivered
+                                }, terminal: terminal, log: { log.append($0) })
         bridge.start()
         sink = store.changeFeed.sink { [bridge] change in MainActor.assumeIsolated { bridge.handle(change) } }
         apply(.sessionStart(source: "startup"))
@@ -359,8 +368,40 @@ extension SelfTest {
             ], cursor: (2, 1), vim: false),
             NowBoxCase(name: "vim-normal", rows: [(rule, []), ("❯ ", []), (rule, []), ("  -- NORMAL --", [])],
                        cursor: (2, 1), vim: true),
+            NowBoxCase(name: "mac-spinner-busy", rows: [
+                ("✢ Prestidigitating… ", []), ("  ⎿  Tip: Use /config to change your default permission mode", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  -- INSERT -- ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 3), vim: true),
+            NowBoxCase(name: "mac-spinner-stop-hooks", rows: [
+                ("✻ Deliberating… (running Stop hooks… 2/3 · 15s · ↓ 932 tokens)", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 2), vim: false),
+            NowBoxCase(name: "mac-finished-idle", rows: [
+                ("✻ Brewed for 22s · done 1:19 PM", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  -- INSERT -- ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 2), vim: true),
+            NowBoxCase(name: "finished-idle", rows: [
+                ("✻ Cogitated for 1s · done 1:25 PM", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  ⏸ manual mode on", []),
+            ], cursor: (2, 2), vim: false),
         ]
     }()
+
+    /// Claude Code 2.1.351 in iTerm2 shows no `esc to interrupt` while it works: the spinner above the box is the
+    /// busy sign, and a finished `for <n>s` line in its place is idle.
+    private static func checkNowBoxes() {
+        for (name, busy) in [("mac-spinner-busy", true), ("mac-spinner-stop-hooks", true),
+                             ("mac-finished-idle", false), ("finished-idle", false)] {
+            guard let item = nowBoxCases.first(where: { $0.name == name }) else {
+                check("now box: \(name) exists", false)
+                continue
+            }
+            let read = PromptBox.classify(item.styled, vim: item.vim, busyOK: true)
+            let held = PromptBox.classify(item.styled, vim: item.vim, busyOK: false)
+            check("now box: \(name) reads \(busy ? "busy" : "idle") with an empty box",
+                  read == BoxRead(kind: .empty, busy: busy) && held.kind == (busy ? .busy : .empty), "\(read) \(held)")
+        }
+    }
 
     private static func nowBoxes() -> [[String: Any]] {
         nowBoxCases.map { item in
@@ -495,6 +536,22 @@ extension SelfTest {
         await checkCommandBridge()
         await checkCommandPoller()
         await checkNowDelivery()
+        checkNowBoxes()
+        await checkInterruptFreesPrompt()
+    }
+
+    /// No Stop hook follows an interrupt, so the phase stays working; the queued prompt goes once the key is sent.
+    private static func checkInterruptFreesPrompt() async {
+        let dir = commandDir("interrupt-prompt")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = CommandRig(dir: dir)
+        rig.apply(.preToolUse(SelfTest.tool("Bash")))
+        rig.bridge.prompt(thread: 55, messageId: 60, text: "after the interrupt")
+        let queued = rig.deliveries.ids
+        await rig.command("interrupt", messageId: 61)
+        check("bridge: /interrupt sends the prompt queued behind the turn",
+              queued.isEmpty && rig.terminal.keys.last?.1 == .ctrlC && rig.deliveries.ids == [60],
+              "\(queued) \(rig.deliveries.ids)")
     }
 
     private static func checkNowDelivery() async {
@@ -848,8 +905,9 @@ extension SelfTest {
         let before = (try? String(contentsOf: pendingFile, encoding: .utf8)) ?? ""
         await rig2.command("esc", messageId: 71)
         let after = (try? String(contentsOf: pendingFile, encoding: .utf8)) ?? ""
-        check("bridge: a queued prompt stays queued after /esc",
-              before.contains("\"messageId\":70") && before == after && rig2.terminal.keys.last?.1 == .esc,
+        check("bridge: /esc interrupting a turn sends the queued prompt and drops its saved ref",
+              before.contains("\"messageId\":70") && !after.contains("\"messageId\":70")
+                  && rig2.terminal.keys.last?.1 == .esc && rig2.deliveries.ids == [70],
               "\(before) | \(after)")
 
         let nowRig = CommandRig(dir: commandDir("now-busy"))

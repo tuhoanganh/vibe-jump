@@ -174,6 +174,15 @@ class PromptQueue:
     # LAG_RETRY_S, up to RETRY_S.
     lags: int = 0
     told: set[int] = field(default_factory=set)
+    # The busy phase an interrupt key found. No Stop hook follows an interrupt, so while the session still reads
+    # that phase the head prompt may go, and the delivery's box check holds it until Claude is idle.
+    interrupted_in: str | None = None
+
+    def _decision(self) -> Decision:
+        decision = decide(self.state)
+        if decision is Decision.QUEUE and not self.state.ask and self.state.phase == self.interrupted_in:
+            return Decision.DELIVER
+        return decision
 
     def refs(self) -> list[int]:
         return ([self.inflight.message_id] if self.inflight else []) + [item.message_id for item in self.items]
@@ -185,7 +194,7 @@ class PromptQueue:
             return []
         if self.retry_at is not None and now < self.retry_at:
             return []
-        if decide(self.state) is not Decision.DELIVER:
+        if self._decision() is not Decision.DELIVER:
             return []
         self.inflight = self.items.pop(0)
         self.moved_in_flight = False
@@ -193,8 +202,8 @@ class PromptQueue:
         return [self.inflight]
 
     def set_state(self, state: GateState, now: float) -> list[Action]:
-        self.state = state
-        decision = decide(state)
+        self._see(state)
+        decision = self._decision()
         if decision in (Decision.ENDED, Decision.READ_ONLY):
             reply = Reply(decision.value)
             out: list[Action] = [Respond(item.message_id, reply) for item in self.items]
@@ -211,9 +220,14 @@ class PromptQueue:
     def observe(self, state: GateState) -> None:
         """A state seen between drains, such as one hook in a batch. A fast turn's working phase still counts
         as the move a delivered prompt waits for."""
-        self.state = state
-        if decide(state) is Decision.QUEUE:
+        self._see(state)
+        if self._decision() is Decision.QUEUE:
             self._moved()
+
+    def _see(self, state: GateState) -> None:
+        if state.phase != self.interrupted_in:
+            self.interrupted_in = None
+        self.state = state
 
     def _moved(self) -> None:
         self.move_deadline = None
@@ -247,6 +261,7 @@ class PromptQueue:
         lags, self.lags = self.lags, 0
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
+            self.interrupted_in = None
             # A move seen while the prompt was typed is the one to wait for: still under way, or already over.
             moved = self.moved_in_flight or decide(self.state) is not Decision.DELIVER
             self.move_deadline = None if moved else now + MOVE_WAIT_S
@@ -274,6 +289,12 @@ class PromptQueue:
         return out + self.drain(now)
 
     def tick(self, now: float) -> list[Action]:
+        return self.drain(now)
+
+    def interrupted(self, now: float) -> list[Action]:
+        """An interrupt key reached the session's terminal."""
+        if self.state.phase in ("working", "thinking"):
+            self.interrupted_in = self.state.phase
         return self.drain(now)
 
     def typed_now(self, now: float) -> list[Action]:
@@ -307,6 +328,16 @@ _SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07]*\x07|.)")
 _POINTER = re.compile(r"^\s*❯\s*\d+\.")
 _MARK = ("❯ ", "❯ ")
+# A working turn's spinner line, `✢ Prestidigitating…`. A finished one, `✻ Brewed for 22s · done 1:19 PM`, has no
+# ellipsis after its word, and transcript lines start with ⏺ or ❯.
+_SPINNER = re.compile(r"^[^\w\s❯⏺] \S+…")
+
+
+def _spinning(plain: list[str], rule: int) -> bool:
+    """Whether the nearest line above the box's top rule that starts in column 0 is a working spinner. Indented
+    lines between, such as a `⎿  Tip:` line or a right-aligned notice, are skipped."""
+    above = next((line for line in reversed(plain[:rule]) if line[:1].strip()), "")
+    return bool(_SPINNER.match(above))
 
 
 def _cells(line: str) -> list[tuple[str, bool]]:
@@ -346,7 +377,9 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, b
     """Empty only when the cursor sits right after the marker and every box cell right of it is blank or dim:
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
     cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
-    `-- INSERT --` means normal mode. With busy_ok the busy footer sets busy and the box is still classified."""
+    `-- INSERT --` means normal mode. Claude is busy when the footer says `esc to interrupt`
+    or a spinner works above the box; the Mac's 2.1.351 footer never says it. With busy_ok busy is set and the box
+    is still classified."""
     rows = [_cells(line) for line in screen.split("\n")]
     plain = [_plain(cells) for cells in rows]
     if not 0 <= cursor_y < len(rows):
@@ -361,7 +394,7 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, b
         return Box(BoxKind.UNKNOWN)
     footer = [line for line in plain[bottom + 1:] if line.strip()]
     busy = False
-    if footer and "esc to interrupt" in footer[0]:
+    if footer and "esc to interrupt" in footer[0] or _spinning(plain, top - 1):
         if not busy_ok:
             return Box(BoxKind.BUSY)
         busy = True

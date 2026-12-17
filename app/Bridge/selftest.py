@@ -4074,6 +4074,9 @@ def _check_core_commands(tmp: Path) -> None:
     queued_esc = _send_command(queue_core, "esc", message_id=31, now=1001.0)
     _eq(([job.key for job in queued_esc.jobs if isinstance(job, model.KeyJob)], queue_core.snapshot().prompts),
         ([commands.CommandKey.ESC], [[SID, 30]]))
+    esc_job = next(job for job in queued_esc.jobs if isinstance(job, model.KeyJob))
+    freed = queue_core.handle([model.KeyDone(esc_job, "sent")], 1001.5)
+    _eq([job.message_id for job in freed.jobs if isinstance(job, model.PromptJob)], [30])
 
     stale = _send_command(core, "esc", message_id=33, sent_at=879, now=1000.0)
     _eq((stale.jobs, _command_notes(stale)), ((), [(escaped(commands.CommandReply.STALE.text), 33)]))
@@ -4636,6 +4639,8 @@ def _replay_prompt_steps(steps: list) -> int:
             out = fifo.tick(now)
         elif do == "now":
             out = fifo.typed_now(now)
+        elif do == "interrupt":
+            out = fifo.interrupted(now)
         else:
             raise AssertionError(f"step {index} does {do!r}")
         got = [["reply", action.message_id, action.reply.value] if isinstance(action, prompts.Respond)
@@ -4855,7 +4860,7 @@ def main(argv: list[str]) -> int:
              "mode, a draft, or a held lock, a failed paste is cleaned up, and no Enter lands on a dialog",
              lambda: _check_hands_prompt(tmp)),
             ("topic commands route to jobs and notes: screen, keys, rename, status, ended, read-only, stale, and "
-             "a queue unchanged by /esc", lambda: _check_core_commands(tmp)),
+             "a queued prompt freed by the interrupt key once it is sent", lambda: _check_core_commands(tmp)),
             ("kill confirms with a one-use 60 s button; expired, ended, refused, and failed answer; killed closes "
              "the topic KILLED", lambda: _check_core_kill_confirm(tmp)),
             ("Hands keys and kills through the pane lock and renders a screen with no lock",
