@@ -6209,6 +6209,184 @@
         }
       ],
       "vim" : true
+    },
+    {
+      "busy" : true,
+      "cursor" : {
+        "row" : 3,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "busy",
+      "name" : "mac-spinner-busy",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "✢ Prestidigitating… "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  ⎿  Tip: Use /config to change your default permission mode"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  -- INSERT -- ⏸ manual mode on · ← 3 agents"
+        }
+      ],
+      "vim" : true
+    },
+    {
+      "busy" : true,
+      "cursor" : {
+        "row" : 2,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "busy",
+      "name" : "mac-spinner-stop-hooks",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "✻ Deliberating… (running Stop hooks… 2/3 · 15s · ↓ 932 tokens)"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  ⏸ manual mode on · ← 3 agents"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 2,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "empty",
+      "name" : "mac-finished-idle",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "✻ Brewed for 22s · done 1:19 PM"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  -- INSERT -- ⏸ manual mode on · ← 3 agents"
+        }
+      ],
+      "vim" : true
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 2,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "empty",
+      "name" : "finished-idle",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "✻ Cogitated for 1s · done 1:25 PM"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  ⏸ manual mode on"
+        }
+      ],
+      "vim" : false
     }
   ],
   "now_keys" : {

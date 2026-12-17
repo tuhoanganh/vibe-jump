@@ -359,8 +359,40 @@ extension SelfTest {
             ], cursor: (2, 1), vim: false),
             NowBoxCase(name: "vim-normal", rows: [(rule, []), ("❯ ", []), (rule, []), ("  -- NORMAL --", [])],
                        cursor: (2, 1), vim: true),
+            NowBoxCase(name: "mac-spinner-busy", rows: [
+                ("✢ Prestidigitating… ", []), ("  ⎿  Tip: Use /config to change your default permission mode", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  -- INSERT -- ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 3), vim: true),
+            NowBoxCase(name: "mac-spinner-stop-hooks", rows: [
+                ("✻ Deliberating… (running Stop hooks… 2/3 · 15s · ↓ 932 tokens)", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 2), vim: false),
+            NowBoxCase(name: "mac-finished-idle", rows: [
+                ("✻ Brewed for 22s · done 1:19 PM", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  -- INSERT -- ⏸ manual mode on · ← 3 agents", []),
+            ], cursor: (2, 2), vim: true),
+            NowBoxCase(name: "finished-idle", rows: [
+                ("✻ Cogitated for 1s · done 1:25 PM", []),
+                (rule, []), ("❯ ", []), (rule, []), ("  ⏸ manual mode on", []),
+            ], cursor: (2, 2), vim: false),
         ]
     }()
+
+    /// Claude Code 2.1.351 in iTerm2 shows no `esc to interrupt` while it works: the spinner above the box is the
+    /// busy sign, and a finished `for <n>s` line in its place is idle.
+    private static func checkNowBoxes() {
+        for (name, busy) in [("mac-spinner-busy", true), ("mac-spinner-stop-hooks", true),
+                             ("mac-finished-idle", false), ("finished-idle", false)] {
+            guard let item = nowBoxCases.first(where: { $0.name == name }) else {
+                check("now box: \(name) exists", false)
+                continue
+            }
+            let read = PromptBox.classify(item.styled, vim: item.vim, busyOK: true)
+            let held = PromptBox.classify(item.styled, vim: item.vim, busyOK: false)
+            check("now box: \(name) reads \(busy ? "busy" : "idle") with an empty box",
+                  read == BoxRead(kind: .empty, busy: busy) && held.kind == (busy ? .busy : .empty), "\(read) \(held)")
+        }
+    }
 
     private static func nowBoxes() -> [[String: Any]] {
         nowBoxCases.map { item in
@@ -495,6 +527,7 @@ extension SelfTest {
         await checkCommandBridge()
         await checkCommandPoller()
         await checkNowDelivery()
+        checkNowBoxes()
     }
 
     private static func checkNowDelivery() async {
