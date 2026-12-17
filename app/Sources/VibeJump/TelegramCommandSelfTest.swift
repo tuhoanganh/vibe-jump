@@ -44,12 +44,17 @@ private final class CommandLog: @unchecked Sendable {
     }
 }
 
+@MainActor private final class PromptDeliveries {
+    var ids: [Int] = []
+}
+
 /// A store and bridge with a fake iTerm2 terminal and one session's topic settled in thread 55.
 @MainActor private final class CommandRig {
     let store = SessionStore(engine: Engine(path: "/nonexistent"))
     let recorder = CommandTransport()
     let log = CommandLog()
     let terminal = FakeCommandTerminal()
+    let deliveries = PromptDeliveries()
     let dir: URL
     let bridge: TelegramBridge
     let hookIterm: String?
@@ -64,8 +69,12 @@ private final class CommandLog: @unchecked Sendable {
         let log = self.log
         let terminal = self.terminal
         let now = self.now
+        let deliveries = self.deliveries
         bridge = TelegramBridge(store: store, supportDir: dir, isEnabled: { true }, transport: recorder,
-                                clock: { now }, terminal: terminal, log: { log.append($0) })
+                                clock: { now }, delivery: { _, id, _ in
+                                    deliveries.ids.append(id)
+                                    return .delivered
+                                }, terminal: terminal, log: { log.append($0) })
         bridge.start()
         sink = store.changeFeed.sink { [bridge] change in MainActor.assumeIsolated { bridge.handle(change) } }
         apply(.sessionStart(source: "startup"))
@@ -528,6 +537,21 @@ extension SelfTest {
         await checkCommandPoller()
         await checkNowDelivery()
         checkNowBoxes()
+        await checkInterruptFreesPrompt()
+    }
+
+    /// No Stop hook follows an interrupt, so the phase stays working; the queued prompt goes once the key is sent.
+    private static func checkInterruptFreesPrompt() async {
+        let dir = commandDir("interrupt-prompt")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = CommandRig(dir: dir)
+        rig.apply(.preToolUse(SelfTest.tool("Bash")))
+        rig.bridge.prompt(thread: 55, messageId: 60, text: "after the interrupt")
+        let queued = rig.deliveries.ids
+        await rig.command("interrupt", messageId: 61)
+        check("bridge: /interrupt sends the prompt queued behind the turn",
+              queued.isEmpty && rig.terminal.keys.last?.1 == .ctrlC && rig.deliveries.ids == [60],
+              "\(queued) \(rig.deliveries.ids)")
     }
 
     private static func checkNowDelivery() async {
