@@ -294,6 +294,32 @@ extension SelfTest {
             .state(23, .ended),
             .settle(23, 802, .heldBusy),
         ]),
+        PromptScenario(name: "reaction-changes", steps: [
+            .state(0, .working),
+            .prompt(1, 1901, "behind a turn"),
+            .state(2, .done),
+            .settle(2, 1901, .heldBusy),
+            .tick(3),
+            .settle(3, 1901, .heldQuiet),
+            .tick(5),
+            .settle(5, 1901, .heldDialog),
+            .tick(15),
+            .settle(15, 1901, .heldDialog),
+            .tick(25),
+            .settle(25, 1901, .heldDraft),
+            .tick(35),
+            .settle(35, 1901, .heldCleared),
+            .tick(45),
+            .settle(45, 1901, .heldNormal),
+            .tick(55),
+            .settle(55, 1901, .heldNormal),
+            .tick(65),
+            .settle(65, 1901, .heldUnknown),
+            .tick(75),
+            .settle(75, 1901, .heldBusy),
+            .tick(76),
+            .settle(76, 1901, .delivered),
+        ]),
         PromptScenario(name: "wait-move", steps: [
             .state(0, .waiting),
             .prompt(1, 901, "first"),
@@ -492,7 +518,8 @@ extension SelfTest {
     /// Writes bridge-golden/prompts/gate.json, the gate the VM bridge's prompts.py must reproduce.
     static func writePromptsGolden(to outDir: URL) {
         let replies = Dictionary(uniqueKeysWithValues: PromptReply.allCases.map {
-            ($0.rawValue, ["text": $0.text, "silent": $0.silent] as [String: Any])
+            ($0.rawValue, ["text": $0.text as Any? ?? NSNull(), "reaction": $0.reaction as Any? ?? NSNull(),
+                           "silent": $0.silent] as [String: Any])
         })
         let texts: [[String: Any]] = promptTexts.map { text, _ in
             let verdict = PromptVerdict.of(text)
@@ -541,6 +568,8 @@ extension SelfTest {
         await checkPromptBridge()
         await checkPromptBridgeRestart()
         checkPromptThreading()
+        checkAnsweredReaction()
+        checkReactionOrder()
         checkUntypedPromptEcho()
         checkPromptRetryTick()
         checkPromptUnreachable(samplesDir: samplesDir)
@@ -736,7 +765,17 @@ extension SelfTest {
         check("gate: a closed topic wins over no terminal",
               GateDecision.decide(GateState(phase: .working, topicOpen: false, terminal: false)) == .ended)
         check("reply: only a lost prompt sounds", PromptReply.allCases.filter { !$0.silent } == [.failed, .dropped])
-        check("reply: no reply has a long dash", !PromptReply.allCases.contains { $0.text.contains("\u{2014}") })
+        check("reply: no reply has a long dash", !PromptReply.allCases.contains { $0.text?.contains("\u{2014}") == true })
+        let reactions = Dictionary(uniqueKeysWithValues: PromptReply.allCases.compactMap { reply in
+            reply.reaction.map { (reply.rawValue, $0.unicodeScalars.map { String($0.value, radix: 16) }) }
+        })
+        check("reply: a reaction is one of the five allowed emoji, with no variation selector",
+              reactions == ["queued": ["1f971"], "held_busy": ["1f971"], "held_quiet": ["1f971"],
+                            "held_dialog": ["1f914"], "held_draft": ["1f54a"], "held_cleared": ["1f54a"],
+                            "delivered": ["1f440"], "answered": ["1f389"], "errored": ["1f525"]], "\(reactions)")
+        check("reply: a reaction reply has no text and the rest keep theirs",
+              PromptReply.allCases.allSatisfy { ($0.reaction == nil) == ($0.text != nil) },
+              "\(PromptReply.allCases.filter { ($0.reaction == nil) != ($0.text != nil) })")
     }
 
     private static func dispatched(_ actions: [[PromptAction]]) -> [Int] {
@@ -762,8 +801,9 @@ extension SelfTest {
 
         let dialog = scenario("dialog-between")
         check("queue: a prompt waits while a permission is pending", dialog[2].isEmpty && dialog[3].isEmpty)
-        check("queue: a queued prompt that a dialog then holds gets no second reply",
-              dialog[5].isEmpty && replies(dialog) == ["201 queued", "201 delivered"], "\(dialog)")
+        check("queue: a queued prompt that a dialog then holds changes its reaction once",
+              dialog[5] == [.reply(201, .heldDialog)]
+                  && replies(dialog) == ["201 queued", "201 held_dialog", "201 delivered"], "\(dialog)")
         check("queue: the held prompt retries only after 10 s", dialog[6].isEmpty && dialog[7].isEmpty
                   && dialog[8] == [.dispatch(201, lines: ["after the dialog"])], "\(dialog)")
 
@@ -801,8 +841,8 @@ extension SelfTest {
                   && marks[10] == [.reply(703, .delivered)], "\(marks)")
 
         let quiet = scenario("held-quiet")
-        check("queue: the quiet window after a key has its own reply, told once per prompt",
-              replies(quiet) == ["1001 held_quiet", "1001 delivered", "1002 held_normal"]
+        check("queue: the quiet window after a key is a reaction, and vim normal mode after it still posts its text",
+              replies(quiet) == ["1001 held_quiet", "1001 held_normal", "1001 delivered", "1002 held_normal"]
                   && dispatched(quiet) == [1001, 1001, 1001, 1002], "\(quiet)")
 
         let told = scenario("held-told-once")
@@ -837,7 +877,13 @@ extension SelfTest {
         let again: [PromptAction] = [.dispatch(1501, lines: ["behind a slow redraw"])]
         check("queue: lag holds back off 1, 2, 4, 8, then 10 s, and a draft hold waits 10 s and starts the backoff over",
               [3, 6, 8, 10, 13, 16, 18].allSatisfy { backoff[$0] == again } && [5, 12, 15].allSatisfy { backoff[$0].isEmpty }
-                  && replies(backoff) == ["1501 held_busy", "1501 delivered"], "\(backoff)")
+                  && replies(backoff) == ["1501 held_busy", "1501 held_draft", "1501 held_busy", "1501 delivered"],
+              "\(backoff)")
+        let changes = scenario("reaction-changes")
+        check("queue: a reaction is sent only when it changes, and a text hold is told once",
+              replies(changes) == ["1901 queued", "1901 held_dialog", "1901 held_draft",
+                                   "1901 held_normal", "1901 held_busy", "1901 delivered"]
+                  && dispatched(changes).count == 11, "\(replies(changes)) \(dispatched(changes))")
         let moved = scenario("lag-resets-on-move")
         check("queue: a turn between lag holds starts the backoff over at 1 s",
               moved[8] == [.dispatch(1601, lines: ["held through a turn"])] && moved[10].isEmpty
@@ -929,16 +975,16 @@ extension SelfTest {
         rig.bridge.prompt(thread: 55, messageId: 41, text: "PROMPT-SENTINEL two")
         let queued = rig.recorder.take()
         let queuedReply = queued.compactMap { if case .notice(_, let thread, let to, let reply, _) = $0 { (thread, to, reply) } else { nil } }
-        check("bridge: a prompt while Claude works is queued and told so in its topic",
+        check("bridge: a prompt while Claude works is queued and marked in its topic",
               queuedReply.count == 1 && queuedReply.first?.0 == 55 && queuedReply.first?.1 == 41
                   && queuedReply.first?.2 == .queued && rig.deliveries.lines.count == 1, "\(queued)")
         if let op = queued.first {
-            let fields = (try? JSONSerialization.jsonObject(with: op.calls(chatId: -100).first?.body ?? Data())) as? [String: Any] ?? [:]
-            let parameters = fields["reply_parameters"] as? [String: Any] ?? [:]
-            check("bridge: the reply quotes the owner's message and is silent",
-                  parameters["message_id"] as? Int == 41 && parameters["allow_sending_without_reply"] as? Bool == true
-                      && fields["text"] as? String == PromptReply.queued.text && fields["disable_notification"] as? Bool == true
-                      && fields["message_thread_id"] as? Int == 55, "\(fields)")
+            let call = op.calls(chatId: -100).first
+            let fields = (try? JSONSerialization.jsonObject(with: call?.body ?? Data())) as? [String: Any] ?? [:]
+            let reaction = (fields["reaction"] as? [[String: Any]])?.first ?? [:]
+            check("bridge: the queued mark is a yawning reaction on the owner's message, not a message",
+                  call?.method == "setMessageReaction" && fields["message_id"] as? Int == 41
+                      && reaction["emoji"] as? String == "\u{1F971}" && fields["text"] == nil, "\(fields)")
         }
         check("bridge: the queued prompt's ref is on disk without its text",
               rig.pendingFile.contains("\"messageId\":41") && rig.pendingFile.contains("queuedPrompt")
@@ -1072,6 +1118,102 @@ extension SelfTest {
         check("thread: no prompt text reaches the log", !rig.log.all.contains { $0.contains("SENTINEL") })
     }
 
+    /// The answer to a Telegram prompt, once Telegram has taken it, puts a party popper on the prompt message.
+    private static func checkAnsweredReaction() {
+        let dir = promptDir("answered")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rig = PromptRig(dir: dir)
+        rig.apply(.stop(lastAssistantMessage: "Ready."))
+        _ = rig.recorder.take()
+
+        rig.bridge.prompt(thread: 55, messageId: 40, text: "PROMPT-SENTINEL one")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL one"))
+        rig.apply(.stop(lastAssistantMessage: "First answer."))
+        let posts = rig.recorder.take().filter { if case .postMessage = $0 { true } else { false } }
+        rig.bridge.finish(posts[0], .failed(code: 400, description: "refused"))
+        check("answered: an answer Telegram refused marks nothing", rig.notices().isEmpty)
+        rig.bridge.finish(posts[0], .ok(TelegramReply(messageId: 500)))
+        let marks = rig.recorder.take()
+        let notices = marks.compactMap { if case .notice(_, _, let to, let reply, _) = $0 { (to, reply) } else { nil } }
+        check("answered: a posted answer puts a party popper on the prompt it answers",
+              notices.count == 1 && notices.first?.0 == 40 && notices.first?.1 == .answered, "\(notices)")
+        if let op = marks.first(where: { if case .notice = $0 { true } else { false } }),
+           let call = op.calls(chatId: -100).first {
+            let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
+            let reaction = (fields["reaction"] as? [[String: Any]])?.first ?? [:]
+            check("answered: the mark is a setMessageReaction of the party popper, with no text",
+                  call.method == "setMessageReaction" && fields["message_id"] as? Int == 40
+                      && reaction["emoji"] as? String == "\u{1F389}" && fields["text"] == nil, "\(fields)")
+        }
+
+        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+        rig.apply(.stop(lastAssistantMessage: "Plain answer."))
+        let plain = rig.recorder.take().filter { if case .postMessage = $0 { true } else { false } }
+        plain.forEach { rig.bridge.finish($0, .ok(TelegramReply(messageId: 501))) }
+        check("answered: an answer that replies to no prompt marks nothing", rig.notices().isEmpty)
+
+        rig.apply(.stop(lastAssistantMessage: "Ready again."))
+        _ = rig.recorder.take()
+        rig.bridge.prompt(thread: 55, messageId: 41, text: "PROMPT-SENTINEL two")
+        _ = rig.notices()
+        rig.apply(.userPromptSubmit(prompt: "PROMPT-SENTINEL two"))
+        rig.apply(.stopFailure(error: "rate_limit"))
+        let failures = rig.recorder.take().filter { if case .postMessage = $0 { true } else { false } }
+        failures.forEach { rig.bridge.finish($0, .ok(TelegramReply(messageId: 502))) }
+        let flames = rig.recorder.take().compactMap { op -> (Int, PromptReply, String)? in
+            guard case .notice(_, _, let to, let reply, _) = op else { return nil }
+            let body = op.calls(chatId: -100).first.flatMap { String(data: $0.body, encoding: .utf8) } ?? ""
+            return (to, reply, body)
+        }
+        check("answered: an error reply puts a flame on the prompt, not a party popper",
+              flames.count == 1 && flames.first?.0 == 41 && flames.first?.1 == .errored
+                  && flames.first?.2.contains("\u{1F525}") == true, "\(flames)")
+    }
+
+    /// A reaction is one call per message, so the party popper must reach Telegram after the eyes it replaces.
+    private static func checkReactionOrder() {
+        let key = SessionKey(host: SessionKey.local, sessionId: "b6f2544e-fb61-4cc9-811d-6f6f217ab16b")
+        func mark(_ reply: PromptReply, _ id: Int) -> TelegramOp {
+            TopicOp.notice(key, threadId: 55, replyTo: 40, reply: reply, id: id).telegramOp(chatId: -100) { _ in }
+        }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var box = TelegramOutbox()
+        box.put(mark(.delivered, 1), now: now)
+        box.put(mark(.answered, 2), now: now)
+        var order: [String] = []
+        for _ in 0..<2 {
+            if case .send(let entry) = box.next(now: now) {
+                order.append(entry.op.calls.first.map { String(data: $0.body, encoding: .utf8) ?? "" } ?? "")
+            }
+        }
+        check("order: the eyes go before the party popper that replaces them",
+              order.count == 2 && order[0].contains("\u{1F440}") && order[1].contains("\u{1F389}"), "\(order)")
+
+        var held = TelegramOutbox()
+        held.put(mark(.delivered, 3), now: now)
+        guard case .send(let eyes) = held.next(now: now) else {
+            check("order: the eyes are due first", false)
+            return
+        }
+        held.requeue(eyes, from: 0, at: now.addingTimeInterval(5), attempts: 1)
+        held.put(mark(.answered, 4), now: now)
+        var waited = false
+        if case .wait = held.next(now: now) { waited = true }
+        check("order: a party popper never passes eyes that are backing off", waited)
+        guard case .send(let late) = held.next(now: now.addingTimeInterval(5)),
+              late.op.calls.first.map({ String(data: $0.body, encoding: .utf8) ?? "" })?.contains("\u{1F440}") == true else {
+            check("order: the eyes go once their backoff ends", false)
+            return
+        }
+        check("order: the eyes go once their backoff ends, then the party popper", {
+            if case .send(let next) = held.next(now: now.addingTimeInterval(6)) {
+                return next.op.calls.first.map { String(data: $0.body, encoding: .utf8) ?? "" }?.contains("\u{1F389}") == true
+            }
+            return false
+        }())
+    }
+
     private static func checkUntypedPromptEcho() {
         let cases: [(PromptOutcome, String)] = [(.heldBusy, "PROMPT-SENTINEL run the tests"),
                                                 (.failed, "please PROMPT-SENTINEL run the tests now")]
@@ -1114,8 +1256,8 @@ extension SelfTest {
         flaky.answer = .text(empty)
         once.deliveries.now += PromptQueue.retry
         once.bridge.tickPrompts()
-        check("unreachable: a queued prompt whose read fails once with -1719 is retried and delivered, with no failed reply",
-              queued == [.queued] && afterFailure.isEmpty && once.notices().map(\.1) == [.delivered]
+        check("unreachable: a queued prompt whose read fails once with -1719 says so once, is retried and delivered, with no failed reply",
+              queued == [.queued] && afterFailure == [.heldUnknown] && once.notices().map(\.1) == [.delivered]
                   && flaky.typed.map(\.text) == ["PROMPT-SENTINEL queued"], "\(queued) \(afterFailure) \(flaky.typed.count)")
 
         let broken = FakeITerm(screen: .text(empty), typing: .failed(-1719))
@@ -1133,7 +1275,7 @@ extension SelfTest {
         kept.deliveries.now += PromptQueue.retry
         kept.bridge.tickPrompts()
         check("unreachable: a prompt whose write keeps failing gets one failed reply on the third attempt",
-              replies == [[], [], [.failed]] && broken.typed.count == 3 && kept.notices().isEmpty
+              replies == [[.heldUnknown], [], [.failed]] && broken.typed.count == 3 && kept.notices().isEmpty
                   && !kept.pendingFile.contains("\"messageId\":91"), "\(replies) \(broken.typed.count)")
         check("unreachable: each attempt logs its number and no prompt text",
               kept.log.all.filter { $0.contains("type-failed code=-1719") }.count == 3

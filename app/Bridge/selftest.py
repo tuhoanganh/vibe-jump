@@ -3345,7 +3345,7 @@ def _check_core_question_other(tmp: Path) -> None:
     again = _press(core, "tok01", 2, 103)
     _eq((_press_replies(again), [op for op in again.ops if isinstance(op, model.PostAskPrompt)]),
         ([asks.REPLY_PROMPT], []))
-    _eq(_notes(_reply(core, 699, "just a message", 104)), [prompts.Reply.QUEUED.text])
+    _eq(_notes(_reply(core, 699, "just a message", 104)), [prompts.Reply.QUEUED.reaction])
     _eq(_notes(_reply(core, 700, "  ", 105)), [asks.AS_TEXT])
     _eq(_notes(_reply(core, 700, "/compact", 106)), [asks.NO_COMMAND])
     _eq(_notes(_reply(core, 700, "x" * 501, 107)), [asks.TOO_LONG])
@@ -3590,7 +3590,10 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     log = _CaptureLog()
     core = _prompt_core(log)
     queued = _say(core, 11, "fix the build\nthen run the tests")
-    _eq((_prompt_notes(queued), _prompt_jobs(queued), queued.commit), ([(prompts.Reply.QUEUED.text, 11)], [], True))
+    _eq((_prompt_notes(queued), _prompt_jobs(queued), queued.commit), ([(prompts.Reply.QUEUED.reaction, 11)], [], True))
+    _eq(telegram.calls_for(next(op for op in queued.ops if isinstance(op, model.SendNote)), CHAT),
+        (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
+                                 "reaction": [{"type": "emoji", "emoji": "\U0001F971"}]}),))
     _eq(core.snapshot().prompts, [[SID, 11]])
     done = core.handle([_batch([_hook("Stop", SID, pane="%1")])], 1001.0)
     _eq(_prompt_jobs(done), [(11, ("fix the build", "then run the tests"))])
@@ -3599,7 +3602,7 @@ def _check_core_prompt_gate(tmp: Path) -> None:
                                       prompt="fix the build\nthen run the tests")])], 1002.0)
     _eq(_messages(echo), [])
     typed = _settle(core, done, prompts.Outcome.DELIVERED, 1003.0)
-    _eq((_prompt_notes(typed), core.snapshot().prompts, typed.commit), ([(prompts.Reply.DELIVERED.text, 11)], [], True))
+    _eq((_prompt_notes(typed), core.snapshot().prompts, typed.commit), ([(prompts.Reply.DELIVERED.reaction, 11)], [], True))
     mark = next(op for op in typed.ops if isinstance(op, model.SendNote))
     _eq(telegram.calls_for(mark, CHAT), (("setMessageReaction", {"chat_id": CHAT, "message_id": 11,
                                                                  "reaction": [{"type": "emoji", "emoji": "\U0001F440"}]}),))
@@ -3626,7 +3629,8 @@ def _check_core_prompt_gate(tmp: Path) -> None:
     path = tmp / "reaction-state.json"
     store.save_state(path, core.snapshot())
     reloaded = core_module.Core.start(store.load_state(path)).notes
-    _eq((reloaded, [note.reply_to for note in reloaded.values() if note.reaction]), (core.notes, [11]))
+    _eq((reloaded, [note.reply_to for note in reloaded.values() if note.reaction]), (core.notes, [11, 11]))
+    _eq([note.html for note in reloaded.values()], [prompts.Reply.QUEUED.reaction, prompts.Reply.DELIVERED.reaction])
     texts = [fields for name, fields in log.events if name.startswith("tg prompt")]
     _eq(any("fix the build" in str(value) for fields in texts for value in fields.values()), False)
     _eq(_prompt_notes(_say(core, 12, "/compact")), [(prompts.Reply.REFUSED_COMMAND.text, 12)])
@@ -3675,7 +3679,7 @@ def _check_core_prompt_dialog(tmp: Path) -> None:
                                 _hook("Stop", SID, pane="%1")])], 1002.0)
     _eq(_prompt_jobs(done), [(31, ("after the dialog",))])
     held = _settle(core, done, prompts.Outcome.HELD_DIALOG, 1003.0)
-    _eq((_prompt_notes(held), _prompt_jobs(held)), ([], []))
+    _eq((_prompt_notes(held), _prompt_jobs(held)), ([(prompts.Reply.HELD_DIALOG.reaction, 31)], []))
     _eq(_prompt_jobs(core.handle([], 1012.9)), [])
     retry = core.handle([], 1013.0)
     _eq(_prompt_jobs(retry), [(31, ("after the dialog",))])
@@ -3727,7 +3731,7 @@ def _check_core_prompt_restart(tmp: Path) -> None:
     effects = again.handle([], 2000.0)
     # The queued reply never left, so the durable outbox sends it first.
     _eq((_prompt_notes(effects), effects.commit),
-        ([(prompts.Reply.QUEUED.text, 41), (prompts.Reply.DROPPED.text, 41)], True))
+        ([(prompts.Reply.QUEUED.reaction, 41), (prompts.Reply.DROPPED.text, 41)], True))
     _eq(again.snapshot().prompts, [])
     _eq([op.silent for op in effects.ops if isinstance(op, model.SendNote)], [True, False])
     store.save_state(path, again.snapshot())
@@ -3806,6 +3810,63 @@ def _check_core_prompt_threading(tmp: Path) -> None:
     _eq(_answers(again.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="After.")])], 2000.0))[-1],
         [None])
     _eq(any("what is" in name or "restart" in name for name, _ in log.events), False)
+
+
+def _check_core_answered_reaction(tmp: Path) -> None:
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    _typed(core, 51, "what is 7+7", 1000.0)
+    answered = _stop(core, "14", 1002.0)
+    posts = _messages(answered)
+    _eq(_answers(answered), [[51]])
+    _eq(_prompt_notes(answered), [])
+    refused = core.handle([model.OpResult(posts[0], model.Refused("Bad Request"), None)], 1003.0)
+    _eq(_prompt_notes(refused), [])
+    core = core_module.Core.start(store.Saved())
+    _open_session(core)
+    _typed(core, 51, "what is 7+7", 1000.0)
+    posts = _messages(_stop(core, "14", 1002.0))
+    marked = core.handle([_accept(op) for op in posts], 1003.0)
+    note = next(op for op in marked.ops if isinstance(op, model.SendNote))
+    _eq((note.html, note.reply_to, note.reaction, note.priority, note.silent),
+        ("\U0001F389", 51, True, model.Priority.REPLY, True))
+    _eq(telegram.calls_for(note, CHAT),
+        (("setMessageReaction", {"chat_id": CHAT, "message_id": 51,
+                                 "reaction": [{"type": "emoji", "emoji": "\U0001F389"}]}),))
+    _eq(_prompt_notes(core.handle([], 1004.0)), [])
+    core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal")])], 1005.0)
+    plain = _messages(_stop(core, "Plain.", 1006.0))
+    _eq(_prompt_notes(core.handle([_accept(op) for op in plain], 1007.0)), [])
+    _typed(core, 52, "this one fails", 1008.0)
+    failed = core.handle([_batch([_hook("StopFailure", SID, pane="%1", error="rate_limit")])], 1009.0)
+    held = [m for m in _messages(failed) if m.post.reply_to == 52]
+    _eq([m.post.error for m in held], [True])
+    path = tmp / "error-state.json"
+    store.save_state(path, core.snapshot())
+    _eq([row[6:] for row in json.loads(path.read_text(encoding="utf-8"))["messages"] if row[6:][:1] == [52]],
+        [[52, True]])
+    again = core_module.Core.start(store.load_state(path))
+    revived = [op for op in again.handle([], 2000.0).ops if isinstance(op, model.PostMessage)
+               and op.post.reply_to == 52]
+    _eq([op.post.error for op in revived], [True])
+    flame = next(op for op in core.handle([_accept(op) for op in held], 1010.0).ops if isinstance(op, model.SendNote))
+    _eq((flame.html, flame.reply_to, flame.reaction, flame.priority), ("\U0001F525", 52, True, model.Priority.REPLY))
+    # eyes and party popper are both REPLY-tier notes on one message: the outbox sends them in note order
+    eyes = model.SendNote(SID, 42, 1, "\U0001F440", True, model.Priority.REPLY, 51, True)
+    party = model.SendNote(SID, 42, 2, "\U0001F389", True, model.Priority.REPLY, 51, True)
+    box = telegram.Outbox()
+    box.put(eyes, 0.0)
+    box.put(party, 0.0)
+    _eq(_drain(box, 0.0), [eyes, party])
+    # and a party popper never passes eyes that are backing off
+    box = telegram.Outbox()
+    box.put(eyes, 0.0)
+    entry, _ = box.next_due(0.0)
+    box.requeue(entry, 5.0, 0, 1)
+    box.put(party, 0.0)
+    _eq(box.next_due(0.0)[0], None)
+    later, _ = box.next_due(5.0)
+    _eq(later.op, eyes)
 
 
 def _check_core_untyped_prompt_echo(tmp: Path) -> None:
@@ -4302,11 +4363,9 @@ def _check_core_now(tmp: Path) -> None:
     after = idle.handle([model.Update(idle.last_update_id + 1, model.Text(42, 50, 1, "after now"))], 1002.0)
     _eq(idle.snapshot().prompts, [[SID, 50]])
     _eq([op.html for op in after.ops if isinstance(op, model.SendNote) and op.reply_to == 50],
-        [asks.escape(prompts.Reply.QUEUED.text)])
+        [prompts.Reply.QUEUED.reaction])
 
-    for outcome, reply in [(commands.NowOutcome.DIALOG, commands.CommandReply.NOW_DIALOG),
-                           (commands.NowOutcome.DRAFT, commands.CommandReply.NOW_DRAFT),
-                           (commands.NowOutcome.UNKNOWN, commands.CommandReply.NOW_UNKNOWN),
+    for outcome, reply in [(commands.NowOutcome.UNKNOWN, commands.CommandReply.NOW_UNKNOWN),
                            (commands.NowOutcome.NORMAL, commands.CommandReply.NOW_NORMAL),
                            (commands.NowOutcome.ANSWER_BUSY, commands.CommandReply.ANSWER_BUSY),
                            (commands.NowOutcome.FAILED, commands.CommandReply.TERMINAL_FAILED),
@@ -4318,6 +4377,20 @@ def _check_core_now(tmp: Path) -> None:
         note = next(op for op in result.ops if isinstance(op, model.SendNote))
         _eq((note.html, note.silent, note.reply_to), (asks.escape(reply.text), reply.silent, 60))
         _eq(other.echoes.take("x", sid, 1000.5), None)
+
+    for outcome, reply in [(commands.NowOutcome.DIALOG, commands.CommandReply.NOW_DIALOG),
+                           (commands.NowOutcome.DRAFT, commands.CommandReply.NOW_DRAFT)]:
+        other = _command_core()
+        sent = _send_command(other, "now", "x", message_id=60)
+        sent_job = next(j for j in sent.jobs if isinstance(j, model.NowJob))
+        result = other.handle([model.NowDone(sent_job, outcome)], 1000.5)
+        note = next(op for op in result.ops if isinstance(op, model.SendNote))
+        _eq((note.html, note.silent, note.reply_to, note.reaction, note.priority, reply.text),
+            (reply.reaction, True, 60, True, model.Priority.REPLY, None))
+        _eq(telegram.calls_for(note, CHAT)[0][0], "setMessageReaction")
+        _eq(other.echoes.take("x", sid, 1000.5), None)
+    _eq((commands.CommandReply.NOW_DIALOG.reaction, commands.CommandReply.NOW_DRAFT.reaction),
+        ("\U0001F914", "\U0001F54A"))
 
     for args, reply in (("", commands.CommandReply.NOW_USAGE),
                         ("/compact", commands.CommandReply.NOW_COMMAND),
@@ -4339,7 +4412,7 @@ def _check_core_now(tmp: Path) -> None:
                               tool_input=BASH_ASK)])], 1000.0)
     blocked = _send_command(ask, "now", "x", message_id=48)
     _eq(([j for j in blocked.jobs if isinstance(j, model.NowJob)], _command_notes(blocked)),
-        ([], [(asks.escape(commands.CommandReply.NOW_DIALOG.text), 48)]))
+        ([], [(commands.CommandReply.NOW_DIALOG.reaction, 48)]))
     texts = [fields for name, fields in log.events if name in ("tg command", "tg command done", "tg command now")]
     _eq(any("steer" in repr(fields) for fields in texts), False)
 
@@ -4513,7 +4586,8 @@ def _check_golden_commands(root: Path) -> tuple[int, int]:
             document["keys"])
 
     def replies() -> None:
-        _eq({reply.value: reply.text for reply in commands.CommandReply}, document["replies"])
+        _eq({reply.value: {"text": reply.text, "reaction": reply.reaction} for reply in commands.CommandReply},
+            document["replies"])
 
     def screens() -> None:
         for case in document["screens"]:
@@ -4668,8 +4742,9 @@ def _check_golden_prompts(root: Path) -> tuple[int, int]:
                 _eq([case, prompts.decide(state).value], [case, case["decision"]])
 
         checks = [
-            ("replies", lambda: _eq({reply.value: {"text": reply.text, "silent": reply.silent}
-                                     for reply in prompts.Reply}, document["replies"])),
+            ("replies", lambda: _eq({reply.value: {"text": reply.text, "reaction": reply.reaction,
+                                                   "silent": reply.silent} for reply in prompts.Reply},
+                                    document["replies"])),
             ("retry", lambda: _eq(prompts.RETRY_S, float(document["retry_s"]))),
             ("lag retry", lambda: _eq(prompts.LAG_RETRY_S, float(document["lag_retry_s"]))),
             ("move wait", lambda: _eq(prompts.MOVE_WAIT_S, float(document["move_wait_s"]))),
@@ -4837,6 +4912,8 @@ def main(argv: list[str]) -> int:
             ("each Telegram prompt's answer or error replies to it, two queued prompts each get their own, a "
              "multi-part answer replies once, and a terminal turn, an interrupted turn, or a restart threads nothing",
              lambda: _check_core_prompt_threading(tmp)),
+            ("a posted answer puts a party popper on the prompt it answers, and a refused, plain, or unthreaded one "
+             "puts none", lambda: _check_core_answered_reaction(tmp)),
             ("a held or failed prompt leaves no echo, so the same text typed at the terminal is echoed and its answer "
              "threads nothing", lambda: _check_core_untyped_prompt_echo(tmp)),
             ("a held message row has a 7th reply_to column only when threaded, so a v32 bridge keeps the rest, and "

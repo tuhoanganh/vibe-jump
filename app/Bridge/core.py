@@ -346,6 +346,7 @@ class Core:
         messages = [[mid, str(held.session_id), list(held.post.parts), held.post.silent,
                      held.post.html, int(held.post.priority)]
                     + ([] if held.post.reply_to is None else [held.post.reply_to])
+                    + ([True] if held.post.error else [])
                     for mid, held in self.messages.items()]
         return store.Saved(
             last_update_id=self.last_update_id,
@@ -500,7 +501,9 @@ class Core:
                 self._reply_progress(session_id, reply)
                 self.last_replies[session_id] = reply
             self._flush_progress(session_id, track=False)
-            posts = (replace(posts[0], reply_to=self.turn_prompts.pop(session_id, None)),) + posts[1:]
+            reply_to = self.turn_prompts.pop(session_id, None)
+            posts = (replace(posts[0], reply_to=reply_to,
+                             error=kind is EventKind.STOP_FAILURE and reply_to is not None),) + posts[1:]
         for post in posts:
             self._hold(session_id, post)
 
@@ -913,10 +916,14 @@ class Core:
         self._command_reply(job.session_id, job.message_id, reply)
 
     def _command_reply(self, session_id: SessionId, message_id: int, reply: commands.CommandReply) -> None:
+        if reply.reaction is not None:
+            self._command_react(session_id, message_id, reply.reaction)
+            return
         self._add_note(str(session_id), asks.escape(reply.text), reply.silent, Priority.NOTICE, message_id)
 
-    def _command_react(self, session_id: SessionId, message_id: int) -> None:
-        self._add_note(str(session_id), "\U0001F440", True, Priority.REPLY, message_id, reaction=True)
+    def _command_react(self, session_id: SessionId, message_id: int,
+                       emoji: str = prompts.Reply.DELIVERED.reaction) -> None:
+        self._add_note(str(session_id), emoji, True, Priority.REPLY, message_id, reaction=True)
 
     def _on_screen_done(self, done: ScreenDone) -> None:
         job = done.job
@@ -1005,10 +1012,10 @@ class Core:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
 
     def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
-        reaction = reply is prompts.Reply.DELIVERED
-        # The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
-        self._add_note(str(session_id), reply.text, reply.silent, Priority.REPLY if reaction else Priority.NOTICE,
-                       message_id, reaction=reaction)
+        emoji = reply.reaction
+        # A reaction marks the owner's own message, so it waits behind no answer queued after it.
+        self._add_note(str(session_id), reply.text if emoji is None else emoji, reply.silent,
+                       Priority.NOTICE if emoji is None else Priority.REPLY, message_id, reaction=emoji is not None)
         self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
 
     def _prompt_refs(self) -> list[list]:
@@ -1205,7 +1212,11 @@ class Core:
                 self._log(f"tg message failed {_sid8(op.session_id)}")
                 return True
             self._progress_sent(op.session_id, op.message, reply)
-            return self.messages.pop(op.message, None) is not None
+            sent = self.messages.pop(op.message, None) is not None
+            if sent and op.post.reply_to is not None:
+                self._respond(op.session_id, op.post.reply_to,
+                              prompts.Reply.ERRORED if op.post.error else prompts.Reply.ANSWERED)
+            return sent
         return False
 
     def _apply_agent_post(self, op: PostAgentList, reply, refused: bool) -> bool:
@@ -1533,10 +1544,13 @@ def _note_from(item: object) -> tuple[int, Note] | None:
 
 
 def _held_from(item: object) -> tuple[int, HeldMessage] | None:
-    if not isinstance(item, list) or len(item) not in (6, 7):
+    if not isinstance(item, list) or len(item) not in (6, 7, 8):
         return None
     message_id, session_id, parts, silent, html, priority = item[:6]
-    reply_to = item[6] if len(item) == 7 else None
+    reply_to = item[6] if len(item) >= 7 else None
+    error = item[7] if len(item) == 8 else False
+    if not isinstance(error, bool) or (error and reply_to is None):
+        return None
     if reply_to is not None and (isinstance(reply_to, bool) or not isinstance(reply_to, int)):
         return None
     if isinstance(message_id, bool) or not isinstance(message_id, int):
@@ -1553,7 +1567,7 @@ def _held_from(item: object) -> tuple[int, HeldMessage] | None:
         level = Priority(priority)
     except ValueError:
         return None
-    return message_id, HeldMessage(SessionId(session_id), MessagePost(tuple(parts), silent, html, level, reply_to))
+    return message_id, HeldMessage(SessionId(session_id), MessagePost(tuple(parts), silent, html, level, reply_to, error))
 
 
 def _sid8(session_id: SessionId) -> str:

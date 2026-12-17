@@ -96,24 +96,35 @@ enum PromptReply: String, CaseIterable, Sendable {
     case dropped
     /// Not a message: the bridge marks the owner's prompt with this reaction once it is typed.
     case delivered
+    /// Not a message: the bridge marks the owner's prompt with this reaction when the turn's answer posts.
+    case answered
+    /// Not a message: the bridge marks the owner's prompt with this reaction when the turn ends in an error reply.
+    case errored
 
-    var text: String {
+    /// The emoji a reaction reply puts on the owner's message. A text reply has none.
+    var reaction: String? {
         switch self {
-        case .queued: "Claude is busy, so your prompt is queued."
+        case .queued, .heldBusy, .heldQuiet: "🥱"
+        case .heldDialog: "🤔"
+        case .heldDraft, .heldCleared: "🕊"
+        case .delivered: "👀"
+        case .answered: "🎉"
+        case .errored: "🔥"
+        default: nil
+        }
+    }
+
+    var text: String? {
+        switch self {
+        case .queued, .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldQuiet, .delivered, .answered, .errored: nil
         case .ended: "This session has ended."
         case .readOnly: "This session has no terminal VibeJump can type into, so it is read-only from Telegram."
         case .refusedCommand: "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it."
         case .refusedControl: "This prompt has a control character VibeJump can't type, so it wasn't sent."
-        case .heldDialog: "Claude is showing a dialog, so your prompt waits."
-        case .heldDraft: "Claude's input box has unsent text, so your prompt waits."
-        case .heldCleared: "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next."
-        case .heldBusy: "Claude is still working, so your prompt waits."
         case .heldUnknown: "VibeJump can't read Claude's input box, so your prompt waits."
-        case .heldQuiet: "A key was just sent to Claude's terminal, so your prompt waits a few seconds."
         case .heldNormal: "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode."
         case .failed: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
         case .dropped: "Dropped: VibeJump restarted. Send it again."
-        case .delivered: "👀"
         }
     }
 
@@ -177,7 +188,8 @@ struct QueuedPrompt: Equatable, Sendable {
 
 /// One session's prompts. A prompt goes out only while the gate says deliver, one per move into a deliverable
 /// state: after a delivery the next waits until the session has left that state and come back, or until
-/// `moveWait` has passed with no move seen. Each prompt gets at most one waiting reply, queued or held, over its life.
+/// `moveWait` has passed with no move seen. Each prompt gets at most one waiting text reply over its life; a reaction
+/// reply is sent whenever it changes the reaction already on the message and never counts as that text reply.
 struct PromptQueue: Sendable {
     static let retry: TimeInterval = 10
     static let lagRetry: TimeInterval = 1
@@ -205,6 +217,9 @@ struct PromptQueue: Sendable {
         return decision == .queue && !state.ask && state.phase == interruptedIn ? .deliver : decision
     }
 
+    /// The reaction last sent for each prompt message, so a repeated hold does not set it again.
+    private var reactions: [Int: String] = [:]
+
     /// What persists, with no text: the prompt being delivered, then the waiting ones in order.
     var refs: [Int] { (inflight.map { [$0.id] } ?? []) + items.map(\.id) }
 
@@ -216,6 +231,7 @@ struct PromptQueue: Sendable {
             let reply: PromptReply = decision == .ended ? .ended : .readOnly
             let out = items.map { PromptAction.reply($0.id, reply) }
             told.subtract(items.map(\.id))
+            for item in items { reactions[item.id] = nil }
             items = []
             retryAt = nil
             moveDeadline = nil
@@ -247,7 +263,7 @@ struct PromptQueue: Sendable {
         var out = drain(now: now)
         if !out.contains(where: { if case .dispatch(id, _) = $0 { true } else { false } }) {
             out.append(.reply(id, .queued))
-            told.insert(id)
+            reactions[id] = PromptReply.queued.reaction
         }
         return out
     }
@@ -264,17 +280,21 @@ struct PromptQueue: Sendable {
             // A move seen while the prompt was typed is the one to wait for: still under way, or already over.
             moveDeadline = GateDecision.decide(state) == .deliver && !movedInFlight ? now + Self.moveWait : nil
             told.remove(id)
+            reactions[id] = nil
             out = [.reply(id, .delivered)]
         case .failed:
             told.remove(id)
+            reactions[id] = nil
             out = [.reply(id, .failed)]
         case .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldUnknown, .heldQuiet, .heldNormal:
             switch GateDecision.decide(state) {
             case .ended:
                 told.remove(id)
+                reactions[id] = nil
                 out = [.reply(id, .ended)]
             case .readOnly:
                 told.remove(id)
+                reactions[id] = nil
                 out = [.reply(id, .readOnly)]
             case .deliver, .queue:
                 items.insert(item, at: 0)
@@ -285,8 +305,17 @@ struct PromptQueue: Sendable {
                 } else {
                     retryAt = now + Self.retry
                 }
-                if let held = outcome.held, !told.contains(id) { out = [.reply(id, held)] }
-                told.insert(id)
+                if let held = outcome.held {
+                    if let emoji = held.reaction {
+                        if reactions[id] != emoji {
+                            out = [.reply(id, held)]
+                            reactions[id] = emoji
+                        }
+                    } else if !told.contains(id) {
+                        out = [.reply(id, held)]
+                        told.insert(id)
+                    }
+                }
             }
         }
         return out + drain(now: now)

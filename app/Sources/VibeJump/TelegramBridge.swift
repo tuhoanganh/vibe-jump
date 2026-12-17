@@ -169,8 +169,8 @@ enum TopicOp: Equatable, Sendable {
     var queuePriority: TelegramPriority {
         switch self {
         case .postStatus, .editStatus, .pinStatus, .probeTopic: .status
-        // The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
-        case .notice(_, _, _, .delivered, _): .reply
+        // A reaction marks the owner's own message, so it waits behind no answer queued after it.
+        case .notice(_, _, _, let reply, _) where reply.reaction != nil: .reply
         case .postOpening, .editOpening, .notice, .commandReply: .notice
         case .postMessage(_, _, let post): post.priority
         case .deleteMessage: .reply
@@ -267,11 +267,11 @@ enum TopicOp: Equatable, Sendable {
             if silent { fields["disable_notification"] = true }
             if html { fields["parse_mode"] = "HTML" }
             return [.json("sendMessage", fields)]
-        case .notice(_, _, let replyTo, .delivered, _):
+        case .notice(_, _, let replyTo, let reply, _) where reply.reaction != nil:
             return [.json("setMessageReaction", ["chat_id": chatId, "message_id": replyTo,
-                                                 "reaction": [["type": "emoji", "emoji": PromptReply.delivered.text]]])]
+                                                 "reaction": [["type": "emoji", "emoji": reply.reaction ?? ""]]])]
         case .notice(_, let threadId, let replyTo, let reply, _):
-            var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": reply.text,
+            var fields: [String: Any] = ["chat_id": chatId, "message_thread_id": threadId, "text": reply.text ?? "",
                                          "reply_parameters": ["message_id": replyTo, "allow_sending_without_reply": true]]
             if reply.silent { fields["disable_notification"] = true }
             return [.json("sendMessage", fields)]
@@ -296,6 +296,8 @@ struct MessagePost: Equatable, Sendable {
     let sequence: Int
     /// The owner's Telegram prompt this message answers. Only the first part replies to it.
     var replyTo: Int? = nil
+    /// An error reply: the prompt it answers gets a flame, not a party popper.
+    var error = false
 }
 
 /// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
@@ -936,7 +938,7 @@ final class TelegramBridge {
                 text = TopicStatus.text(for: live, usage: store.usage[SessionKey.local],
                                         readOnly: TopicStatus.readOnly(live), now: now)
             } else {
-                text = CommandReply.ended.text
+                text = CommandReply.ended.text ?? ""
             }
             commandReply(key, threadId: threadId, replyTo: messageId, text: text, html: false, silent: true)
         case .now(let lines):
@@ -977,7 +979,12 @@ final class TelegramBridge {
     }
 
     private func commandReply(_ key: SessionKey, threadId: Int, replyTo: Int, reply: CommandReply, id: Int? = nil) {
-        commandReply(key, threadId: threadId, replyTo: replyTo, text: reply.text, html: false, silent: reply.silent)
+        if let reaction = reply.promptReaction {
+            notice(key, replyTo: replyTo, reaction)
+            return
+        }
+        commandReply(key, threadId: threadId, replyTo: replyTo, text: reply.text ?? "", html: false,
+                     silent: reply.silent)
     }
 
     private func commandReply(_ key: SessionKey, threadId: Int, replyTo: Int, text: String, html: Bool, silent: Bool) {
@@ -1149,6 +1156,7 @@ final class TelegramBridge {
             switch result {
             case .ok(let reply):
                 progressSent(key, post.sequence, reply)
+                if let replyTo = post.replyTo { notice(key, replyTo: replyTo, post.error ? .errored : .answered) }
             case .failed:
                 progress[key]?.posts.removeAll { $0.sequence == post.sequence && $0.messageId == nil }
             default:
@@ -1361,8 +1369,9 @@ final class TelegramBridge {
             }
         case .failure(_, let kind):
             flushProgress(key, track: false)
+            let replyTo = turnPrompts.removeValue(forKey: key)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
-                                 sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
+                                 sequence: nextSequence(), replyTo: replyTo, error: replyTo != nil)]
         case .compacting(_, let started):
             let line = started ? "🗜 Compacting the conversation" : "✅ Compaction finished"
             posts = [MessagePost(parts: [line], silent: true, html: false,
@@ -1722,8 +1731,8 @@ final class TelegramBridge {
                 + (post.replyTo.map { " reply=\($0)" } ?? "")
         case .postList, .editList, .ask:
             return nil
-        case .notice(_, let threadId, let replyTo, .delivered, _):
-            return "tg prompt react \(id) thread=\(threadId) message=\(replyTo)"
+        case .notice(_, let threadId, let replyTo, let reply, _) where reply.reaction != nil:
+            return "tg prompt react \(id) thread=\(threadId) message=\(replyTo) \(reply.rawValue)"
         case .notice(_, let threadId, let replyTo, let reply, _):
             return "tg prompt reply \(id) thread=\(threadId) message=\(replyTo) \(reply.rawValue)"
         case .commandReply(_, let threadId, let replyTo, _, _, _, _):

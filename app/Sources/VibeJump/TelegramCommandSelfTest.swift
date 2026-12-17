@@ -484,7 +484,9 @@ extension SelfTest {
             row["args"] = args
             return row
         }
-        let replies = Dictionary(uniqueKeysWithValues: CommandReply.allCases.map { ($0.rawValue, $0.text) })
+        let replies = Dictionary(uniqueKeysWithValues: CommandReply.allCases.map {
+            ($0.rawValue, ["text": $0.text as Any? ?? NSNull(), "reaction": $0.reaction as Any? ?? NSNull()] as [String: Any])
+        })
         let keys: [String: [String: Any]] = Dictionary(uniqueKeysWithValues: CommandKey.allCases.map { key in
             (key.rawValue, ["label": key.label, "tmux": key.tmux, "bytes": key.bytes] as [String: Any])
         })
@@ -776,7 +778,7 @@ extension SelfTest {
             check("screen \(screen.name) has the pre header",
                   got.hasPrefix("\(screen.columns)x\(screen.height)\n<pre>") && got.hasSuffix("</pre>"), got)
         }
-        check("no reply text has a long dash", !CommandReply.allCases.contains { $0.text.contains("\u{2014}") })
+        check("no reply text has a long dash", !CommandReply.allCases.contains { $0.text?.contains("\u{2014}") == true })
     }
 
     private static func commandDir(_ name: String) -> URL {
@@ -945,9 +947,11 @@ extension SelfTest {
         nowDraft.apply(.stop(lastAssistantMessage: "Ready."))
         nowDraft.terminal.nowOutcomes = [.draft]
         await nowDraft.command("now", "x", messageId: 84)
-        check("bridge: /now on a draft refuses now_draft",
-              nowDraft.replies().map(\.text) == [CommandReply.nowDraft.text]
-                  && nowDraft.terminal.nowCalls.count == 1)
+        let draftNotices = nowDraft.notices()
+        check("bridge: /now on a draft marks the command with a dove and sends no text",
+              draftNotices.map { "\($0.0) \($0.1.rawValue)" } == ["84 held_draft"]
+                  && draftNotices.allSatisfy { $0.1.reaction == "\u{1F54A}" }
+                  && nowDraft.terminal.nowCalls.count == 1, "\(draftNotices)")
         nowDraft.terminal.nowOutcomes = [.partial]
         await nowDraft.command("now", "x", messageId: 85)
         let partial = nowDraft.replies()
@@ -961,9 +965,11 @@ extension SelfTest {
                                          session: nowAsk.sid, host: nil, pane: nil, iterm: nowAsk.hookIterm))
         _ = nowAsk.replies()
         await nowAsk.command("now", "x", messageId: 86)
-        check("bridge: /now with an ask pending replies now_dialog and reads no box",
-              nowAsk.replies().map(\.text) == [CommandReply.nowDialog.text]
-                  && nowAsk.terminal.nowCalls.isEmpty)
+        let askNotices = nowAsk.notices()
+        check("bridge: /now with an ask pending marks the command with a thinking face and reads no box",
+              askNotices.map { "\($0.0) \($0.1.rawValue)" } == ["86 held_dialog"]
+                  && askNotices.allSatisfy { $0.1.reaction == "\u{1F914}" }
+                  && nowAsk.terminal.nowCalls.isEmpty, "\(askNotices)")
 
         let nowEnded = CommandRig(dir: commandDir("now-ended"))
         defer { try? FileManager.default.removeItem(at: nowEnded.dir) }
