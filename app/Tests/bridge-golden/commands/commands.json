@@ -8,7 +8,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -21,7 +21,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -34,7 +34,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -47,7 +47,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -60,7 +60,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -73,7 +73,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -86,7 +86,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -99,7 +99,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -112,7 +112,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -125,7 +125,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -138,7 +138,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -151,7 +151,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -164,7 +164,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -177,7 +177,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -190,7 +190,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -203,7 +203,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -216,7 +216,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -229,7 +229,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -242,7 +242,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -255,7 +255,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -268,7 +268,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -281,7 +281,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -294,7 +294,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -307,7 +307,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -320,7 +320,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -333,7 +333,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -346,7 +346,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -359,7 +359,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -372,7 +372,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -385,7 +385,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -398,7 +398,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -411,7 +411,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -424,7 +424,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -437,7 +437,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -450,7 +450,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -463,7 +463,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -476,7 +476,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -490,7 +490,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -504,7 +504,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -518,7 +518,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -532,7 +532,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -546,7 +546,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -560,7 +560,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -574,7 +574,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -588,7 +588,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -602,7 +602,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -616,7 +616,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -630,7 +630,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -644,7 +644,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -658,7 +658,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -672,7 +672,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -686,7 +686,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -700,7 +700,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -714,7 +714,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -728,7 +728,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -742,7 +742,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -756,7 +756,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -770,7 +770,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -784,7 +784,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -798,7 +798,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -812,7 +812,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -826,7 +826,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -840,7 +840,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -854,7 +854,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -868,7 +868,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -882,7 +882,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -896,7 +896,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -910,7 +910,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -924,7 +924,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -938,7 +938,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -952,7 +952,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -966,7 +966,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -980,7 +980,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -994,7 +994,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -1008,7 +1008,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -1022,7 +1022,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -1036,7 +1036,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -1050,7 +1050,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -1064,7 +1064,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -1078,7 +1078,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -1092,7 +1092,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -1106,7 +1106,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "starting",
       "terminal" : true,
@@ -1120,7 +1120,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -1134,7 +1134,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "starting",
       "terminal" : true,
@@ -1148,7 +1148,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -1162,7 +1162,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "starting",
       "terminal" : true,
@@ -1176,7 +1176,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -1190,7 +1190,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "starting",
       "terminal" : true,
@@ -1204,7 +1204,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -1218,7 +1218,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "working",
       "terminal" : true,
@@ -1232,7 +1232,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -1246,7 +1246,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "working",
       "terminal" : true,
@@ -1260,35 +1260,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "working",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "interrupted" : true,
-      "phase" : "working",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -1302,7 +1274,35 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "local",
+      "interrupted" : true,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "working",
       "terminal" : true,
@@ -1316,7 +1316,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -1330,7 +1330,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "thinking",
       "terminal" : true,
@@ -1344,7 +1344,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -1358,7 +1358,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "thinking",
       "terminal" : true,
@@ -1372,35 +1372,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "interrupted" : true,
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -1414,7 +1386,35 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "local",
+      "interrupted" : true,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "thinking",
       "terminal" : true,
@@ -1428,7 +1428,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -1442,7 +1442,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
@@ -1456,7 +1456,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -1470,7 +1470,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
@@ -1484,7 +1484,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -1498,7 +1498,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
@@ -1512,7 +1512,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -1526,7 +1526,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
@@ -1540,7 +1540,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -1554,7 +1554,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "compacting",
       "terminal" : true,
@@ -1568,7 +1568,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -1582,7 +1582,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "compacting",
       "terminal" : true,
@@ -1596,7 +1596,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -1610,7 +1610,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "compacting",
       "terminal" : true,
@@ -1624,7 +1624,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -1638,7 +1638,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "compacting",
       "terminal" : true,
@@ -1652,7 +1652,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -1666,7 +1666,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "failed",
       "terminal" : true,
@@ -1680,7 +1680,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -1694,7 +1694,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "failed",
       "terminal" : true,
@@ -1708,7 +1708,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -1722,7 +1722,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "failed",
       "terminal" : true,
@@ -1736,7 +1736,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -1750,7 +1750,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "failed",
       "terminal" : true,
@@ -1764,7 +1764,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -1778,7 +1778,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
@@ -1792,7 +1792,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -1806,7 +1806,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
@@ -1820,7 +1820,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -1834,7 +1834,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
@@ -1848,7 +1848,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -1862,7 +1862,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
@@ -1876,7 +1876,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -1890,7 +1890,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "question",
       "terminal" : true,
@@ -1904,7 +1904,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -1918,7 +1918,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "question",
       "terminal" : true,
@@ -1932,7 +1932,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -1946,7 +1946,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "question",
       "terminal" : true,
@@ -1960,7 +1960,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -1974,7 +1974,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "question",
       "terminal" : true,
@@ -1988,7 +1988,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2002,7 +2002,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
@@ -2016,7 +2016,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2030,7 +2030,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
@@ -2044,7 +2044,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2058,7 +2058,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
@@ -2072,7 +2072,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2086,7 +2086,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
@@ -2100,7 +2100,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2114,7 +2114,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
@@ -2128,7 +2128,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2142,7 +2142,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
@@ -2156,7 +2156,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2170,7 +2170,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
@@ -2184,7 +2184,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2198,7 +2198,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
@@ -2213,7 +2213,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2228,7 +2228,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2243,7 +2243,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2258,7 +2258,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2273,7 +2273,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2288,7 +2288,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2303,7 +2303,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2318,7 +2318,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2333,7 +2333,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2348,7 +2348,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2363,7 +2363,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2378,7 +2378,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2393,7 +2393,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -2408,7 +2408,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -2423,7 +2423,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -2438,7 +2438,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -2453,7 +2453,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -2468,7 +2468,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -2483,7 +2483,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -2498,7 +2498,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -2513,7 +2513,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -2528,7 +2528,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -2543,7 +2543,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -2558,7 +2558,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -2573,7 +2573,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -2588,7 +2588,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -2603,7 +2603,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -2618,7 +2618,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -2633,7 +2633,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -2648,7 +2648,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -2663,7 +2663,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -2678,7 +2678,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -2693,7 +2693,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2708,7 +2708,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2723,7 +2723,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2738,7 +2738,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -2753,7 +2753,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2768,7 +2768,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2783,7 +2783,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2798,7 +2798,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -2813,7 +2813,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2828,7 +2828,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2843,7 +2843,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2858,7 +2858,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -2873,7 +2873,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2888,7 +2888,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2903,7 +2903,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2918,7 +2918,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -2933,7 +2933,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2948,7 +2948,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2963,7 +2963,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2978,7 +2978,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -2993,7 +2993,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3008,7 +3008,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3023,7 +3023,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3038,7 +3038,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3053,7 +3053,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -3068,7 +3068,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -3083,7 +3083,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -3098,7 +3098,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -3113,7 +3113,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3128,7 +3128,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3143,7 +3143,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3158,7 +3158,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3173,7 +3173,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -3188,7 +3188,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -3203,7 +3203,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -3218,7 +3218,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -3233,7 +3233,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3248,7 +3248,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3263,7 +3263,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3278,7 +3278,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3293,7 +3293,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3308,7 +3308,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3323,7 +3323,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3338,7 +3338,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3353,7 +3353,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3368,7 +3368,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3383,7 +3383,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3398,7 +3398,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3412,12 +3412,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3426,34 +3426,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
-      "interrupted" : false,
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "kill_mac"
-    },
-    {
-      "action" : "confirm_kill",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -3462,16 +3435,43 @@
     {
       "action" : "reply",
       "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "local",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_local"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
       "ask" : false,
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3480,7 +3480,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -3493,12 +3493,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3507,7 +3507,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -3520,12 +3520,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3534,34 +3534,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
-      "interrupted" : false,
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "kill_mac"
-    },
-    {
-      "action" : "confirm_kill",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -3570,16 +3543,43 @@
     {
       "action" : "reply",
       "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "local",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_local"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
       "ask" : false,
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3588,7 +3588,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3601,12 +3601,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3615,7 +3615,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -3628,12 +3628,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3642,34 +3642,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
-      "interrupted" : false,
-      "phase" : "compacting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "compacting",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "kill_mac"
-    },
-    {
-      "action" : "confirm_kill",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -3678,16 +3651,43 @@
     {
       "action" : "reply",
       "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "local",
+      "interrupted" : false,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_local"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
       "ask" : false,
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3696,7 +3696,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3709,12 +3709,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3723,7 +3723,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -3736,12 +3736,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3750,34 +3750,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
-      "interrupted" : false,
-      "phase" : "permission",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "permission",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "kill_mac"
-    },
-    {
-      "action" : "confirm_kill",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "kill"
-      },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -3786,16 +3759,43 @@
     {
       "action" : "reply",
       "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "local",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_local"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
       "ask" : false,
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3804,7 +3804,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3817,12 +3817,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3831,7 +3831,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -3844,12 +3844,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3858,7 +3858,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3871,12 +3871,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "confirm_kill",
@@ -3885,7 +3885,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -3898,7 +3898,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3912,7 +3912,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3926,7 +3926,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3940,7 +3940,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -3954,46 +3954,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
-      "interrupted" : false,
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "mac",
-      "interrupted" : false,
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -4006,7 +3967,46 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "local",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "remote",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4019,7 +4019,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4032,7 +4032,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4045,7 +4045,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4058,7 +4058,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4071,7 +4071,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4084,7 +4084,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4097,7 +4097,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4110,7 +4110,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4123,7 +4123,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4136,7 +4136,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4149,7 +4149,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4162,7 +4162,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4175,7 +4175,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4188,7 +4188,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4201,7 +4201,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4214,7 +4214,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4227,7 +4227,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4240,7 +4240,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4253,7 +4253,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4266,7 +4266,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4279,7 +4279,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4292,7 +4292,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4305,7 +4305,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4318,7 +4318,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -4331,7 +4331,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -4344,7 +4344,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -4357,7 +4357,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -4370,7 +4370,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -4383,7 +4383,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -4396,7 +4396,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -4409,7 +4409,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -4422,7 +4422,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -4436,7 +4436,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -4450,7 +4450,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -4464,7 +4464,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -4481,7 +4481,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -4500,7 +4500,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -4519,7 +4519,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -4536,7 +4536,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
@@ -4553,7 +4553,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4572,7 +4572,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4591,7 +4591,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4608,7 +4608,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
@@ -4625,7 +4625,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4644,7 +4644,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4663,7 +4663,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4680,7 +4680,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
@@ -4697,7 +4697,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4716,7 +4716,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4735,7 +4735,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4752,7 +4752,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
@@ -4769,7 +4769,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4788,7 +4788,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4807,7 +4807,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4824,7 +4824,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
@@ -4841,7 +4841,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4860,7 +4860,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4879,7 +4879,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4896,7 +4896,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
@@ -4913,7 +4913,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4930,7 +4930,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4947,7 +4947,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4964,7 +4964,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
@@ -4981,7 +4981,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -4998,7 +4998,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -5015,7 +5015,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -5032,7 +5032,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
@@ -5049,7 +5049,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5068,7 +5068,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5087,7 +5087,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5104,7 +5104,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5121,7 +5121,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -5138,7 +5138,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -5155,7 +5155,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -5172,7 +5172,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
@@ -5186,7 +5186,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5200,7 +5200,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5214,7 +5214,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5228,7 +5228,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5242,7 +5242,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5256,7 +5256,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5269,7 +5269,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5283,7 +5283,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5299,7 +5299,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5316,7 +5316,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5333,7 +5333,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5350,7 +5350,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
@@ -5364,7 +5364,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5377,7 +5377,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5390,7 +5390,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5403,7 +5403,7 @@
       "command" : {
         "kind" : "screen"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5416,7 +5416,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5430,7 +5430,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5444,7 +5444,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5458,7 +5458,7 @@
       "command" : {
         "kind" : "esc"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5472,7 +5472,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5486,7 +5486,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5500,7 +5500,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5514,7 +5514,7 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5529,7 +5529,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5544,7 +5544,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5559,7 +5559,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5574,7 +5574,7 @@
         "kind" : "key",
         "value" : "up"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5589,7 +5589,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5604,7 +5604,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5619,7 +5619,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5634,7 +5634,7 @@
         "kind" : "rename",
         "value" : "name"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5648,12 +5648,12 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "kill_mac"
+      "value" : "kill_local"
     },
     {
       "action" : "reply",
@@ -5662,7 +5662,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5676,7 +5676,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5689,7 +5689,7 @@
       "command" : {
         "kind" : "kill"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5703,7 +5703,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5716,7 +5716,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5729,7 +5729,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5742,7 +5742,7 @@
       "command" : {
         "kind" : "status"
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5758,7 +5758,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5777,7 +5777,7 @@
           "hi"
         ]
       },
-      "host" : "mac",
+      "host" : "local",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5794,7 +5794,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -5813,7 +5813,7 @@
           "hi"
         ]
       },
-      "host" : "vm",
+      "host" : "remote",
       "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
@@ -6218,7 +6218,7 @@
       },
       "kind" : "empty",
       "kind_without_busy" : "busy",
-      "name" : "mac-spinner-busy",
+      "name" : "local-spinner-busy",
       "rows" : [
         {
           "faint" : [
@@ -6267,7 +6267,7 @@
       },
       "kind" : "empty",
       "kind_without_busy" : "busy",
-      "name" : "mac-spinner-stop-hooks",
+      "name" : "local-spinner-stop-hooks",
       "rows" : [
         {
           "faint" : [
@@ -6310,7 +6310,7 @@
       },
       "kind" : "empty",
       "kind_without_busy" : "empty",
-      "name" : "mac-finished-idle",
+      "name" : "local-finished-idle",
       "rows" : [
         {
           "faint" : [
@@ -6801,9 +6801,9 @@
       "reaction" : null,
       "text" : "Couldn't kill the pane."
     },
-    "kill_mac" : {
+    "kill_local" : {
       "reaction" : null,
-      "text" : "VibeJump can't end Mac sessions."
+      "text" : "VibeJump can't end Local Machine sessions."
     },
     "kill_refused" : {
       "reaction" : null,
