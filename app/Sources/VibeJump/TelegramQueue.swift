@@ -23,7 +23,7 @@ struct TelegramOp: Sendable {
     let dedupe: Bool
     /// A write to the chat keeps the 1 s gap and spends the 20-per-61 s window. A callback answer writes nothing
     /// there, so it skips the gap, the window, and a held tier: the client stops the pressed button's spinner
-    /// without waiting behind the press's edit or a full window. The VM bridge's `topics.paced` is the same rule.
+    /// without waiting behind the press's edit or a full window. The Remote Machine bridge's `topics.paced` is the same rule.
     let paced: Bool
     /// The topic a message from this op lands in. A topic's messages go out in queue order whatever their tier.
     let thread: Int?
@@ -148,7 +148,7 @@ struct TelegramOutbox {
 
     /// In-between text yields its place in the topic to an ask, which blocks the owner, and to any other message
     /// only when the window lacks room for the text's unsent calls and the message's, so an answer never waits on
-    /// the budget behind it. The VM bridge's `Outbox._overtakes_progress` is the same rule.
+    /// the budget behind it. The Remote Machine bridge's `Outbox._overtakes_progress` is the same rule.
     private func overtakesProgress(_ entry: Pending, _ ahead: [Pending]) -> Bool {
         guard entry.op.priority != .progress, ahead.allSatisfy({ $0.op.priority == .progress }) else { return false }
         if entry.op.priority == .ask { return true }

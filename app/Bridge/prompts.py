@@ -131,7 +131,7 @@ _REPLY_REACTION = {
 
 class Outcome(enum.Enum):
     """What a delivery reports. A held outcome typed nothing and retries; HELD_QUIET is answer.py's quiet window
-    after a key, which only the VM has."""
+    after a key, which only the Remote Machine has."""
     DELIVERED = "delivered"
     FAILED = "failed"
     HELD_DIALOG = "held_dialog"

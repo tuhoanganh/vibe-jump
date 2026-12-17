@@ -515,7 +515,7 @@ extension SelfTest {
         return (steps, all)
     }
 
-    /// Writes bridge-golden/prompts/gate.json, the gate the VM bridge's prompts.py must reproduce.
+    /// Writes bridge-golden/prompts/gate.json, the gate the Remote Machine bridge's prompts.py must reproduce.
     static func writePromptsGolden(to outDir: URL) {
         let replies = Dictionary(uniqueKeysWithValues: PromptReply.allCases.map {
             ($0.rawValue, ["text": $0.text as Any? ?? NSNull(), "reaction": $0.reaction as Any? ?? NSNull(),
@@ -560,8 +560,8 @@ extension SelfTest {
         checkPromptDecisions()
         checkPromptScenarios()
         checkPromptBoxFixtures(samplesDir: samplesDir)
-        checkMacBoxFixtures(samplesDir: samplesDir)
-        checkMacDelivery(samplesDir: samplesDir)
+        checkLocalBoxFixtures(samplesDir: samplesDir)
+        checkLocalDelivery(samplesDir: samplesDir)
         checkStyledDelivery(samplesDir: samplesDir)
         checkITermAPI(samplesDir: samplesDir)
         checkPendingKinds()
@@ -577,104 +577,104 @@ extension SelfTest {
         checkPromptArchive()
     }
 
-    private static func macFixture(_ samplesDir: URL, _ name: String) -> String {
-        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-mac")
+    private static func localFixture(_ samplesDir: URL, _ name: String) -> String {
+        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-local")
         return (try? String(contentsOf: dir.appendingPathComponent("\(name).txt"), encoding: .utf8)) ?? ""
     }
 
-    private static func checkMacBoxFixtures(samplesDir: URL) {
-        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-mac")
+    private static func checkLocalBoxFixtures(samplesDir: URL) {
+        let dir = samplesDir.deletingLastPathComponent().appendingPathComponent("fixtures/claude-2.1.346-local")
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
               let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let screens = manifest["screens"] as? [String: [String: String]] else {
-            check("mac box: the fixture manifest reads", false, dir.path)
+            check("local box: the fixture manifest reads", false, dir.path)
             return
         }
         for name in screens.keys.sorted() {
-            let screen = macFixture(samplesDir, name)
+            let screen = localFixture(samplesDir, name)
             for (mode, vim) in [("vim", true), ("plain", false)] {
                 let got = PromptBox.classifyPlain(screen, vim: vim).kind.rawValue
-                check("mac box: \(name) reads as \(screens[name]?[mode] ?? "?") with \(mode) settings",
+                check("local box: \(name) reads as \(screens[name]?[mode] ?? "?") with \(mode) settings",
                       !screen.isEmpty && got == screens[name]?[mode], got)
             }
         }
-        check("mac box: every measured screen was read", screens.count == 5, "\(screens.count)")
+        check("local box: every measured screen was read", screens.count == 5, "\(screens.count)")
     }
 
-    private static func checkMacDelivery(samplesDir: URL) {
-        let empty = macFixture(samplesDir, "after-turn")
-        let start = macFixture(samplesDir, "start-placeholder")
+    private static func checkLocalDelivery(samplesDir: URL) {
+        let empty = localFixture(samplesDir, "after-turn")
+        let start = localFixture(samplesDir, "start-placeholder")
         let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
         func run(_ screen: ITermScreen, typing: ITermTyping = .sent, place: SessionPlace? = place, vim: Bool = true,
                  lines: [String] = ["PROMPT-SENTINEL line one", "line two"]) -> (PromptOutcome, FakeITerm, [String]) {
             let fake = FakeITerm(screen: screen, typing: typing)
             var logged: [String] = []
-            let outcome = MacPromptDelivery(script: fake, vim: { vim }, log: { logged.append($0) })
+            let outcome = LocalPromptDelivery(script: fake, vim: { vim }, log: { logged.append($0) })
                 .deliver(prompt: 90, place: place, lines: lines, sid8: "b6f2544e")
             return (outcome, fake, logged)
         }
 
         let (typed, fake, typedLog) = run(.text(empty))
-        check("mac delivery: an empty box gets the prompt once, as one write with its lines joined",
+        check("local delivery: an empty box gets the prompt once, as one write with its lines joined",
               typed == .delivered && fake.typed.count == 1 && fake.typed.first?.text == "PROMPT-SENTINEL line one\nline two",
               "\(typed) \(fake.typed)")
-        check("mac delivery: it addresses the session's iTerm2 unique ID and the screen it checked",
+        check("local delivery: it addresses the session's iTerm2 unique ID and the screen it checked",
               fake.reads == ["637FAEA7-70E8-4C79-B9BD-68BFD7719091"] && fake.typed.first?.session == fake.reads.first
                   && fake.typed.first?.expected == empty)
-        check("mac delivery: no prompt text reaches the log", !typedLog.contains { $0.contains("SENTINEL") })
-        check("mac delivery: Claude's startup placeholder counts as an empty box", run(.text(start)).0 == .delivered)
+        check("local delivery: no prompt text reaches the log", !typedLog.contains { $0.contains("SENTINEL") })
+        check("local delivery: Claude's startup placeholder counts as an empty box", run(.text(start)).0 == .delivered)
 
         let held: [(String, String, PromptOutcome, Bool)] = [
-            ("a draft", macFixture(samplesDir, "draft-multi"), .heldDraft, true),
-            ("vim normal mode", macFixture(samplesDir, "normal-mode"), .heldNormal, true),
+            ("a draft", localFixture(samplesDir, "draft-multi"), .heldDraft, true),
+            ("vim normal mode", localFixture(samplesDir, "normal-mode"), .heldNormal, true),
             ("a permission dialog", boxFixture(samplesDir, "dialog-permission"), .heldDialog, false),
             ("a busy footer", boxFixture(samplesDir, "busy-mid"), .heldBusy, false),
             ("an armed exit", boxFixture(samplesDir, "armed-after-clear"), .heldUnknown, false),
         ]
         for (what, screen, want, vim) in held {
             let (outcome, fake, _) = run(.text(screen), vim: vim)
-            check("mac delivery: \(what) holds the prompt and types nothing",
+            check("local delivery: \(what) holds the prompt and types nothing",
                   !screen.isEmpty && outcome == want && fake.typed.isEmpty, "\(outcome)")
         }
-        check("mac delivery: with vim off, a box with no INSERT word is not normal mode",
-              run(.text(macFixture(samplesDir, "normal-mode")), vim: false).0 == .delivered)
+        check("local delivery: with vim off, a box with no INSERT word is not normal mode",
+              run(.text(localFixture(samplesDir, "normal-mode")), vim: false).0 == .delivered)
 
         let changed = run(.text(empty), typing: .changed)
-        check("mac delivery: a screen that changed before the write holds the prompt", changed.0 == .heldBusy)
+        check("local delivery: a screen that changed before the write holds the prompt", changed.0 == .heldBusy)
         func attempts(_ fake: FakeITerm, _ count: Int) -> ([PromptOutcome], [String]) {
             var logged: [String] = []
-            let delivery = MacPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
+            let delivery = LocalPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
             let outcomes = (0..<count).map { _ in delivery.deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e") }
             return (outcomes, logged)
         }
         let deniedFake = FakeITerm(screen: .failed(-1743), typing: .sent)
         let denied = attempts(deniedFake, 3)
-        check("mac delivery: a failed read holds twice, fails on the third in a row, and logs only its number",
+        check("local delivery: a failed read holds twice, fails on the third in a row, and logs only its number",
               denied.0 == [.heldUnknown, .heldUnknown, .failed] && deniedFake.typed.isEmpty
                   && denied.1 == (1...3).map { "tg prompt iterm b6f2544e read-failed code=-1743 attempt=\($0)/3" },
               "\(denied)")
         let writeFake = FakeITerm(screen: .text(empty), typing: .failed(-1719))
-        check("mac delivery: a write that fails before typing holds twice, then fails",
+        check("local delivery: a write that fails before typing holds twice, then fails",
               attempts(writeFake, 3).0 == [.heldUnknown, .heldUnknown, .failed] && writeFake.typed.count == 3)
         let onceFake = FakeITerm(screen: .failed(-1719), typing: .sent)
         var onceLog: [String] = []
-        let once = MacPromptDelivery(script: onceFake, vim: { true }, log: { onceLog.append($0) })
+        let once = LocalPromptDelivery(script: onceFake, vim: { true }, log: { onceLog.append($0) })
         let first = once.deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
         onceFake.answer = .text(empty)
         let second = once.deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
         onceFake.answer = .failed(-1719)
         let after = (0..<2).map { _ in once.deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e") }
-        check("mac delivery: one failed read then a good one delivers, and a delivery starts the count over",
+        check("local delivery: one failed read then a good one delivers, and a delivery starts the count over",
               first == .heldUnknown && second == .delivered && onceFake.typed.count == 1
                   && after == [.heldUnknown, .heldUnknown], "\(first) \(second) \(after) \(onceLog)")
         let partial = run(.text(empty), typing: .partial(-1712))
-        check("mac delivery: a write that may have typed fails at once",
+        check("local delivery: a write that may have typed fails at once",
               partial.0 == .failed && partial.2.last == "tg prompt iterm b6f2544e type-partial code=-1712", "\(partial.2)")
-        check("mac delivery: a closed tab fails", run(.gone).0 == .failed)
-        for (what, other) in [("no place", nil), ("a tmux pane", SessionPlace.pane(host: "vm", pane: "%1")),
+        check("local delivery: a closed tab fails", run(.gone).0 == .failed)
+        for (what, other) in [("no place", nil), ("a tmux pane", SessionPlace.pane(host: "remote", pane: "%1")),
                               ("an iTerm2 value that is not a UUID", SessionPlace.iterm("w0t0p0:S41-TAB"))] as [(String, SessionPlace?)] {
             let (outcome, fake, _) = run(.text(empty), place: other)
-            check("mac delivery: \(what) fails without any Apple event",
+            check("local delivery: \(what) fails without any Apple event",
                   outcome == .failed && fake.reads.isEmpty && fake.typed.isEmpty, "\(outcome)")
         }
 
@@ -689,7 +689,7 @@ extension SelfTest {
         let plain = ClaudeSettings.vimMode(home: home.path)
         try? Data("{not json".utf8).write(to: settings)
         let broken = ClaudeSettings.vimMode(home: home.path)
-        check("mac delivery: vim mode comes from editorMode, and an unreadable settings file counts as vim",
+        check("local delivery: vim mode comes from editorMode, and an unreadable settings file counts as vim",
               !missing && vim && !plain && broken, "\(missing) \(vim) \(plain) \(broken)")
     }
 
@@ -705,7 +705,7 @@ extension SelfTest {
             let fake = FakeITerm(screen: .text(plain), styled: api ? .success(screen) : .failure(.connect(ENOENT)),
                                  typing: .sent)
             var logged: [String] = []
-            let outcome = MacPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
+            let outcome = LocalPromptDelivery(script: fake, vim: { true }, log: { logged.append($0) })
                 .deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
             return (outcome, fake, logged)
         }
@@ -736,7 +736,7 @@ extension SelfTest {
         let dir = promptDir("archive")
         defer { try? FileManager.default.removeItem(at: dir) }
         let rig = PromptRig(dir: dir)
-        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+        rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
         rig.bridge.prompt(thread: 55, messageId: 70, text: "PROMPT-SENTINEL archived")
         _ = rig.notices()
         rig.store.archive(rig.key)
@@ -915,9 +915,9 @@ extension SelfTest {
             return
         }
         for name in screens.keys.sorted() {
-            guard let want = screens[name]?["mac"],
+            guard let want = screens[name]?["local"],
                   let screen = try? String(contentsOf: dir.appendingPathComponent("\(name).txt"), encoding: .utf8) else {
-                check("box: \(name) has a capture and a mac expectation", false)
+                check("box: \(name) has a capture and a local expectation", false)
                 continue
             }
             let got = PromptBox.classifyPlain(screen).kind
@@ -995,8 +995,8 @@ extension SelfTest {
               rig.deliveries.lines.last == ["PROMPT-SENTINEL two"] && rig.deliveries.lines.count == 2)
         check("bridge: a delivered prompt leaves the file", !rig.pendingFile.contains("\"messageId\":41"), rig.pendingFile)
         _ = rig.recorder.take()
-        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
-        check("bridge: a prompt typed at the Mac still echoes", rig.echoes() == 1)
+        rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
+        check("bridge: a prompt typed at the Local Machine still echoes", rig.echoes() == 1)
 
         rig.apply(.stop(lastAssistantMessage: "Done again."))
         rig.deliveries.next = .heldDialog
@@ -1029,7 +1029,7 @@ extension SelfTest {
         try? FileManager.default.removeItem(at: fresh.dir)
     }
 
-    /// The Mac retries a held prompt on its 1 s prompt tick, 10 s after the hold, as the VM does.
+    /// The Local Machine retries a held prompt on its 1 s prompt tick, 10 s after the hold, as the Remote Machine does.
     private static func checkPromptRetryTick() {
         let dir = promptDir("tick")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1074,15 +1074,15 @@ extension SelfTest {
         check("thread: a multi-part answer replies with its first part only, to the second prompt",
               rig.answers() == ["41,-"], "\(TelegramHTML.parts(long).count) parts")
 
-        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
-        rig.apply(.stop(lastAssistantMessage: "From the Mac."))
-        check("thread: a turn typed at the Mac posts plainly", rig.answers() == ["-"])
+        rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
+        rig.apply(.stop(lastAssistantMessage: "From the Local Machine."))
+        check("thread: a turn typed at the Local Machine posts plainly", rig.answers() == ["-"])
 
         rig.bridge.prompt(thread: 55, messageId: 42, text: "PROMPT-SENTINEL what is 9+9")
         _ = rig.notices()
-        rig.apply(.userPromptSubmit(prompt: "typed at the Mac first"))
-        rig.apply(.stop(lastAssistantMessage: "Mac first."))
-        check("thread: a prompt typed at the Mac before the delivered one arrives is not threaded",
+        rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine first"))
+        rig.apply(.stop(lastAssistantMessage: "Local Machine first."))
+        check("thread: a prompt typed at the Local Machine before the delivered one arrives is not threaded",
               rig.answers() == ["-"])
 
         rig.bridge.prompt(thread: 55, messageId: 43, text: "PROMPT-SENTINEL fails")
@@ -1228,21 +1228,21 @@ extension SelfTest {
             check("untyped \(outcome.rawValue): the prompt was not typed",
                   rig.notices().map(\.1) == [outcome == .failed ? .failed : .heldBusy])
             rig.apply(.userPromptSubmit(prompt: typed))
-            check("untyped \(outcome.rawValue): the same text typed at the Mac is echoed", rig.echoes() == 1)
+            check("untyped \(outcome.rawValue): the same text typed at the Local Machine is echoed", rig.echoes() == 1)
             rig.apply(.stop(lastAssistantMessage: "Tests pass."))
             check("untyped \(outcome.rawValue): its answer replies to no prompt", rig.answers() == ["-"])
         }
     }
 
     private static func checkPromptUnreachable(samplesDir: URL) {
-        let empty = macFixture(samplesDir, "after-turn")
+        let empty = localFixture(samplesDir, "after-turn")
         let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
         func rig(_ name: String, _ fake: FakeITerm) -> (PromptRig, URL) {
             let dir = promptDir(name)
             let rig = PromptRig(dir: dir)
-            let delivery = MacPromptDelivery(script: fake, vim: { false }, log: { rig.log.append($0) })
+            let delivery = LocalPromptDelivery(script: fake, vim: { false }, log: { rig.log.append($0) })
             rig.deliveries.through = { delivery.deliver(prompt: $0, place: place, lines: $1, sid8: "b6f2544e") }
-            rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+            rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
             return (rig, dir)
         }
 
@@ -1285,30 +1285,30 @@ extension SelfTest {
     private static func checkPromptAttempts(samplesDir: URL) {
         let refused = [-1728, -1719, -1743, -600, -1708, -1700]
         let ambiguous = [-1712, -609, -10000, 0]
-        check("mac delivery: a text write iTerm2 refused before typing retries, and any other error may have typed",
+        check("local delivery: a text write iTerm2 refused before typing retries, and any other error may have typed",
               refused.allSatisfy { ITermTyping(textWriteError: $0) == .failed($0) }
                   && ambiguous.allSatisfy { ITermTyping(textWriteError: $0) == .partial($0) })
 
-        let empty = macFixture(samplesDir, "after-turn")
+        let empty = localFixture(samplesDir, "after-turn")
         let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
         let fake = FakeITerm(screen: .text(empty), typing: .failed(-1728))
         var logged: [String] = []
-        let delivery = MacPromptDelivery(script: fake, vim: { false }, log: { logged.append($0) })
+        let delivery = LocalPromptDelivery(script: fake, vim: { false }, log: { logged.append($0) })
         func send(_ prompt: Int, _ times: Int) -> [PromptOutcome] {
             (0..<times).map { _ in delivery.deliver(prompt: prompt, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e") }
         }
         let dropped = send(90, 2)
         let next = send(91, 3)
-        check("mac delivery: a prompt after one dropped with two failures still gets three attempts",
+        check("local delivery: a prompt after one dropped with two failures still gets three attempts",
               dropped == [.heldUnknown, .heldUnknown] && next == [.heldUnknown, .heldUnknown, .failed]
                   && logged.filter { $0.contains("type-failed") }.suffix(3) == (1...3).map { "tg prompt iterm b6f2544e type-failed code=-1728 attempt=\($0)/3" },
               "\(dropped) \(next) \(logged)")
         let fourth = send(91, 1)
-        check("mac delivery: a fourth attempt after a final failure starts over",
+        check("local delivery: a fourth attempt after a final failure starts over",
               fourth == [.heldUnknown] && logged.last == "tg prompt iterm b6f2544e type-failed code=-1728 attempt=1/3",
               "\(fourth) \(logged.last ?? "")")
 
-        func rig(_ name: String, _ shared: MacPromptDelivery) -> (PromptRig, URL) {
+        func rig(_ name: String, _ shared: LocalPromptDelivery) -> (PromptRig, URL) {
             let dir = promptDir(name)
             let rig = PromptRig(dir: dir)
             rig.deliveries.through = { shared.deliver(prompt: $0, place: place, lines: $1, sid8: "b6f2544e") }
@@ -1321,7 +1321,7 @@ extension SelfTest {
         }
 
         let direct = FakeITerm(screen: .text(empty), typing: .failed(-1719))
-        let (idle, idleDir) = rig("attempts-direct", MacPromptDelivery(script: direct, vim: { false }, log: { _ in }))
+        let (idle, idleDir) = rig("attempts-direct", LocalPromptDelivery(script: direct, vim: { false }, log: { _ in }))
         defer { try? FileManager.default.removeItem(at: idleDir) }
         idle.bridge.prompt(thread: 55, messageId: 92, text: "PROMPT-SENTINEL typed at once")
         let replies = [idle.notices().map(\.1), retry(idle), retry(idle)]
@@ -1330,10 +1330,10 @@ extension SelfTest {
               "\(replies) \(direct.typed.count)")
 
         let shared = FakeITerm(screen: .text(empty), typing: .failed(-1719))
-        let sharedDelivery = MacPromptDelivery(script: shared, vim: { false }, log: { _ in })
+        let sharedDelivery = LocalPromptDelivery(script: shared, vim: { false }, log: { _ in })
         let (ending, endingDir) = rig("attempts-ended", sharedDelivery)
         defer { try? FileManager.default.removeItem(at: endingDir) }
-        ending.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+        ending.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
         ending.bridge.prompt(thread: 55, messageId: 93, text: "PROMPT-SENTINEL first")
         ending.apply(.stop(lastAssistantMessage: "Done."))
         _ = ending.notices()
@@ -1353,7 +1353,7 @@ extension SelfTest {
         let dir = promptDir("restart")
         defer { try? FileManager.default.removeItem(at: dir) }
         let rig = PromptRig(dir: dir)
-        rig.apply(.userPromptSubmit(prompt: "typed at the Mac"))
+        rig.apply(.userPromptSubmit(prompt: "typed at the Local Machine"))
         rig.bridge.prompt(thread: 55, messageId: 60, text: "PROMPT-SENTINEL queued")
         check("restart: a queued prompt leaves its ref on disk", rig.pendingFile.contains("\"messageId\":60"), rig.pendingFile)
 

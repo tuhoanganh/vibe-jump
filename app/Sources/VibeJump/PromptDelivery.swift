@@ -1,7 +1,7 @@
 import Carbon
 import Foundation
 
-/// What reading a Mac session's iTerm2 screen gives.
+/// What reading a Local Machine session's iTerm2 screen gives.
 enum ITermScreen: Equatable, Sendable {
     case text(String)
     case gone
@@ -15,7 +15,7 @@ enum ITermGrab: Equatable, Sendable {
     case failed(Int)
 }
 
-/// What typing into a Mac session's iTerm2 tab did.
+/// What typing into a Local Machine session's iTerm2 tab did.
 enum ITermTyping: Equatable, Sendable {
     case sent
     /// The screen no longer matched the one the box was checked on, so nothing was typed.
@@ -33,7 +33,7 @@ enum ITermTyping: Equatable, Sendable {
     }
 }
 
-/// What Mac delivery asks of iTerm2. The prompt text is an Apple event parameter, never script source.
+/// What Local Machine delivery asks of iTerm2. The prompt text is an Apple event parameter, never script source.
 @MainActor protocol ITermScripting {
     func screen(session: String) -> ITermScreen
     func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure>
@@ -64,7 +64,7 @@ struct ITermUnavailable: ITermScripting {
     }
 }
 
-/// Types a Telegram prompt into a Mac session's iTerm2 tab (S0.3): one `write text` with the lines joined by
+/// Types a Telegram prompt into a Local Machine session's iTerm2 tab (S0.3): one `write text` with the lines joined by
 /// newlines, which arrives as one multi-line prompt, then Enter. It types only into a box that reads empty. The plain
 /// screen is read first, then the styled one, which alone tells Claude's faint suggestion from the owner's text; the
 /// AppleScript then compares the plain screen again in the same handler right before it types. What that compare
@@ -73,7 +73,7 @@ struct ITermUnavailable: ITermScripting {
 ///
 /// An Apple event that fails before anything is typed holds the prompt for the queue's retry, and only the
 /// `attempts`-th failure in a row for the same prompt fails it.
-@MainActor final class MacPromptDelivery {
+@MainActor final class LocalPromptDelivery {
     static let attempts = 3
 
     let script: ITermScripting

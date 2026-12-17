@@ -74,7 +74,7 @@ extension SelfTest {
 
         check("naming: the title is host, the short folder, then the name",
               TopicNaming.title(host: "Local", path: "~/Downloads/ai-artifacts", name: "f80bd79a") == "Local · …/ai-artifacts · f80bd79a")
-        check("naming: a remote session shows the address the Mac reaches it by",
+        check("naming: a remote session shows the address the Local Machine reaches it by",
               TopicNaming.title(host: "10.98.99.100", path: "~/proj", name: "f80bd79a") == "10.98.99.100 · ~/proj · f80bd79a")
         check("naming: a custom name wins over Claude's session name",
               TopicNaming.name(sessionId: "f80bd79a-5dc6", custom: "Mine", sessionName: "Casual greeting") == "Mine")
@@ -145,7 +145,7 @@ extension SelfTest {
 
         let create = TopicPlan.diff(views: [key: open], map: map, inflight: [])
         check("an empty map plans one create",
-              create == [.create(key, title: "proj · abcdef12", facts: TitleFacts(), iconColor: TelegramTopicStyle.macIconColor)],
+              create == [.create(key, title: "proj · abcdef12", facts: TitleFacts(), iconColor: TelegramTopicStyle.localIconColor)],
               "\(create)")
         check("a create in flight is not sent twice",
               TopicPlan.diff(views: [key: open], map: map,
@@ -154,7 +154,7 @@ extension SelfTest {
         let createFields = create.first?.calls(chatId: -100).first.map(fields) ?? [:]
         check("create names the topic and the bot's color",
               createFields["name"] as? String == "proj · abcdef12"
-                && number(createFields["icon_color"]) == TelegramTopicStyle.macIconColor
+                && number(createFields["icon_color"]) == TelegramTopicStyle.localIconColor
                 && number(createFields["chat_id"]) == -100)
 
         map[key] = TopicRecord(threadId: 7, title: "proj · abcdef12", state: .open,
@@ -250,7 +250,7 @@ extension SelfTest {
         let scratch = TitleFacts(path: "/private/tmp/vj-s01-scratch", sessionName: nil)
         check("a SessionStart plans one create",
               creates == [.create(key, title: "Local · …/vj-s01-scratch · 33f2544e", facts: scratch,
-                                  iconColor: TelegramTopicStyle.macIconColor)],
+                                  iconColor: TelegramTopicStyle.localIconColor)],
               "\(creates)")
         check("the create is not logged before it is confirmed", log.all.isEmpty)
         bridge.finish(creates.first!, .ok(TelegramReply(threadId: 42)))
@@ -885,7 +885,7 @@ extension SelfTest {
         check("opening bridge: a SessionStart creates the topic under its start path",
               create == [.create(key, title: "Local · …/ai-artifacts · f80bd79a",
                                  facts: TitleFacts(path: "/Users/x/Downloads/ai-artifacts", sessionName: nil),
-                                 iconColor: TelegramTopicStyle.macIconColor)], "\(create)")
+                                 iconColor: TelegramTopicStyle.localIconColor)], "\(create)")
         bridge.finish(create.first!, .ok(TelegramReply(threadId: 70)))
         let opening = recorder.take()
         check("opening bridge: the opening is the first message, before the status",
@@ -983,7 +983,7 @@ extension SelfTest {
         func take() -> [NotifyCall] { lock.withLock { defer { calls = [] }; return calls } }
     }
 
-    private static func vmHook(_ store: SessionStore, _ sessionId: String, host: String, pane: String,
+    private static func remoteHook(_ store: SessionStore, _ sessionId: String, host: String, pane: String,
                                cwd: String, kind: HookEventKind) {
         let event = HookEvent(sessionId: sessionId, cwd: cwd, transcriptPath: "/tmp/\(sessionId).jsonl",
                               permissionMode: nil, kind: kind)
@@ -1004,28 +1004,28 @@ extension SelfTest {
 
         let host = "juniper@10.98.99.100"
         let sid = "e475df68-1a2b-4c3d-8e4f-000000000001"
-        vmHook(store, sid, host: host, pane: "%91", cwd: "/home/juniper/kubespray", kind: .sessionStart(source: "startup"))
+        remoteHook(store, sid, host: host, pane: "%91", cwd: "/home/juniper/kubespray", kind: .sessionStart(source: "startup"))
 
         store.beginRename(.session(NameKey.hook(host: host, sessionId: sid)))
         for letter in "kubespray-2" { store.renameDraft.append(letter) }
-        check("a VM rename fires nothing while it is being typed", recorder.take().isEmpty)
+        check("a Remote Machine rename fires nothing while it is being typed", recorder.take().isEmpty)
         store.commitRename()
-        check("committing a VM rename fires one rename notify",
+        check("committing a Remote Machine rename fires one rename notify",
               recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .rename("kubespray-2"))])
 
         let key = SessionKey(host: host, sessionId: sid)
         store.archive(key)
-        check("archiving a VM session fires one archive notify",
+        check("archiving a Remote Machine session fires one archive notify",
               recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .archive)])
         store.unarchiveAll()
-        check("unarchiving a VM session fires one unarchive notify",
+        check("unarchiving a Remote Machine session fires one unarchive notify",
               recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .unarchive)])
 
         settings.enabled = false
         store.beginRename(.session(NameKey.hook(host: host, sessionId: sid)))
         store.renameDraft = "off"
         store.commitRename()
-        check("a disabled Telegram switch sends no VM notify", recorder.take().isEmpty)
+        check("a disabled Telegram switch sends no Remote Machine notify", recorder.take().isEmpty)
         settings.enabled = true
 
         let local = "10ca1000-0000-4000-8000-000000000001"
@@ -1035,7 +1035,7 @@ extension SelfTest {
         store.commitRename()
         store.archive(SessionKey(host: SessionKey.local, sessionId: local))
         store.unarchiveAll()
-        check("a local rename, archive, and unarchive send no VM notify", recorder.take().isEmpty)
+        check("a local rename, archive, and unarchive send no Remote Machine notify", recorder.take().isEmpty)
 
         check("the rename payload puts sessionId first and escapes the name",
               String(decoding: BridgeNotifyPayload.data(sessionId: "abc", action: .rename("ku \"x\"")), as: UTF8.self)
@@ -1050,7 +1050,7 @@ extension SelfTest {
         await checkBridgeNotifyPaneKey()
     }
 
-    /// A pane-backed VM card renames under its tmux-session name key.
+    /// A pane-backed Remote Machine card renames under its tmux-session name key.
     private static func checkBridgeNotifyPaneKey() async {
         let defaults = SelfTestDefaults.make("notify-pane").defaults
         let settings = TelegramSettings(defaults: defaults, secrets: EphemeralSecrets())
@@ -1067,11 +1067,11 @@ extension SelfTest {
 
         let host = "user@192.0.2.10"
         let sid = "feed0000-1111-4000-8000-000000000002"
-        vmHook(store, sid, host: host, pane: "%0", cwd: "/home/user/kubespray", kind: .sessionStart(source: "startup"))
+        remoteHook(store, sid, host: host, pane: "%0", cwd: "/home/user/kubespray", kind: .sessionStart(source: "startup"))
         store.beginRename(.session(NameKey.pane(host: host, session: "claude-my-project")))
         store.renameDraft = "from-pane"
         store.commitRename()
-        check("a pane-keyed VM rename resolves to the session id and notifies once",
+        check("a pane-keyed Remote Machine rename resolves to the session id and notifies once",
               recorder.take() == [NotifyCall(host: host, sessionId: sid, action: .rename("from-pane"))])
     }
 
@@ -1091,7 +1091,7 @@ extension SelfTest {
         func settle() async { try? await Task.sleep(for: .milliseconds(30)) }
 
         check("a missing token is logged at start", lines.all == ["tg idle reason=noToken"], "\(lines.all)")
-        settings.saveToken(token, account: TelegramSettings.macAccount)
+        settings.saveToken(token, account: TelegramSettings.localAccount)
         await settle()
         check("saving the token moves the idle reason on", lines.all.last == "tg idle reason=noAllowedUsers", "\(lines.all)")
         settings.chatId = "-1005617049053"
@@ -1113,7 +1113,7 @@ extension SelfTest {
         settings.enabled = true
         await settle()
         check("turning the switch on when ready logs ready", lines.all.last == "tg ready" && lines.all.count == 5, "\(lines.all)")
-        settings.removeToken(TelegramSettings.macAccount)
+        settings.removeToken(TelegramSettings.localAccount)
         await settle()
         check("removing the token logs why", lines.all.last == "tg idle reason=noToken", "\(lines.all)")
         check("no readiness line carries the token", !lines.all.contains { $0.contains(token) })

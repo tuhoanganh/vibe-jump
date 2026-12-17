@@ -155,13 +155,13 @@ extension SelfTest {
             store.apply(hook(.userPromptSubmit(prompt: "q"), session: "a1", pane: "%3"))
             store.apply(hook(.stop(lastAssistantMessage: "ok"), session: "a1", pane: "%3"))
             store.apply(localHook(.stop(lastAssistantMessage: "local ok"), session: "a2"))
-            let polledId = vm + "|%3"
+            let polledId = remoteHost + "|%3"
             let polled = store.cards.first { $0.id == polledId }
-            check("a polled card with a hook record is archivable", polled?.sessionKey == SessionKey(host: vm, sessionId: "a1") && polled?.fullReply == "ok")
-            check("a polled card with no hook record has no archive key", store.cards.first { $0.id == vm + "|%0" }?.sessionKey == nil)
+            check("a polled card with a hook record is archivable", polled?.sessionKey == SessionKey(host: remoteHost, sessionId: "a1") && polled?.fullReply == "ok")
+            check("a polled card with no hook record has no archive key", store.cards.first { $0.id == remoteHost + "|%0" }?.sessionKey == nil)
 
             let total = store.filtered.count
-            store.select(SessionKey(host: vm, sessionId: "a1"))
+            store.select(SessionKey(host: remoteHost, sessionId: "a1"))
             check("selecting a card selects its id", store.selection == polledId)
             store.archive(polled!.sessionKey!)
             check("archive hides the card from cards, filtered and groups and counts it",
@@ -171,7 +171,7 @@ extension SelfTest {
 
             store.apply(hook(.stop(lastAssistantMessage: "again"), session: "a1", pane: "%3"))
             check("a Stop does not unarchive", store.archivedCount == 1 && !store.cards.contains { $0.id == polledId })
-            store.applyStatusline(StatuslinePost(host: vm, usage: nil, meta: SessionMeta(sessionId: "a1", model: "M", effort: nil)))
+            store.applyStatusline(StatuslinePost(host: remoteHost, usage: nil, meta: SessionMeta(sessionId: "a1", model: "M", effort: nil)))
             check("a statusline post does not unarchive", store.archivedCount == 1)
             store.apply(hook(.userPromptSubmit(prompt: "back"), session: "a1", pane: "%3"))
             check("a new prompt unarchives the card", store.archivedCount == 0 && store.cards.contains { $0.id == polledId })
@@ -205,15 +205,15 @@ extension SelfTest {
             while let task = store.refreshTask { await task.value }
             check("a record pruned by a refresh leaves the archive", store.live.records[localKey] == nil && store.archivedCount == 0)
 
-            store.archive(SessionKey(host: vm, sessionId: "a1"))
+            store.archive(SessionKey(host: remoteHost, sessionId: "a1"))
             store.unarchiveAll()
             check("unarchiveAll brings every card back", store.archivedCount == 0 && store.cards.contains { $0.id == polledId })
 
             let lines = logLines(path)
             check("archive and unarchive are logged with host and short session id",
-                  lines.contains { $0.hasSuffix("archive \(vm) a1") } && lines.contains { $0.hasSuffix("unarchive \(vm) a1 prompt") }
+                  lines.contains { $0.hasSuffix("archive \(remoteHost) a1") } && lines.contains { $0.hasSuffix("unarchive \(remoteHost) a1 prompt") }
                       && lines.contains { $0.hasSuffix("unarchive local a2 permission") } && lines.contains { $0.hasSuffix("unarchive local a2 gone") }
-                      && lines.contains { $0.hasSuffix("unarchive \(vm) a1 all") }, lines.filter { $0.contains("archive") }.joined(separator: " | "))
+                      && lines.contains { $0.hasSuffix("unarchive \(remoteHost) a1 all") }, lines.filter { $0.contains("archive") }.joined(separator: " | "))
         }
     }
 

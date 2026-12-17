@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-# --skip-remote is accepted and ignored (install is local only; VMs are set up by vibe-jump --sync)
+# --skip-remote is accepted and ignored (install is local only; Remote Machines are set up by vibe-jump --sync)
 
 APP="$HOME/Applications/VibeJump.app"
 PLIST="$APP/Contents/Info.plist"
@@ -118,7 +118,7 @@ install_local_files
 
 remote_sync_note "$HOME"
 
-# push remote setup to every discovered VM (idempotent; also re-checked in the background after clicks)
+# push remote setup to every discovered Remote Machine (idempotent; also re-checked in the background after clicks)
 LOG="${VIBE_JUMP_LOG:-$HOME/Library/Logs/vibe-jump.log}"
 if [ -r "$LOG" ]; then before=$(wc -l < "$LOG"); else before=0; fi
 echo "syncing remote hosts ..."
@@ -128,5 +128,5 @@ if [ -r "$LOG" ]; then tail -n +"$((before + 1))" "$LOG" | grep -E 'sync' || ech
 else echo "  check $LOG"; fi
 
 echo
-echo "Done. Remote hosts come from VibeJump's Remote Machines settings; no per-VM install is needed."
+echo "Done. Remote hosts come from VibeJump's Remote Machines settings; no per-Remote Machine install is needed."
 echo "Restart Vibe Island so it loads ~/.vibe-island/integrations/iterm2.json"

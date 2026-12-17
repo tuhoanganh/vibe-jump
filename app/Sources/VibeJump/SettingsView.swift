@@ -287,7 +287,7 @@ struct SettingsView: View {
                             .help("Delete the saved copy so the next message pins each @username again.")
                     }
                 }
-                if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.macAccount)) {
+                if case .idle(let gap) = telegram.readiness(token: telegram.token(TelegramSettings.localAccount)) {
                     Label(gap.warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.red)
                 }
@@ -549,7 +549,7 @@ private struct ThisMachineBotRows: View {
     @State private var testing = false
     @State private var testStatus: TelegramConnection?
 
-    private let account = TelegramSettings.macAccount
+    private let account = TelegramSettings.localAccount
     private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -622,7 +622,7 @@ private struct RemoteMachineRow: View {
     @State private var confirmingRemove = false
     @State private var confirmingForget = false
 
-    private var account: String { TelegramSettings.vmAccount(host) }
+    private var account: String { TelegramSettings.remoteAccount(host) }
     private var typed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {

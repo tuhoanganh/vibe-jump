@@ -108,7 +108,7 @@ enum TelegramInboundParser {
                 return .drop(.otherBot)
             }
         }
-        // An unknown slash command is not a bridge command; it parses as a prompt, as on the VM.
+        // An unknown slash command is not a bridge command; it parses as a prompt, as on the Remote Machine.
         guard TelegramCommandName(rawValue: name) != nil else {
             return .prompt(threadId: thread, messageId: messageId, text: text)
         }
@@ -147,7 +147,7 @@ enum TelegramInboundWire {
     static func decodePoll(status: Int, body: Data) -> TelegramPollBatch {
         if status == 409 { return .conflict }
         guard let root = try? decoder().decode(GetUpdatesResponse.self, from: body) else { return .failed }
-        // The VM bridge also treats a conflict description as the two-poller case.
+        // The Remote Machine bridge also treats a conflict description as the two-poller case.
         if let description = root.description, description.lowercased().contains("conflict") {
             return .conflict
         }
@@ -499,7 +499,7 @@ enum TelegramPollOnceCommand {
             ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
-        guard let token = piped.isEmpty ? settings.token(TelegramSettings.macAccount) : piped,
+        guard let token = piped.isEmpty ? settings.token(TelegramSettings.localAccount) : piped,
               !token.isEmpty else {
             print("No bot token saved for This Machine.")
             return 2

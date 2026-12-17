@@ -125,7 +125,7 @@ private struct OptionRow: View {
 
 struct QuestionPrompt: View {
     let ask: QuestionAsk
-    /// The answer is on its way to a VM pane, so the card takes no second one.
+    /// The answer is on its way to a Remote Machine pane, so the card takes no second one.
     let sending: Bool
     let onTyping: (Bool) -> Void
     let onSubmit: ([QuestionChoice]) -> Void

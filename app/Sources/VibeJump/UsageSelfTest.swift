@@ -166,7 +166,7 @@ extension SelfTest {
         withUsage.applyUsage(usageFixture(), host: usageHost)
         check("only the host with usage carries it in its group", withUsage.groups.filter { $0.usage != nil }.map(\.key) == [usageHost])
         let shown = await usageFrame(withUsage)
-        check("the usage meter renders in the VM host header", (shown?.height ?? 0) > 0, "\(String(describing: shown))")
+        check("the usage meter renders in the Remote Machine host header", (shown?.height ?? 0) > 0, "\(String(describing: shown))")
 
         let without = await loadedStore(engine)
         check("a panel with no usage renders no meter", await usageFrame(without) == nil)

@@ -63,7 +63,7 @@ from model import (
 
 POLL_TIMEOUT_S = 50
 HTTP_TIMEOUT_S = 60
-# A reused connection answers in about 0.25 s and a new one in under 2.5 s from the VM (2026-12-12), so a
+# A reused connection answers in about 0.25 s and a new one in under 2.5 s from the Remote Machine (2026-12-12), so a
 # call past these timeouts has stalled. A stalled call holds every op behind it.
 SEND_TIMEOUT_S = 5
 ANSWER_TIMEOUT_S = 3
@@ -98,7 +98,7 @@ class _Failed(Exception):
 
 class BotApi:
     """Each thread keeps one keep-alive connection, so the Poller's long poll never holds the Sender's. From the
-    VM a reused connection answers in 0.24 s and a new one in 0.85 s (median of 9, 2026-12-12)."""
+    Remote Machine a reused connection answers in 0.24 s and a new one in 0.85 s (median of 9, 2026-12-12)."""
 
     def __init__(self, cfg: Config, token: str, log=None) -> None:
         self._token = token
@@ -514,7 +514,7 @@ class Outbox:
         return None, 0.0
 
     def _overtakes_progress(self, entry: Pending, thread: int) -> bool:
-        """The Mac's TelegramOutbox.overtakesProgress: a post passes its topic's queued in-between text if it is an
+        """The Local Machine's TelegramOutbox.overtakesProgress: a post passes its topic's queued in-between text if it is an
         ask, which blocks the owner, or else only when the window lacks room for the text's unsent calls and the
         post's, so an answer never waits on the budget behind it."""
         tier = topics.priority(entry.op)
@@ -573,7 +573,7 @@ def _merge_reply(reply: Ok | None, result: Ok) -> Ok:
     return Ok(thread, message_id)
 
 
-# Every text the bot sends or edits turns its link previews off, as on the Mac.
+# Every text the bot sends or edits turns its link previews off, as on the Local Machine.
 NO_PREVIEW = {"link_preview_options": {"is_disabled": True}}
 _TEXT_METHODS = frozenset(("sendMessage", "editMessageText"))
 

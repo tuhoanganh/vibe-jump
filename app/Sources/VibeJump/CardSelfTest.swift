@@ -58,7 +58,7 @@ extension SelfTest {
 
     private static func checkCardsOnStore(_ engine: Engine) async {
         let store = await loadedStore(engine)
-        let polled = vm + "|%3"
+        let polled = remoteHost + "|%3"
         func card(_ id: String) -> SessionCard? { store.groups.flatMap(\.cards).first { $0.id == id } }
 
         let hookAt = Date().addingTimeInterval(-50)
@@ -66,27 +66,27 @@ extension SelfTest {
         check("polled pane card takes its status from the hook record", card(polled)?.status == .done, "\(String(describing: card(polled)?.status))")
         check("card age is the hook time when the hook is newer than tmux activity", card(polled)?.since == hookAt)
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "old", pane: "%0", at: Date().addingTimeInterval(-600)))
-        let busy = card(vm + "|%0")
+        let busy = card(remoteHost + "|%0")
         check("card age is the tmux activity when it is newer than the hook", busy?.since == busy?.session?.activity && busy?.status == .thinking)
 
         store.apply(hook(.permissionRequest(tool("Bash"), suggestions: []), pane: "%3"))
         check("a PermissionRequest hook changes the card in groups with no refresh", card(polled)?.status == .permission(tool: "Bash"), "\(String(describing: card(polled)?.status))")
 
-        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "mac", host: nil, pane: nil, iterm: iterm, cwd: "/Users/user/code/site"))
+        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "local-session", host: nil, pane: nil, iterm: iterm, cwd: "/Users/user/code/site"))
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "abcdef123456", host: nil, pane: nil, iterm: "w0t1p0:Y", cwd: ""))
         let labels = store.groups.map(\.label)
-        let mac = store.groups.last
-        check("local hook-only sessions get a This Machine group after the VM groups", labels == ["192.0.2.10", "192.0.2.11", "192.0.2.12", "This Machine"], "\(labels)")
-        check("local card is named by its project and has no session", mac?.cards.contains { $0.name == "site" && $0.session == nil && $0.status == .thinking } == true)
-        check("local card without a folder is named by the session id prefix", mac?.cards.contains { $0.name == "abcdef12" } == true)
+        let localGroup = store.groups.last
+        check("local hook-only sessions get a This Machine group after the Remote Machine groups", labels == ["192.0.2.10", "192.0.2.11", "192.0.2.12", "This Machine"], "\(labels)")
+        check("local card is named by its project and has no session", localGroup?.cards.contains { $0.name == "site" && $0.session == nil && $0.status == .thinking } == true)
+        check("local card without a folder is named by the session id prefix", localGroup?.cards.contains { $0.name == "abcdef12" } == true)
 
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "r1", pane: "%9", cwd: "/home/user/api"))
-        let remote = store.groups.first { $0.key == vm }?.cards.first { $0.session == nil }
-        check("remote hook-only session joins its VM group", remote?.name == "api" && remote?.hostLabel == "192.0.2.10", "\(String(describing: remote))")
+        let remote = store.groups.first { $0.key == remoteHost }?.cards.first { $0.session == nil }
+        check("remote hook-only session joins its Remote Machine group", remote?.name == "api" && remote?.hostLabel == "192.0.2.10", "\(String(describing: remote))")
 
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "valid", host: nil, pane: nil, iterm: "w0t1p0:\(itermUUID)", cwd: "/Users/user/code/valid"))
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "bare", host: nil, pane: nil, iterm: nil, cwd: "/Users/user/code/bare"))
-        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "far", host: vm, pane: nil, iterm: "w0t1p0:\(itermUUID)", cwd: "/home/user/far"))
+        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "far", host: remoteHost, pane: nil, iterm: "w0t1p0:\(itermUUID)", cwd: "/home/user/far"))
         func target(_ name: String) -> CardTarget? { store.groups.flatMap(\.cards).first { $0.name == name }?.target }
         check("local hook-only card with an iTerm UUID targets that UUID", target("valid") == .iterm(itermUUID), "\(String(describing: target("valid")))")
         check("local card with a malformed iTerm value has no target", target("site") == CardTarget.none && target("abcdef12") == CardTarget.none, "\(String(describing: target("site")))")
@@ -129,7 +129,7 @@ extension SelfTest {
         store.query = "infra"
         store.attachSelected()
         try? await Task.sleep(for: .milliseconds(400))
-        check("attach on a polled card runs the engine", logged().contains("--attach \(vm) claude-infra-2 %3"), logged())
+        check("attach on a polled card runs the engine", logged().contains("--attach \(remoteHost) claude-infra-2 %3"), logged())
     }
 
     private static func checkBackgroundCards(_ engine: Engine) async {

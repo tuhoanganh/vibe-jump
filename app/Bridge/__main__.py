@@ -69,7 +69,7 @@ def _tick_seconds() -> float:
 
 
 def _budget() -> int | None:
-    """A test bridge may widen the 20-per-minute window, exactly as the Mac test instance does."""
+    """A test bridge may widen the 20-per-minute window, exactly as the Local Machine test instance does."""
     raw = os.environ.get("VJ_BRIDGE_TG_BUDGET")
     try:
         value = int(raw) if raw else 0
@@ -89,7 +89,7 @@ def _primary_ipv4() -> str:
 def _display_host(label: str) -> str:
     """The host a topic title shows. The configured address wins; an old config without one falls
     back to this machine's primary IPv4, then its hostname."""
-    return topics.host_label(label) or _primary_ipv4() or socket.gethostname() or "vm"
+    return topics.host_label(label) or _primary_ipv4() or socket.gethostname() or "remote"
 
 
 def _scan_panes() -> tuple[bool, tuple]:

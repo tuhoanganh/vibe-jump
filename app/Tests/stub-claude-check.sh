@@ -1,7 +1,7 @@
 #!/bin/bash
 # stub-claude-check.sh: drives stub-claude.sh's question dialog through the key sequences measured on Claude
 # Code 2.1.345 and diffs each screen, from the dialog's rule down, against the real capture in
-# fixtures/claude-2.1.345. It needs tmux, so bridge-test.sh runs it on the VM. Prints only the screens that
+# fixtures/claude-2.1.345. It needs tmux, so bridge-test.sh runs it on the Remote Machine. Prints only the screens that
 # differ and exits 1 when any does.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FX="$HERE/fixtures/claude-2.1.345"

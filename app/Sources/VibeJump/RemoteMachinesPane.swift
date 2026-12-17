@@ -9,7 +9,7 @@ enum RemoteMachineStatus {
         let text: String
     }
 
-    /// A usage figure older than this is dropped. The Mac only learns a VM's usage from a statusLine
+    /// A usage figure older than this is dropped. The Local Machine only learns a Remote Machine's usage from a statusLine
     /// post while a Claude session runs there, and the account is shared, so an hour-old number can
     /// already be wrong.
     static let usageStaleAfter: TimeInterval = 3600

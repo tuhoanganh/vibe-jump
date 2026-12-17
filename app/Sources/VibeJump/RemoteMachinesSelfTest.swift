@@ -532,8 +532,8 @@ extension SelfTest {
         try? store.save([target, bystander])
 
         let defaults = SelfTestDefaults.make("remote.remove").defaults
-        let secrets = EphemeralSecrets([TelegramSettings.vmAccount(key): "token-\(key)",
-                                        TelegramSettings.vmAccount(other): "token-\(other)"])
+        let secrets = EphemeralSecrets([TelegramSettings.remoteAccount(key): "token-\(key)",
+                                        TelegramSettings.remoteAccount(other): "token-\(other)"])
         let telegram = TelegramSettings(defaults: defaults, secrets: secrets)
 
         // The ok stub copies remotes.json at the moment it runs, then waits, so the test can see
@@ -562,7 +562,7 @@ extension SelfTest {
         check("while the uninstall runs, the key stays in the list, its token, and its Telegram hosts",
               model.removing == [key] && model.hosts.map(\.key) == [key, other]
                   && (try? store.load())?.map(\.key) == [key, other]
-                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key) && refreshes == 0,
+                  && telegram.hasToken(TelegramSettings.remoteAccount(key)) && telegram.remoteHosts.contains(key) && refreshes == 0,
               "\(model.removing) \(String(describing: try? store.load().map(\.key))) \(telegram.remoteHosts)")
         let listedAtRunTime = (try? RemoteHostStore(url: listedAtRun).load().map(\.key)) ?? []
         check("the engine sees the key in remotes.json while it runs", listedAtRunTime == [key, other], "\(listedAtRunTime)")
@@ -572,15 +572,15 @@ extension SelfTest {
         check("a successful remove runs the engine once", okCallLines == "--uninstall-remote \(key)", okCallLines)
         check("a successful remove forgets the list entry, the token, and the Telegram host, then refreshes",
               model.hosts.map(\.key) == [other] && (try? store.load())?.map(\.key) == [other]
-                  && !telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts == [other]
+                  && !telegram.hasToken(TelegramSettings.remoteAccount(key)) && telegram.remoteHosts == [other]
                   && refreshes == 1 && model.removing.isEmpty && model.forgetCandidate == nil,
               "\(model.hosts.map(\.key)) \(telegram.remoteHosts) \(refreshes)")
         check("the other machine's token and list entry stay",
-              telegram.hasToken(TelegramSettings.vmAccount(other)) && (try? store.load())?.contains(bystander) == true)
+              telegram.hasToken(TelegramSettings.remoteAccount(other)) && (try? store.load())?.contains(bystander) == true)
 
         try? store.save([target, bystander])
         telegram.addRemoteHost(key)
-        telegram.saveToken("token-\(key)", account: TelegramSettings.vmAccount(key))
+        telegram.saveToken("token-\(key)", account: TelegramSettings.remoteAccount(key))
         let failCalls = directory.appendingPathComponent("fail.calls")
         let failScript = directory.appendingPathComponent("uninstall-fail.sh")
         try? """
@@ -597,7 +597,7 @@ extension SelfTest {
         let failCallLines = ((try? String(contentsOf: failCalls, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         check("a failed remove keeps the list entry, the token, and the Telegram host, and refreshes nothing",
               failing.hosts.map(\.key) == [key, other] && (try? store.load())?.map(\.key) == [key, other]
-                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key) && failRefreshes == 0,
+                  && telegram.hasToken(TelegramSettings.remoteAccount(key)) && telegram.remoteHosts.contains(key) && failRefreshes == 0,
               "\(failing.hosts.map(\.key)) \(telegram.remoteHosts) \(failRefreshes)")
         check("a failed remove shows the engine's reason on the row and asks a second confirm",
               failing.removeFailures[key] == timeout
@@ -609,7 +609,7 @@ extension SelfTest {
         failing.dismissForget()
         check("Keep closes the confirm and leaves all three in place",
               failing.forgetCandidate == nil && (try? store.load())?.map(\.key) == [key, other]
-                  && telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts.contains(key))
+                  && telegram.hasToken(TelegramSettings.remoteAccount(key)) && telegram.remoteHosts.contains(key))
 
         await failing.remove(key)
         failing.forgetAnyway(key)
@@ -617,7 +617,7 @@ extension SelfTest {
             .split(whereSeparator: \.isNewline).count
         check("Forget anyway forgets the list entry, the token, and the Telegram host",
               failing.hosts.map(\.key) == [other] && (try? store.load())?.map(\.key) == [other]
-                  && !telegram.hasToken(TelegramSettings.vmAccount(key)) && telegram.remoteHosts == [other]
+                  && !telegram.hasToken(TelegramSettings.remoteAccount(key)) && telegram.remoteHosts == [other]
                   && failing.forgetCandidate == nil && failing.removeFailures[key] == nil && failRefreshes == 1,
               "\(failing.hosts.map(\.key)) \(telegram.remoteHosts) \(failRefreshes)")
         check("Forget anyway never runs a second uninstall", failCallsAfter == 2, "\(failCallsAfter)")

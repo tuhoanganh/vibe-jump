@@ -1,6 +1,6 @@
 import Foundation
 
-/// Checks for the SessionWork reducer. The bodies have the shape of the real hook payloads captured on this Mac,
+/// Checks for the SessionWork reducer. The bodies have the shape of the real hook payloads captured on this Local Machine,
 /// with the paths and ids rewritten, so no sample carries a local name.
 extension SelfTest {
     private static let workSession = "wk1"
@@ -308,12 +308,12 @@ extension SelfTest {
     private static func checkWorkOnTable() {
         var table = SessionTable()
         func send(_ event: HookEvent, at: Date = Date()) {
-            table.apply(HookRequest(source: HookSource(pane: "%3", host: vm), event: event, receivedAt: at))
+            table.apply(HookRequest(source: HookSource(pane: "%3", host: remoteHost), event: event, receivedAt: at))
         }
         send(workEvent("UserPromptSubmit", ["prompt": "build the card"]))
         send(pre("Agent", agentInput("fg echo", model: "haiku"), useId: "call-1"))
         send(workEvent("SubagentStart", ["agent_id": "a-fg", "agent_type": "general-purpose"]))
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         check("the table feeds the reducer", table.records[key]?.work.subagents.count == 1)
         check("a SubagentStart leaves the phase alone", table.records[key]?.phase == .working)
 
@@ -332,7 +332,7 @@ extension SelfTest {
 
     static func checkWorkArchive(_ engine: Engine) async {
         let store = SessionStore(engine: Engine(path: "/nonexistent/engine"))
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         store.apply(workRequest(workEvent("UserPromptSubmit", ["prompt": "first turn"])))
         store.apply(workRequest(workEvent("Stop", ["last_assistant_message": "done"])))
         store.archive(key)
@@ -344,7 +344,7 @@ extension SelfTest {
     }
 
     static func checkWorkBackgroundStop() {
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         let background = agentInput("bg sweep", background: true)
         let launch = [
             workEvent("UserPromptSubmit", ["prompt": "run one background agent and wait for it"]),
@@ -412,7 +412,7 @@ extension SelfTest {
 
     /// SubagentStart is asynchronous, so a Stop can arrive before it. The Stop's list names the subagent, but the run has no id to match yet.
     static func checkWorkBackgroundStopRace() {
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         let background = agentInput("bg sweep", background: true)
         let agentId = "a-bg"
 
@@ -447,7 +447,7 @@ extension SelfTest {
     }
 
     static func checkFinishedTurnOrigin() {
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         let notification = """
         <task-notification>
         <task-id>b1</task-id>
@@ -484,7 +484,7 @@ extension SelfTest {
     /// The shape is the real capture of `run_in_background` Bash on Claude Code 2.1.332: a running `type: "shell"`
     /// entry at the first Stop, then a `<task-notification>` turn whose Stop lists nothing.
     static func checkWorkBackgroundShell() {
-        let key = SessionKey(host: vm, sessionId: workSession)
+        let key = SessionKey(host: remoteHost, sessionId: workSession)
         let bash: [String: Any] = ["command": "sleep 15; echo BG-DONE-4711", "description": "Sleep then print",
                                    "run_in_background": true]
         let notification = """
@@ -591,7 +591,7 @@ extension SelfTest {
     }
 
     static func workRequest(_ event: HookEvent, pane: String = "%3", at: Date = Date()) -> HookRequest {
-        HookRequest(source: HookSource(pane: pane, host: vm), event: event, receivedAt: at)
+        HookRequest(source: HookSource(pane: pane, host: remoteHost), event: event, receivedAt: at)
     }
 
     /// A working card with a task list and two subagents, plus the same session finished and expanded.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// When a Telegram prompt may reach a session, and the FIFO it waits in otherwise. Pure: the bridge feeds it the
-/// session's state and performs the actions. The VM bridge's prompts.py must decide the same, held to it by
+/// session's state and performs the actions. The Remote Machine bridge's prompts.py must decide the same, held to it by
 /// bridge-golden/prompts/gate.json, which the self-test writes from these types.
 enum PromptPhase: String, CaseIterable, Sendable {
     case starting, working, thinking, waiting, compacting, failed, permission, question, done, ended
@@ -133,7 +133,7 @@ enum PromptReply: String, CaseIterable, Sendable {
 }
 
 /// What a delivery reports. A held outcome typed nothing and retries; `heldQuiet` is answer.py's quiet window after
-/// a key, which only the VM has.
+/// a key, which only the Remote Machine has.
 enum PromptOutcome: String, CaseIterable, Sendable {
     case delivered, failed
     case heldDialog = "held_dialog"
@@ -430,7 +430,7 @@ enum PromptBox {
         return lines[marker...bottom].joined(separator: "\n")
     }
 
-    /// Claude Code's startup hint, `Try "<example>"`, measured on 2.1.337 and 2.1.346 (fixtures/claude-2.1.346-mac).
+    /// Claude Code's startup hint, `Try "<example>"`, measured on 2.1.337 and 2.1.346 (fixtures/claude-2.1.346-local).
     private static func isPlaceholder(_ text: String) -> Bool {
         text.range(of: #"^Try "[^"]+"$"#, options: .regularExpression) != nil
     }

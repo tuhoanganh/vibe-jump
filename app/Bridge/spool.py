@@ -3,7 +3,7 @@
 Every local producer appends through `vj-bridge-ctl` (the only writer):
   - the bridge hook group, one per Claude Code event       kind=hook    (pane from $TMUX_PANE)
   - answer.py --by <vibejump|telegram>, or legacy <mac>, after a cleared answer    kind=answer
-  - the Mac's --bridge-notify over ssh                       kind=notify
+  - the Local Machine's --bridge-notify over ssh                       kind=notify
 The bridge only reads. It has no listening socket, no port, and no inbound token.
 
 Wire format, owned here:   ("\\n" '{"kind":K,"pane":P,"body":B}' "\\n")*

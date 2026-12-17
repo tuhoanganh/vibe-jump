@@ -1,13 +1,13 @@
 import Foundation
 
-/// A panel action the VM bot cannot observe, so the Mac tells it over ssh.
+/// A panel action the Remote Machine bot cannot observe, so the Local Machine tells it over ssh.
 enum BridgeNotifyAction: Equatable, Sendable {
     case rename(String)
     case archive
     case unarchive
 }
 
-/// Returns at once; the VM is notified off the caller's thread.
+/// Returns at once; the Remote Machine is notified off the caller's thread.
 protocol BridgeNotifying: Sendable {
     func notify(host: String, sessionId: String, action: BridgeNotifyAction)
 }

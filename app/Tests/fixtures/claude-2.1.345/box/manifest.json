@@ -1,27 +1,27 @@
 {
-  "measured": "Claude Code 2.1.345, tmux 3.4, juniper VM, 2026-12-12, a scratch session started with --settings {\"disableAllHooks\":true} in a 200x50 pane. Each screen has <name>.txt (capture-pane -p), <name>.ansi.txt (capture-pane -p -e), and <name>.cursor (#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}, zero-based). One header usage line in empty-start and draft-one was replaced.",
+  "measured": "Claude Code 2.1.345, tmux 3.4, juniper Remote Machine, 2026-12-12, a scratch session started with --settings {\"disableAllHooks\":true} in a 200x50 pane. Each screen has <name>.txt (capture-pane -p), <name>.ansi.txt (capture-pane -p -e), and <name>.cursor (#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}, zero-based). One header usage line in empty-start and draft-one was replaced.",
   "notes": {
     "box": "The input box is a rule line, a line starting with U+276F and U+00A0, any continuation lines indented two spaces, and a rule line. An empty box puts the cursor at x 2 on its first line.",
     "placeholder": "A fresh session draws a dim placeholder (SGR 2) right of the cursor. No post-turn model suggestion appeared in four turns, in auto and manual mode.",
     "clear": "C-c clears a draft and arms the footer `ctrl+c again to exit`, which was gone 4.4 s later.",
     "dialog": "A permission or question dialog replaces the box. The cursor sits on the dialog's `❯ 1.` pointer line.",
-    "mac": "The Mac reads iTerm2 `contents`, which is plain text with no SGR and no cursor. It takes the startup placeholder `Try \"<example>\"` as empty and any other box text as a draft."
+    "local": "The Local Machine reads iTerm2 `contents`, which is plain text with no SGR and no cursor. It takes the startup placeholder `Try \"<example>\"` as empty and any other box text as a draft."
   },
   "screens": {
-    "empty-start": {"vm": "empty", "mac": "empty"},
-    "empty-after-turn": {"vm": "empty", "mac": "empty"},
-    "empty-placeholder-later": {"vm": "empty", "mac": "empty"},
-    "empty-after-clear": {"vm": "empty", "mac": "empty"},
-    "empty-manual-mode": {"vm": "empty", "mac": "empty"},
-    "empty-after-dialog": {"vm": "empty", "mac": "empty"},
-    "draft-one": {"vm": "draft", "mac": "draft"},
-    "draft-cursor-mid": {"vm": "draft", "mac": "draft"},
-    "draft-multi": {"vm": "draft", "mac": "draft"},
-    "draft-after-turn": {"vm": "draft", "mac": "draft"},
-    "armed-after-clear": {"vm": "unknown", "mac": "unknown"},
-    "busy-early": {"vm": "busy", "mac": "busy"},
-    "busy-mid": {"vm": "busy", "mac": "busy"},
-    "dialog-permission": {"vm": "dialog", "mac": "dialog"},
-    "dialog-question": {"vm": "dialog", "mac": "dialog"}
+    "empty-start": {"remote": "empty", "local": "empty"},
+    "empty-after-turn": {"remote": "empty", "local": "empty"},
+    "empty-placeholder-later": {"remote": "empty", "local": "empty"},
+    "empty-after-clear": {"remote": "empty", "local": "empty"},
+    "empty-manual-mode": {"remote": "empty", "local": "empty"},
+    "empty-after-dialog": {"remote": "empty", "local": "empty"},
+    "draft-one": {"remote": "draft", "local": "draft"},
+    "draft-cursor-mid": {"remote": "draft", "local": "draft"},
+    "draft-multi": {"remote": "draft", "local": "draft"},
+    "draft-after-turn": {"remote": "draft", "local": "draft"},
+    "armed-after-clear": {"remote": "unknown", "local": "unknown"},
+    "busy-early": {"remote": "busy", "local": "busy"},
+    "busy-mid": {"remote": "busy", "local": "busy"},
+    "dialog-permission": {"remote": "dialog", "local": "dialog"},
+    "dialog-question": {"remote": "dialog", "local": "dialog"}
   }
 }

@@ -3,7 +3,7 @@
 Every key for a dialog goes through ~/.config/vibe-jump/answer.py, which remote-setup.sh installs and
 `vibe-jump --answer` and `--answer-question` also run. answer.py takes the pane's lock in ~/.config/vibe-jump/locks
 around its capture, its keys, and its clear poll, and refuses when another answer holds it, so a Telegram answer
-and a Mac answer to one dialog never both send keys. A press runs with the screen id its ask recorded, so it keys
+and a Local Machine answer to one dialog never both send keys. A press runs with the screen id its ask recorded, so it keys
 only that dialog. The request text and a question's answers go on stdin, never in an argument vector, and no
 output text reaches the log.
 

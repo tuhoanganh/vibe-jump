@@ -1,7 +1,7 @@
 import Foundation
 
 extension SelfTest {
-    nonisolated static let vm = "user@192.0.2.10"
+    nonisolated static let remoteHost = "user@192.0.2.10"
 
     static func checkSessions(_ engine: Engine, samplesDir: URL) async {
         checkReducer()
@@ -13,7 +13,7 @@ extension SelfTest {
         else { check("idle over two hours stays listed while its pane exists", false, "engine list failed") }
     }
 
-    static func hook(_ kind: HookEventKind, session: String = "s1", host: String? = vm, pane: String? = "%3",
+    static func hook(_ kind: HookEventKind, session: String = "s1", host: String? = remoteHost, pane: String? = "%3",
                      iterm: String? = nil, cwd: String = "/work", at: Date = Date(), pid: Int32? = nil) -> HookRequest {
         HookRequest(source: HookSource(pane: pane, iterm: iterm, host: host, pid: pid),
                     event: HookEvent(sessionId: session, cwd: cwd, transcriptPath: "/t", permissionMode: nil, kind: kind),
@@ -87,9 +87,9 @@ extension SelfTest {
         var bound = SessionTable()
         bound.apply(hook(.userPromptSubmit(prompt: "p"), pane: "%3"))
         bound.apply(hook(.stop(lastAssistantMessage: nil), pane: nil))
-        check("an event without a place keeps the known place", bound.records.count == 1 && bound.records.values.first?.place == .pane(host: vm, pane: "%3"))
+        check("an event without a place keeps the known place", bound.records.count == 1 && bound.records.values.first?.place == .pane(host: remoteHost, pane: "%3"))
         var split = SessionTable()
-        split.apply(hook(.userPromptSubmit(prompt: "p"), host: vm))
+        split.apply(hook(.userPromptSubmit(prompt: "p"), host: remoteHost))
         split.apply(hook(.userPromptSubmit(prompt: "p"), host: "other@192.0.2.20"))
         split.apply(hook(.userPromptSubmit(prompt: "p"), host: nil, pane: nil))
         check("same session id on two hosts is two records", split.records.count == 3)
@@ -160,7 +160,7 @@ extension SelfTest {
 
         let remote = loadReplay(dir, prefix: "remote-0", count: 10)
         let (remoteTable, remoteSequence) = replay(remote)
-        check("remote fixtures bind to .pane(user@192.0.2.10, %2)", remoteTable.records.values.first?.place == .pane(host: vm, pane: "%2"), "\(String(describing: remoteTable.records.values.first?.place))")
+        check("remote fixtures bind to .pane(user@192.0.2.10, %2)", remoteTable.records.values.first?.place == .pane(host: remoteHost, pane: "%2"), "\(String(describing: remoteTable.records.values.first?.place))")
         check("remote replay ends on SessionEnd", remoteSequence.last == .ended(reason: "prompt_input_exit"), "\(remoteSequence.map(\.label))")
 
         let ask = replay(loadReplay(dir, prefix: "s04-ask-perm", count: 3)).0.records.values.first?.phase
@@ -182,7 +182,7 @@ extension SelfTest {
         check("pane without host falls back to iterm or nil", SessionPlace(source: HookSource(pane: "%1", iterm: nil, host: nil)) == nil)
     }
 
-    private static let standard = snapshot(hosts: [(vm, true), ("old@192.0.2.12", false)], panes: [(vm, "%0"), (vm, "%3")])
+    private static let standard = snapshot(hosts: [(remoteHost, true), ("old@192.0.2.12", false)], panes: [(remoteHost, "%0"), (remoteHost, "%3")])
 
     private static func table(_ requests: HookRequest...) -> SessionTable {
         var t = SessionTable()
@@ -258,7 +258,7 @@ extension SelfTest {
         var t = table(hook(.userPromptSubmit(prompt: "p"), session: "idle", pane: "%3", at: Date().addingTimeInterval(-3 * 3600)))
         t.prune(snapshot: listed, polledAt: Date())
         let carried = t.rows(snapshot: listed).contains { row in
-            if case .polled(let s, let live) = row { return s.id == "\(vm)|%3" && live?.key.sessionId == "idle" }
+            if case .polled(let s, let live) = row { return s.id == "\(remoteHost)|%3" && live?.key.sessionId == "idle" }
             return false
         }
         check(name, t.records.count == 1 && carried)

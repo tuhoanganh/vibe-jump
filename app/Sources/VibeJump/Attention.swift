@@ -68,7 +68,7 @@ struct AttentionPolicy {
 
     init() {}
 
-    /// A stored sound that is not on this Mac falls back to the trigger's default.
+    /// A stored sound that is not on this Local Machine falls back to the trigger's default.
     init(defaults: UserDefaults) {
         for trigger in AttentionTrigger.allCases {
             if let open = defaults.object(forKey: trigger.openKey) as? Bool { self[trigger].opensPanel = open }

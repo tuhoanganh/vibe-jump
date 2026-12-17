@@ -89,7 +89,7 @@ enum HookGate {
         }
     }
 
-    /// The host is the one whose tunnel carried the request, else this Mac. nil when the body has neither valid rate limits nor session metadata.
+    /// The host is the one whose tunnel carried the request, else this Local Machine. nil when the body has neither valid rate limits nor session metadata.
     static func decodeStatusline(body: Data, origin: HookOrigin, receivedAt: Date = Date()) -> StatuslinePost? {
         let usage = UsageSnapshot.decode(body, at: receivedAt), meta = SessionMeta.decode(body)
         guard usage != nil || meta != nil else { return nil }

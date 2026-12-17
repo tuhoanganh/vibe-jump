@@ -2231,7 +2231,7 @@ def _post_dicts(posts) -> list[dict]:
 
 def _replay_conversation_turns(steps: list) -> None:
     """Each step through core, a hook or an owner's Telegram prompt that is typed, every op answered and every
-    prompt delivered, must post what the Mac posted. A transcript step appends to the file every `/t` path stands
+    prompt delivered, must post what the Local Machine posted. A transcript step appends to the file every `/t` path stands
     for; the tails are read before each hook and watched after it, as the main loop does."""
     with tempfile.TemporaryDirectory() as raw:
         path = os.path.join(raw, "t.jsonl")
@@ -2298,7 +2298,7 @@ def _step_meta(step: dict) -> subagents.Meta | None:
 
 
 def _check_golden_subagents(root: Path) -> tuple[int, int]:
-    """The Mac writes each step's rendered list; replaying the same steps here must match line for line."""
+    """The Local Machine writes each step's rendered list; replaying the same steps here must match line for line."""
     passed = failed = 0
     for path in sorted((root / "subagents").glob("*.json")):
         try:
@@ -3047,7 +3047,7 @@ def _check_core_ask_notice(tmp: Path) -> None:
 
     effects = core.handle([_batch([notice(request="0" * 16)])], 1000.0)
     _eq(_edits(effects), [])
-    effects = core.handle([_batch([notice(choice="maybe"), notice(by="vm"), notice(by=5), notice(pane="x")])], 1000.0)
+    effects = core.handle([_batch([notice(choice="maybe"), notice(by="remote"), notice(by=5), notice(pane="x")])], 1000.0)
     _eq(core.last_stats.poison, 4)
     effects = core.handle([_batch([notice()])], 1000.0)
     edit = _edits(effects)[0]
@@ -3472,7 +3472,7 @@ def _check_hands(tmp: Path) -> None:
 def _check_answer_labels() -> None:
     _eq([model.answer_label(source, machine) for source in model.AnswerSource for machine in model.Machine],
         ["VibeJump", "VibeJump", "Telegram", "Telegram", "Terminal (Local Machine)", "Terminal (Remote Machine)"])
-    _eq([model.AnswerSource.from_wire(value) for value in ("vibejump", "telegram", "mac", "vm", None, ["x"])],
+    _eq([model.AnswerSource.from_wire(value) for value in ("vibejump", "telegram", "mac", "remote", None, ["x"])],
         [model.AnswerSource.VIBEJUMP, model.AnswerSource.TELEGRAM, model.AnswerSource.VIBEJUMP, None, None, None])
 
 
@@ -3489,7 +3489,7 @@ def _check_hands_parse() -> None:
 
 
 def _replay_questions(document: dict) -> None:
-    """Replays the Mac's question messages through a question ask on this bridge, then the panel's request."""
+    """Replays the Local Machine's question messages through a question ask on this bridge, then the panel's request."""
     for rule in document["text_rules"]:
         _eq(asks.free_text(rule["raw"]), rule["text"])
     for case in document["asks"]:
@@ -4678,7 +4678,7 @@ def _check_box_fixtures(root: Path) -> tuple[int, int]:
     passed = failed = 0
     for name in sorted(set(names) | set(manifest["screens"])):
         try:
-            want = manifest["screens"][name]["vm"]
+            want = manifest["screens"][name]["remote"]
             x, y = (int(part) for part in (folder / f"{name}.cursor").read_text().split()[:2])
             ansi = (folder / f"{name}.ansi.txt").read_text(encoding="utf-8")
             got = prompts.classify_box(ansi, x, y)
@@ -4835,7 +4835,7 @@ def main(argv: list[str]) -> int:
             ("a failed status edit probes the topic before any re-post", lambda: _check_core_probe(tmp)),
             ("a send that lands in General counts as a gone topic", _check_misroute),
             ("a misrouted send logs the topic and drops it", lambda: _check_core_misroute(tmp)),
-            ("a reply, an echo, and one-liners post under the Mac's gates", lambda: _check_core_reply_and_echo(tmp)),
+            ("a reply, an echo, and one-liners post under the Local Machine's gates", lambda: _check_core_reply_and_echo(tmp)),
             ("one-liners cover idle, permission, failure, and compaction", lambda: _check_core_one_liners(tmp)),
             ("a delivered prompt is not echoed, with a 120 s expiry", lambda: _check_core_echo_skip(tmp)),
             ("the echo is a header and a quoted, escaped prompt", _check_echo_parts),
@@ -4863,16 +4863,16 @@ def main(argv: list[str]) -> int:
              _check_outbox_answer_unbudgeted),
             ("a 429 on a callback answer pauses everything for retry_after, then both go",
              _check_sender_answer_retry_after),
-            ("a subagent row formats time and tokens like the Mac", lambda: _check_subagent_formatting(tmp)),
+            ("a subagent row formats time and tokens like the Local Machine", lambda: _check_subagent_formatting(tmp)),
             ("one subagent list is posted per turn and edited per stop", lambda: _check_core_subagent_list(tmp)),
             ("a running row ticks, an older turn's list stays live, and six lists cap at five",
              lambda: _check_core_agent_turns(tmp)),
             ("the avatar is set once per bot and file", lambda: _check_avatar(tmp)),
-            ("a pane permission posts the Mac's text with pane-route buttons, and a plan stays read-only",
+            ("a pane permission posts the Local Machine's text with pane-route buttons, and a plan stays read-only",
              lambda: _check_core_ask_post(tmp)),
             ("a press runs answer.py once, Auto Mode takes Confirm, and a refusal regrants",
              lambda: _check_core_ask_press(tmp)),
-            ("a matching notice names who answered, and a Mac answer beats a racing press",
+            ("a matching notice names who answered, and a Local Machine answer beats a racing press",
              lambda: _check_core_ask_notice(tmp)),
             ("a dialog gone with no notice reads Answered in Terminal (Remote Machine), and an ended session closes last",
              lambda: _check_core_ask_terminal(tmp)),
@@ -4882,7 +4882,7 @@ def main(argv: list[str]) -> int:
              lambda: _check_core_ask_subagent(tmp)),
             ("a notice ends the open ask, an unknown run reopens nothing, and a refused edit is retried",
              lambda: _check_core_ask_endings(tmp)),
-            ("a question set posts one message per question with the Mac's buttons, and waits for its dialog",
+            ("a question set posts one message per question with the Local Machine's buttons, and waits for its dialog",
              lambda: _check_core_question_post(tmp)),
             ("a pick, toggles, and Submit run one key script for the set, and a refusal starts the set over",
              lambda: _check_core_question_press(tmp)),

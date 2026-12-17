@@ -69,7 +69,7 @@ struct PromptEchoes: Sendable {
     }
 
     /// The echo Telegram shows: a bold header, then the prompt quoted and escaped. Only the first part
-    /// carries the header, and every part closes its quote. Must equal the VM bridge's echo parts.
+    /// carries the header, and every part closes its quote. Must equal the Remote Machine bridge's echo parts.
     static func htmlParts(_ prompt: String) -> [String] {
         let chunks = echoChunks(prompt)
         return chunks.enumerated().map { index, chunk in

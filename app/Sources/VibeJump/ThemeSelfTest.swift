@@ -102,10 +102,10 @@ extension SelfTest {
         let store = await loadedStore(engine)
         func ago(_ seconds: Double) -> Date { Date().addingTimeInterval(-seconds) }
 
-        store.apply(hook(.userPromptSubmit(prompt: "Add a retry to the sync job."), session: "theme-done", host: vm, pane: nil,
+        store.apply(hook(.userPromptSubmit(prompt: "Add a retry to the sync job."), session: "theme-done", host: remoteHost, pane: nil,
                          cwd: "/home/user/theme-done", at: ago(200)))
         store.apply(hook(.stop(lastAssistantMessage: "**Done.** Added the retry to `fetchAll`.\n\n- all 14 tests pass\n- no lint warnings"),
-                         session: "theme-done", host: vm, pane: nil, cwd: "/home/user/theme-done", at: ago(90)))
+                         session: "theme-done", host: remoteHost, pane: nil, cwd: "/home/user/theme-done", at: ago(90)))
 
         let todos: [String: Any] = ["todos": [
             ["content": "Add the retry to fetchAll", "activeForm": "adding the retry", "status": "in_progress"],
@@ -113,11 +113,11 @@ extension SelfTest {
             ["content": "Update the sync docs", "activeForm": "updating the docs", "status": "completed"],
         ]]
         store.apply(workRequest(post("TodoWrite", todos, ["newTodos": todos["todos"]!, "oldTodos": []]), pane: "%7", at: ago(40)))
-        store.apply(hook(.userPromptSubmit(prompt: "Migrate the build."), session: "wk1", host: vm, pane: "%7",
+        store.apply(hook(.userPromptSubmit(prompt: "Migrate the build."), session: "wk1", host: remoteHost, pane: "%7",
                          cwd: "/home/user/theme-work", at: ago(30)))
 
         let ask = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("swift build -c release")])), suggestions: []),
-                       session: "theme-ask", host: vm, pane: nil, cwd: "/home/user/theme-ask", at: ago(20))
+                       session: "theme-ask", host: remoteHost, pane: nil, cwd: "/home/user/theme-ask", at: ago(20))
         store.apply(ask)
         Task { _ = await store.reply(to: ask) }
         _ = await waitFor { !store.held.isEmpty }

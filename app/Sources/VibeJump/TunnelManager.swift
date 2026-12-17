@@ -186,7 +186,7 @@ final class TunnelManager: ObservableObject {
         if !trimmed.isEmpty { tunnel.lastError = trimmed }
     }
 
-    /// Tells the VM its current port and token. A dead ssh is reported by the termination handler, so a failed write is ignored.
+    /// Tells the Remote Machine its current port and token. A dead ssh is reported by the termination handler, so a failed write is ignored.
     private func announce(remotePort: UInt16, token: String?, to tunnel: Tunnel) {
         guard let token, let fd = tunnel.stdin?.fileHandleForWriting.fileDescriptor else { return }
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
@@ -258,7 +258,7 @@ final class TunnelManager: ObservableObject {
         phases[host] = phase
         switch phase {
         case .connecting: AppLog.write("tunnel \(host) connecting")
-        case .up(let port, _): AppLog.write("tunnel \(host) up, VM port \(port)")
+        case .up(let port, _): AppLog.write("tunnel \(host) up, Remote Machine port \(port)")
         case .down(let reason, let retryAt, _):
             AppLog.write("tunnel \(host) down: \(reason), retry in \(Self.seconds(retryAt.timeIntervalSinceNow))s")
         }

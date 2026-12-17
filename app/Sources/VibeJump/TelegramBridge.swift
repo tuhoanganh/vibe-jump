@@ -300,7 +300,7 @@ struct MessagePost: Equatable, Sendable {
     var error = false
 }
 
-/// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
+/// The pinned status message text. Must match the Remote Machine bridge's topics.py status_text line for line, so do not add the card's activity line.
 enum TopicStatus {
     static func text(for live: LiveSession, usage: HostUsage?, readOnly: Bool, now: Date) -> String {
         var lines = [live.status.label]
@@ -313,7 +313,7 @@ enum TopicStatus {
         return lines.joined(separator: "\n")
     }
 
-    /// A Mac session VibeJump cannot type into: no iTerm2 tab.
+    /// A Local Machine session VibeJump cannot type into: no iTerm2 tab.
     static func readOnly(_ live: LiveSession) -> Bool {
         guard let place = live.place else { return true }
         if case .iterm = place { return false }
@@ -332,7 +332,7 @@ enum TopicStatus {
 }
 
 enum TelegramTopicStyle {
-    static let macIconColor = 0x6FB9F0
+    static let localIconColor = 0x6FB9F0
 }
 
 enum TopicNaming {
@@ -424,7 +424,7 @@ enum TopicPlan {
     /// op: it waits for the opening, the pinned status and its pin, and every owed message. A closing
     /// topic still posts its opening and status but edits neither.
     static func diff(views: [SessionKey: TopicView], map: TopicMap, inflight: Set<TopicOpKey>,
-                     owed: Set<SessionKey> = [], iconColor: Int = TelegramTopicStyle.macIconColor) -> [TopicOp] {
+                     owed: Set<SessionKey> = [], iconColor: Int = TelegramTopicStyle.localIconColor) -> [TopicOp] {
         var ops: [TopicOp] = []
         let ordered = views.sorted { ($0.key.host, $0.key.sessionId) < ($1.key.host, $1.key.sessionId) }
         for (key, view) in ordered {
@@ -642,7 +642,7 @@ final class TelegramBridge {
     /// Queued prompts an earlier launch persisted. Their text is gone, so each gets the dropped reply once.
     private var promptLeftovers: [PendingRef]
     private let delivery: @MainActor (SessionKey, Int, [String]) -> PromptOutcome
-    private let terminal: MacCommandTerminalProtocol
+    private let terminal: LocalCommandTerminalProtocol
     private var noticeSequence = 0
     private var savedPromptRefs: Set<PendingRef>
 
@@ -680,13 +680,13 @@ final class TelegramBridge {
     /// An op cannot exceed the per-window budget, so a reply longer than this many parts goes in several ops.
     private static let partsPerOp = TelegramOutbox.budget - TelegramOutbox.askReserve
 
-    init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.macIconColor,
+    init(store: SessionStore, supportDir: URL, iconColor: Int = TelegramTopicStyle.localIconColor,
          threads: TopicThreads = TopicThreads(), forceReplies: ForceReplyIds = ForceReplyIds(),
          isEnabled: @escaping @MainActor () -> Bool,
          transport: TopicTransport, clock: @escaping @Sendable () -> Date = { Date() },
          home: String = NSHomeDirectory(),
          delivery: @escaping @MainActor (SessionKey, Int, [String]) -> PromptOutcome = { _, _, _ in .failed },
-         terminal: MacCommandTerminalProtocol? = nil,
+         terminal: LocalCommandTerminalProtocol? = nil,
          log: @escaping @Sendable (String) -> Void = { AppLog.write($0) }) {
         self.store = store
         self.supportDir = supportDir
@@ -898,7 +898,7 @@ final class TelegramBridge {
         let now = clock()
         let age = sentAt.map { Int(now.timeIntervalSince1970) - $0 }
         let gate = gateState(key)
-        let action = CommandPlan.decide(command, CommandState(gate: gate, host: .mac, age: age,
+        let action = CommandPlan.decide(command, CommandState(gate: gate, host: .local, age: age,
                                                              interrupted: ctrlCSent[key] == gate.phase))
         log("tg command \(sid8(key)) message=\(messageId) \(name) \(action.word)")
         let threadId = map[key]?.threadId ?? thread
@@ -931,7 +931,7 @@ final class TelegramBridge {
             store.renameSession(key, to: newName)
             notice(key, replyTo: messageId, .delivered)
         case .confirmKill:
-            commandReply(key, threadId: threadId, replyTo: messageId, reply: .killMac)
+            commandReply(key, threadId: threadId, replyTo: messageId, reply: .killLocal)
         case .status:
             let text: String
             if let live = store.live.records[key] {
@@ -1788,8 +1788,8 @@ final class TelegramRuntime {
     func start(polling: Bool = true) {
         guard bridge == nil else { return }
         let transport = QueueTopicTransport(bot: { [weak self] in await self?.bot() })
-        let typing = MacPromptDelivery(script: iterm, log: log)
-        let commands = MacCommandTerminal(script: iterm)
+        let typing = LocalPromptDelivery(script: iterm, log: log)
+        let commands = LocalCommandTerminal(script: iterm)
         let bridge = TelegramBridge(
             store: store, supportDir: supportDir, threads: threads, forceReplies: forceReplies,
             isEnabled: { [weak self] in self?.readiness == .ready },
@@ -1896,7 +1896,7 @@ final class TelegramRuntime {
         }
     }
 
-    /// Gated on the Telegram switch, not the Mac bot token, because the VM bot does the work.
+    /// Gated on the Telegram switch, not the Local Machine bot token, because the Remote Machine bot does the work.
     private func notifyChange(_ change: SessionChange) {
         guard settings.enabled else { return }
         switch change {
@@ -1936,6 +1936,6 @@ final class TelegramRuntime {
     }
 
     private func token() -> String? {
-        tokenOverride ?? settings.token(TelegramSettings.macAccount)
+        tokenOverride ?? settings.token(TelegramSettings.localAccount)
     }
 }

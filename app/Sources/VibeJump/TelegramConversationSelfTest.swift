@@ -203,8 +203,8 @@ extension SelfTest {
         feed(.postCompact(trigger: "manual"), session: compactSession)
         check("plumbing: a doubled compaction end posts nothing", hooks.isEmpty)
 
-        feed(.userPromptSubmit(prompt: "remote"), session: "vm-session", host: "10.98.99.100", pane: "%3")
-        check("plumbing: a VM session is the VM bridge's to post", hooks.isEmpty)
+        feed(.userPromptSubmit(prompt: "remote"), session: "remote-session", host: "10.98.99.100", pane: "%3")
+        check("plumbing: a Remote Machine session is the Remote Machine bridge's to post", hooks.isEmpty)
 
         feed(.userPromptSubmit(prompt: "sub"), agent: AgentOrigin(id: "a1", type: "Explore"))
         check("plumbing: a subagent event posts nothing", hooks.isEmpty)
@@ -265,7 +265,7 @@ extension SelfTest {
         try? handle.close()
     }
 
-    /// Mirrors the VM's _check_transcript_tails, so both readers agree on restarts, partial lines, and rotation.
+    /// Mirrors the Remote Machine's _check_transcript_tails, so both readers agree on restarts, partial lines, and rotation.
     private static func checkTranscriptTails() {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("vj-selftest-tails-\(UUID().uuidString.prefix(6))")
@@ -483,7 +483,7 @@ extension SelfTest {
               afterEnd.map { $0.parts.joined() } == ["Dropped"], "\(afterEnd)")
     }
 
-    /// The queue's own order for one topic's messages, as the VM bridge's outbox keeps it.
+    /// The queue's own order for one topic's messages, as the Remote Machine bridge's outbox keeps it.
     private static func checkTopicOrder() {
         let key = SessionKey(host: SessionKey.local, sessionId: "7ff3a8bb-0000-4000-8000-000000000029")
         let otherKey = SessionKey(host: SessionKey.local, sessionId: "32acf1f0-0000-4000-8000-000000000030")
@@ -1395,7 +1395,7 @@ extension SelfTest {
         check("avatar: a missing record loads as none", TelegramAvatar.load(missing) == nil)
     }
 
-    /// Hook sequences replayed through SessionStore and TelegramBridge, so the VM bridge's core posts the
+    /// Hook sequences replayed through SessionStore and TelegramBridge, so the Remote Machine bridge's core posts the
     /// same messages. Every main-thread turn posts its reply once, whatever background work still runs
     /// and whoever started the turn; a subagent's Stop and a repeated Stop post nothing.
     static func writeConversationTurnsGolden(to outDir: URL) {

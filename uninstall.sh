@@ -1,5 +1,5 @@
 #!/bin/bash
-# Removes everything install.sh, the VibeJump app and vibe-jump --sync added, on this Mac and on every VM.
+# Removes everything install.sh, the VibeJump app and vibe-jump --sync added, on this Local Machine and on every Remote Machine.
 # Keeps the settings.json.vibejump-*.bak and *.vibe-jump.bak backups. Safe to run again.
 # ./uninstall.sh --list-targets prints the processes it would signal, and does nothing else.
 # No set -e: every step reports its own result, and a failed step must not stop the later ones.
@@ -158,22 +158,22 @@ step_quit_app() {
 
 # The installed engine knows the hosts (~/.config/vibe-jump/remotes.json and hosts).
 # The repo's remote-setup.sh is sent, so an older installed copy without --uninstall is never used.
-VM_FAILED=()
-step_vms() {
+REMOTE_FAILED=()
+step_remotes() {
   local engine="$ENGINE" out rc line host rest
-  if [ ! -e "$ENGINE" ]; then record "VMs" "absent(no installed engine)"; return; fi
+  if [ ! -e "$ENGINE" ]; then record "Remote Machines" "absent(no installed engine)"; return; fi
   grep -q -- '--uninstall-remote' "$ENGINE" || engine="$REPO/vibe-jump"
-  echo "Removing VibeJump from the VMs ..."
+  echo "Removing VibeJump from the Remote Machines ..."
   out=$(VIBE_JUMP_SETUP="$REPO/remote-setup.sh" "$engine" --uninstall-remote 2>&1); rc=$?
-  if [ "$out" = "(no hosts)" ]; then record "VMs" "absent(no hosts)"; return; fi
-  if [ $rc -ge 2 ]; then record "VMs" "failed(${out//$'\n'/ })"; return; fi
+  if [ "$out" = "(no hosts)" ]; then record "Remote Machines" "absent(no hosts)"; return; fi
+  if [ $rc -ge 2 ]; then record "Remote Machines" "failed(${out//$'\n'/ })"; return; fi
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     host=${line%% *}; rest=${line#* }
     case "$rest" in
-      "ok hooks=unchanged statusline=unchanged rc=unchanged dir=absent") record "VM $host" absent ;;
-      ok\ *) record "VM $host" "removed(${rest#ok })" ;;
-      *) record "VM $host" "failed(${rest#failed })"; VM_FAILED+=("$host") ;;
+      "ok hooks=unchanged statusline=unchanged rc=unchanged dir=absent") record "Remote Machine $host" absent ;;
+      ok\ *) record "Remote Machine $host" "removed(${rest#ok })" ;;
+      *) record "Remote Machine $host" "failed(${rest#failed })"; REMOTE_FAILED+=("$host") ;;
     esac
   done <<< "$out"
 }
@@ -307,17 +307,17 @@ if [ "${1:-}" = --list-targets ]; then list_targets; exit; fi
 
 echo "Uninstalling VibeJump ..."
 step_quit_app
-step_vms
+step_remotes
 step_app_data
 step_prefs_file
 step_privacy
 # settings.json may still run the support dir's statusline.sh and read its hook.curlrc, and a rerun needs the app.
 case "$(result_of "Claude Code hooks")" in removed* | absent) HOOKS_LEFT=0 ;; *) HOOKS_LEFT=1 ;; esac
 if [ $HOOKS_LEFT = 1 ]; then record "VibeJump.app" "kept(needed to remove the hooks)"; else step_app_bundle; fi
-# With a VM left to clean, keep what the engine needs to find it, so ./uninstall.sh can run again.
-if [ ${#VM_FAILED[@]} -gt 0 ]; then
-  record "engine" "kept(needed to retry the VMs)"
-  record "config" "kept(needed to retry the VMs)"
+# With a Remote Machine left to clean, keep what the engine needs to find it, so ./uninstall.sh can run again.
+if [ ${#REMOTE_FAILED[@]} -gt 0 ]; then
+  record "engine" "kept(needed to retry the Remote Machines)"
+  record "config" "kept(needed to retry the Remote Machines)"
 else
   remove "engine" "$ENGINE"
   remove "config" "$HOME/.config/vibe-jump"
@@ -335,7 +335,7 @@ step_iterm_json
 echo
 failed=0
 for i in "${!STEPS[@]}"; do
-  printf '  %-26s %s\n' "${STEPS[$i]}" "${RESULTS[$i]}"
+  printf '  %-34s %s\n' "${STEPS[$i]}" "${RESULTS[$i]}"
   case "${RESULTS[$i]}" in failed*) failed=1 ;; esac
 done
 echo
@@ -343,9 +343,9 @@ echo
 backups=$(ls -1d "$HOME"/.claude/settings.json.vibejump-*.bak 2>/dev/null | wc -l | tr -d ' ')
 [ "$backups" = 0 ] || echo "Kept $backups settings backup(s): ~/.claude/settings.json.vibejump-*.bak"
 [ $ITERM_REMOVED = 0 ] || echo "Restart Vibe Island so it drops the VibeJump integration."
-if [ ${#VM_FAILED[@]} -gt 0 ]; then
-  echo "Some VMs were not cleaned. Run ./uninstall.sh again when they are reachable, or on each one run:"
-  for host in "${VM_FAILED[@]}"; do echo "  ssh $host 'sh -s -- --uninstall' < $REPO/remote-setup.sh"; done
+if [ ${#REMOTE_FAILED[@]} -gt 0 ]; then
+  echo "Some Remote Machines were not cleaned. Run ./uninstall.sh again when they are reachable, or on each one run:"
+  for host in "${REMOTE_FAILED[@]}"; do echo "  ssh $host 'sh -s -- --uninstall' < $REPO/remote-setup.sh"; done
 fi
 if [ $HOOKS_LEFT = 1 ]; then
   echo "Kept VibeJump.app and $SUPPORT, because the Claude Code hooks were not removed."

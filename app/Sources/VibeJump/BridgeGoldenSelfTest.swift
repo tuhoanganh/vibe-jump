@@ -42,10 +42,10 @@ extension SelfTest {
         writeCommandsGolden(to: samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/commands"))
     }
 
-    /// The VM bridge posts a question set the way the Mac would: a message per question with the same text and buttons,
+    /// The Remote Machine bridge posts a question set the way the Local Machine would: a message per question with the same text and buttons,
     /// the empty Submit and a toggle on a multiSelect question, Other…'s prompt, the pick each question shows, each
     /// ending's text, and the answer.py request the panel sends for the same choices. Typed answers here are one clean
-    /// line, the only kind a VM pastes; text_rules holds the cleaning both sides apply before a paste.
+    /// line, the only kind a Remote Machine pastes; text_rules holds the cleaning both sides apply before a paste.
     private static func writeQuestionsGolden(to outDir: URL) async {
         func option(_ label: String, _ description: String? = nil) -> [String: Any] {
             description.map { ["label": label, "description": $0] } ?? ["label": label]
@@ -132,7 +132,7 @@ extension SelfTest {
         }
     }
 
-    /// The VM bridge posts a pane permission the way the Mac would: the same text, the dialog's expected request,
+    /// The Remote Machine bridge posts a pane permission the way the Local Machine would: the same text, the dialog's expected request,
     /// the pane-route buttons and their answer.py words, the Auto Mode confirm step, and each ending's text.
     private static func writeAsksGolden(to outDir: URL) async {
         let writeLines = (1...80).map { "line \($0) of the generated file" }.joined(separator: "\n")
@@ -199,7 +199,7 @@ extension SelfTest {
                 "rows": keyboard.map { $0.map(\.text) },
                 "confirm_rows": confirm.map { $0.map(\.text) },
                 "confirm_reply": reply,
-                // The golden replays on the VM bridge, whose sessions run on a remote machine.
+                // The golden replays on the Remote Machine bridge, whose sessions run on a remote machine.
                 "endings": endings.map { ["source": $0.source, "text": AskText.closing(message, $0.end, on: .remote)] },
             ])
             store.apply(hook(.stop(lastAssistantMessage: "Done."), session: session))
@@ -217,7 +217,7 @@ extension SelfTest {
         }
     }
 
-    /// The VM bridge renders one subagent list per turn to the same HTML the Mac posts. One case per
+    /// The Remote Machine bridge renders one subagent list per turn to the same HTML the Local Machine posts. One case per
     /// shape the owner named: a single subagent, three, two that finish out of order, a running row
     /// refreshed by a tick, the stop-resume-stop a background subagent produces, and events that
     /// match no row.
@@ -407,7 +407,7 @@ extension SelfTest {
                 == "/p/s/subagents/agent-a1.meta.json")
     }
 
-    /// The VM bridge turns the same hook samples into the same reply, echo, and one-liner posts.
+    /// The Remote Machine bridge turns the same hook samples into the same reply, echo, and one-liner posts.
     private static func writeConversationGolden(to samplesDir: URL) {
         let outDir = samplesDir.deletingLastPathComponent().appendingPathComponent("bridge-golden/conversation")
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)

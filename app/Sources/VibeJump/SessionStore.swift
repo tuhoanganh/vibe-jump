@@ -109,7 +109,7 @@ enum SessionChange: Equatable, Sendable {
     case archived
     case names
     case dropped([SessionKey])
-    /// A panel rename committed for a VM session, carrying the display name the topic title's name part resolves to.
+    /// A panel rename committed for a Remote Machine session, carrying the display name the topic title's name part resolves to.
     case renamed(SessionKey, name: String)
     case archiveChanged(SessionKey, archived: Bool)
     /// A hook event the Telegram bridge turns into a reply, an echo, or a one-liner.
@@ -254,7 +254,7 @@ final class SessionStore: ObservableObject {
         changeFeed.send(.live)
     }
 
-    /// Only this Mac's sessions reach the Mac bot. A VM session is the VM bridge's to post.
+    /// Only this Local Machine's sessions reach the Local Machine bot. A Remote Machine session is the Remote Machine bridge's to post.
     private func telegramHook(_ key: SessionKey, _ request: HookRequest, _ change: PhaseChange?) -> TelegramHook? {
         guard key.host == SessionKey.local else { return nil }
         // The subagent list is the one place an agent-scoped event reaches Telegram, and only its two
@@ -347,8 +347,8 @@ final class SessionStore: ObservableObject {
         AppLog.write("session \(change.key.host) \(change.key.sessionId.prefix(8)) \(change.old.label) -> \(change.new.label)")
     }
 
-    /// A permission, plan, or question from a VM tmux pane returns at once with no decision, so Vibe Island and the
-    /// terminal answer as if VibeJump were absent. The panel answers it with keys in the pane, as the VM's Telegram bot
+    /// A permission, plan, or question from a Remote Machine tmux pane returns at once with no decision, so Vibe Island and the
+    /// terminal answer as if VibeJump were absent. The panel answers it with keys in the pane, as the Remote Machine's Telegram bot
     /// does, so both take the pane's lock and one answer lands (D8).
     func reply(to request: HookRequest) async -> HookReply {
         guard case .permissionRequest(let tool, _) = request.event.kind else { return .empty }
@@ -419,7 +419,7 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// A plan is answered through its held hook only. A VM pane's dialog has no key VibeJump has measured, so nothing is sent there.
+    /// A plan is answered through its held hook only. A Remote Machine pane's dialog has no key VibeJump has measured, so nothing is sent there.
     func answer(_ key: SessionKey, plan answer: PlanAnswer) {
         guard let ask = held[key], case .plan(let prompt) = ask.prompt, case .hook = ask.channel,
               let reply = prompt.hookReply(answer) else { return }
@@ -428,7 +428,7 @@ final class SessionStore: ObservableObject {
                 end: .answered(by: .vibejump, label: nil))
     }
 
-    /// The end carries no label: each Telegram question message writes its own question's answer. On a VM pane the
+    /// The end carries no label: each Telegram question message writes its own question's answer. On a Remote Machine pane the
     /// choices go to answer.py's key script, which keys only a dialog that shows these questions untouched.
     func answer(_ key: SessionKey, choices: [QuestionChoice], by source: AnswerSource = .vibejump) {
         guard let pending = held[key], case .question(let ask) = pending.prompt, pending.sending == nil,

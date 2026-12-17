@@ -1,4 +1,4 @@
-"""The text Claude writes between tool calls, tailed from each session's transcript. Mirrors the Mac's
+"""The text Claude writes between tool calls, tailed from each session's transcript. Mirrors the Local Machine's
 TranscriptTail; app/Tests/bridge-golden/conversation pins both through the same turns.
 
 A main-thread assistant text block is in-between once a tool_use follows it in the same turn. A user

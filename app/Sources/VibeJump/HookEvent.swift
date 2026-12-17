@@ -36,7 +36,7 @@ struct HookSource: Equatable, Sendable {
         self.pane = pane; self.iterm = iterm; self.host = host; self.pid = pid
     }
 
-    /// `headers` keys are lowercased. An empty header value means "not set". A pid is only meaningful on this Mac.
+    /// `headers` keys are lowercased. An empty header value means "not set". A pid is only meaningful on this Local Machine.
     init(headers: [String: String]) {
         func value(_ key: String) -> String? { headers[key].flatMap { $0.isEmpty ? nil : $0 } }
         let host = value("x-vj-host")

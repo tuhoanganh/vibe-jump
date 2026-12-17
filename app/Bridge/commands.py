@@ -1,4 +1,4 @@
-"""Topic commands: the pure parse, decide, and screen render shared by the VM bridge and held equal to
+"""Topic commands: the pure parse, decide, and screen render shared by the Remote Machine bridge and held equal to
 TopicCommand.swift by bridge-golden/commands/commands.json.
 
 No I/O. A command's reply text or reaction, a key, and a rename are decided here; the host carries them out.
@@ -64,7 +64,7 @@ class CommandKey(enum.Enum):
 class CommandReply(enum.Enum):
     ENDED = "ended"
     READ_ONLY = "read_only"
-    KILL_MAC = "kill_mac"
+    KILL_LOCAL = "kill_local"
     KILL_CONFIRM = "kill_confirm"
     KILL_REFUSED = "kill_refused"
     KILL_FAILED = "kill_failed"
@@ -104,7 +104,7 @@ class CommandReply(enum.Enum):
 _REPLY_TEXT = {
     CommandReply.ENDED: "This session has ended.",
     CommandReply.READ_ONLY: "This session is read-only from Telegram.",
-    CommandReply.KILL_MAC: "VibeJump can't end Mac sessions.",
+    CommandReply.KILL_LOCAL: "VibeJump can't end Local Machine sessions.",
     CommandReply.KILL_CONFIRM: "Kill this session?",
     CommandReply.KILL_REFUSED: "Not a Claude pane, so it wasn't killed.",
     CommandReply.KILL_FAILED: "Couldn't kill the pane.",
@@ -232,7 +232,7 @@ class CommandState:
     ask: bool = False
     topic_open: bool = True
     terminal: bool = True
-    host: str = "mac"
+    host: str = "local"
     age: int | None = None
     # A Ctrl-C was already sent for this phase, so a second /interrupt sends Escape instead.
     interrupted: bool = False
@@ -263,8 +263,8 @@ class CommandPlan:
         if command.kind in ("esc", "interrupt", "key", "kill", "now") \
                 and state.age is not None and state.age > 120:
             return CommandAction("reply", CommandReply.STALE.value)
-        if command.kind == "kill" and state.host == "mac":
-            return CommandAction("reply", CommandReply.KILL_MAC.value)
+        if command.kind == "kill" and state.host == "local":
+            return CommandAction("reply", CommandReply.KILL_LOCAL.value)
         if not state.terminal and command.kind in ("screen", "esc", "interrupt", "key", "kill", "now"):
             return CommandAction("reply", CommandReply.READ_ONLY.value)
         if command.kind == "now" and (state.ask or state.phase in ("permission", "question")):
