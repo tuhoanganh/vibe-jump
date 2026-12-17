@@ -1046,13 +1046,8 @@ ck "/rename makes one editForumTopic with the new name" wait_until "[ \"\$(Q cou
 ck "/rename reacts with eyes" wait_for "Q reacted $(mid8 8107) | grep -q yes"
 
 sleep 1
-python3 -I -c 'import json,sys
-rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-tid=int(sys.argv[2]); mids={r.get("message_id") for r in rows if r.get("thread")==tid}
-for r in rows:
-    if r.get("method") in ("pinChatMessage","editMessageText","deleteMessage","unpinChatMessage") and r.get("message_id") in mids: print("DBGS", r.get("t"), r.get("method"), r.get("message_id"), r.get("ok"), r.get("text_len"))' "$T/calls.log" "$T8"
-grep -a -e 'spool phase sid=81503308' -e 'status' "$D/bridge.log" | tail -12 | sed 's/^/DBGS /'
-date +DBGS-now-%s
+DONE8=done   # status edits wait out the 20 s STATUS_FLOOR_S, so the pin lags the live status
+ck "the pinned status settles on the done phase before /status" wait_until "[ \"\$(status_len8)\" -eq ${#DONE8} ]" 300
 status_want="$(status_len8)"
 say8 8108 "$T8" "/status"
 ck "/status replies the status text" wait_for "replied8 8108 $status_want"
@@ -1104,8 +1099,6 @@ sleep 2
 say8 8115 "$T8" "/now hi"
 ck "/now while idle logs Enter" wait_until "[ \"\$(kc8 Enter)\" -eq $((enter_before + 1)) ]" 150
 ck "/now while idle reacts with eyes" wait_for "Q reacted $(mid8 8115) | grep -q yes"
-{ echo "DBG keys:"; tail -40 "$T8STUB/$N8.keys" | tr '\n' ' '; echo; echo "DBG log:"; grep -a -e 'tg command' -e 'hands' -e 'Traceback' -e 'Error' "$D/bridge.log" | tail -30
-  echo "DBG pane:"; tmux capture-pane -p -t "$PANE8"; echo "DBG sends:"; grep -a "\"thread\": *$T8" "$T/calls.log" | tail -25 | cut -c1-250; echo "DBG want screen=$screen_want status=$status_want"; } | sed 's/^/DBG /'
 python3 -I -c 'import fcntl, os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(fd, fcntl.LOCK_EX)
