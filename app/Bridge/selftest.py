@@ -4036,6 +4036,13 @@ def _check_core_commands(tmp: Path) -> None:
                               tool_input={"command": "true"})])], 1000.5)
     working = _send_command(core, "interrupt", message_id=14)
     _eq([job.key for job in working.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.CTRL_C])
+    again = _send_command(core, "interrupt", message_id=24)
+    _eq([job.key for job in again.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.ESC])
+    core.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="done")])], 1000.6)
+    core.handle([_batch([_hook("PreToolUse", SID, pane="%1", tool_name="Bash",
+                              tool_input={"command": "true"})])], 1000.7)
+    next_turn = _send_command(core, "interrupt", message_id=25)
+    _eq([job.key for job in next_turn.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.CTRL_C])
 
     key_eff = _send_command(core, "key", "down", message_id=15)
     _eq([job.key for job in key_eff.jobs if isinstance(job, model.KeyJob)], [commands.CommandKey.DOWN])
@@ -4471,7 +4478,8 @@ def _check_golden_commands(root: Path) -> tuple[int, int]:
         for row in document["decisions"]:
             command = commands.TopicCommand(row["command"]["kind"], row["command"].get("value"))
             state = commands.CommandState(phase=row["phase"], ask=row["ask"], topic_open=row["topic_open"],
-                                          terminal=row["terminal"], host=row["host"], age=row["age"])
+                                          terminal=row["terminal"], host=row["host"], age=row["age"],
+                                          interrupted=row.get("interrupted", False))
             action = commands.CommandPlan.decide(command, state)
             got = {"action": action.kind}
             if action.value is not None:

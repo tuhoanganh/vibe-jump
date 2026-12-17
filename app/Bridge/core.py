@@ -173,6 +173,8 @@ class Core:
         self.next_message = saved.next_message
         self.echoes = conversation.Echoes()
         self.turn_prompts: dict[SessionId, int] = {}
+        # The phase each session was in when /interrupt sent Ctrl-C, so a repeat sends Escape until it changes.
+        self.ctrl_c_sent: dict[SessionId, str] = {}
         self.progress: dict[SessionId, ProgressLane] = {}
         # The turn's posted answer, so a block a later tool call confirms is not posted a second time.
         self.last_replies: dict[SessionId, str] = {}
@@ -439,6 +441,8 @@ class Core:
             self.last_replies.pop(session_id, None)
             self.progress.pop(session_id, None)
         phase = reducer.phase_kind(change.new) if change is not None else None
+        if self.ctrl_c_sent.get(session_id) != reducer.phase_kind(live.phase):
+            self.ctrl_c_sent.pop(session_id, None)
         return "hook", phase, session_id
 
     def _conversation(self, event, change, session_id: SessionId, now: float) -> None:
@@ -839,7 +843,8 @@ class Core:
         command = commands.TopicCommand.parse(item.name.value, item.args)
         gate = self._gate_state(session_id)
         age = None if item.sent_at is None else int(now) - item.sent_at
-        state = commands.CommandState(gate.phase, gate.ask, gate.topic_open, gate.terminal, "vm", age)
+        state = commands.CommandState(gate.phase, gate.ask, gate.topic_open, gate.terminal, "vm", age,
+                                      self.ctrl_c_sent.get(session_id) == gate.phase)
         action = commands.CommandPlan.decide(command, state)
         self._log("tg command", sid=_sid8(session_id), msg=item.message_id, name=item.name.value,
                   action=action.kind)
@@ -855,7 +860,10 @@ class Core:
         if action.kind == "screen":
             self._jobs.append(ScreenJob(session_id, session.pane, item.message_id))
         elif action.kind == "key":
-            self._jobs.append(KeyJob(session_id, session.pane, item.message_id, commands.CommandKey(action.value)))
+            key = commands.CommandKey(action.value)
+            self._jobs.append(KeyJob(session_id, session.pane, item.message_id, key))
+            if key is commands.CommandKey.CTRL_C:
+                self.ctrl_c_sent[session_id] = gate.phase
         elif action.kind == "rename":
             session.name = action.value
             self._command_react(session_id, item.message_id)
@@ -919,10 +927,13 @@ class Core:
         job = done.job
         if done.outcome == "sent":
             self._command_react(job.session_id, job.message_id)
-        elif done.outcome == "busy":
-            self._command_reply(job.session_id, job.message_id, commands.CommandReply.ANSWER_BUSY)
         else:
-            self._command_reply(job.session_id, job.message_id, commands.CommandReply.TERMINAL_FAILED)
+            if job.key is commands.CommandKey.CTRL_C:
+                self.ctrl_c_sent.pop(job.session_id, None)
+            if done.outcome == "busy":
+                self._command_reply(job.session_id, job.message_id, commands.CommandReply.ANSWER_BUSY)
+            else:
+                self._command_reply(job.session_id, job.message_id, commands.CommandReply.TERMINAL_FAILED)
 
     def _on_kill_done(self, done: KillDone) -> None:
         job = done.job

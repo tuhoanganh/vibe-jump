@@ -223,6 +223,8 @@ extension SelfTest {
         var cases: [(String, String)] = [
             ("screen", "ignored"), ("esc", "x"), ("interrupt", "x"), ("kill", "x"), ("status", "x"),
             ("rename", ""), ("rename", "   "), ("rename", "a\n  b"),
+            ("rename", "a\u{0007}b"), ("rename", "a\u{001C}b"),
+            ("rename", "\u{00A0}a\u{3000}b\u{00A0}"), ("rename", "a\u{0301}  b"),
             ("rename", String(repeating: "a", count: 64)),
             ("rename", String(repeating: "a", count: 65)),
             ("rename", "émoji 👨‍👩‍👧"),
@@ -232,7 +234,7 @@ extension SelfTest {
         ]
         for key in CommandKey.allCases { cases.append(("key", key.rawValue)) }
         for word in ["return", "escape", "btab", "s-tab", "c-u", "ctrl-c", "c-c", "Enter", "ENTER", "0", "10",
-                     "up down", ""] {
+                     "up down", "", "\u{00A0}up\u{3000}", "\u{001C}up\u{001C}"] {
             cases.append(("key", word))
         }
         return cases
@@ -278,6 +280,7 @@ extension SelfTest {
         row["terminal"] = state.gate.terminal
         row["host"] = state.host.rawValue
         row["age"] = state.age.map { $0 as Any } ?? NSNull()
+        row["interrupted"] = state.interrupted
         let action = actionJSON(CommandPlan.decide(command, state))
         for (key, value) in action { row[key] = value }
         return row
@@ -291,6 +294,10 @@ extension SelfTest {
                     for host in [CommandHost.mac, .vm] {
                         rows.append(decisionRow(command, CommandState(gate: GateState(phase: phase, ask: ask),
                                                                       host: host)))
+                        if command == .interrupt {
+                            rows.append(decisionRow(command, CommandState(gate: GateState(phase: phase, ask: ask),
+                                                                          host: host, interrupted: true)))
+                        }
                     }
                 }
             }
@@ -301,6 +308,10 @@ extension SelfTest {
                                                               host: host)))
                 rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done, terminal: false),
                                                               host: host)))
+            }
+        }
+        for (_, command) in topicCommandCases {
+            for host in [CommandHost.mac, .vm] {
                 for age in [120, 121] {
                     rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done), host: host,
                                                                    age: age)))
@@ -603,6 +614,11 @@ extension SelfTest {
             ("key", "5", .key(.five)), ("key", "ctrl-c", .usage(.keyUsage)), ("key", "c-c", .usage(.keyUsage)),
             ("key", "up down", .usage(.keyUsage)), ("key", "", .usage(.keyUsage)), ("key", "0", .usage(.keyUsage)),
             ("rename", "a\n  b", .rename("a b")), ("rename", "  ", .usage(.renameUsage)),
+            ("rename", "a\u{0007}b", .usage(.renameControl)), ("rename", "a\u{001C}b", .usage(.renameControl)),
+            ("rename", "\u{00A0}a\u{3000}b\u{00A0}", .rename("a b")),
+            ("rename", "a\u{0301}  b", .rename("a\u{0301} b")),
+            ("key", "\u{00A0}up\u{3000}", .key(.up)),
+            ("key", "\u{001C}up\u{001C}", .usage(.keyUsage)),
             ("rename", String(repeating: "a", count: 64), .rename(String(repeating: "a", count: 64))),
             ("rename", String(repeating: "a", count: 65), .usage(.renameLong)),
             ("rename", "émoji 👨‍👩‍👧", .rename("émoji 👨‍👩‍👧")),
@@ -657,6 +673,7 @@ extension SelfTest {
             (.screen, CommandState(gate: GateState(phase: .working, ask: true)), .screen),
             (.esc, CommandState(gate: GateState(phase: .working)), .key(.esc)),
             (.interrupt, CommandState(gate: GateState(phase: .working)), .key(.ctrlC)),
+            (.interrupt, CommandState(gate: GateState(phase: .working), interrupted: true), .key(.esc)),
             (.interrupt, CommandState(gate: GateState(phase: .thinking)), .key(.ctrlC)),
             (.interrupt, CommandState(gate: GateState(phase: .compacting)), .key(.ctrlC)),
             (.interrupt, CommandState(gate: GateState(phase: .done)), .key(.esc)),
@@ -743,10 +760,17 @@ extension SelfTest {
         await rig.command("interrupt", messageId: 42)
         check("bridge: /interrupt while working types Ctrl-C and reacts",
               rig.terminal.keys.last?.1 == .ctrlC && rig.reactions() == [42])
+        await rig.command("interrupt", messageId: 54)
+        check("bridge: a second /interrupt in the same phase types Escape",
+              rig.terminal.keys.last?.1 == .esc && rig.reactions() == [54])
         rig.apply(.stop(lastAssistantMessage: "Done."))
         await rig.command("interrupt", messageId: 43)
         check("bridge: /interrupt while done types Escape and reacts",
               rig.terminal.keys.last?.1 == .esc && rig.reactions() == [43])
+        rig.apply(.preToolUse(SelfTest.tool("Bash")))
+        await rig.command("interrupt", messageId: 55)
+        check("bridge: /interrupt types Ctrl-C again after the phase changes",
+              rig.terminal.keys.last?.1 == .ctrlC && rig.reactions() == [55])
 
         let beforeBogus = rig.terminal.keys.count
         await rig.command("key", "bogus", messageId: 44)

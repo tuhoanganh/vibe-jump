@@ -632,6 +632,8 @@ final class TelegramBridge {
     /// The turn's posted answer, so a block a later tool call confirms is not posted a second time.
     private var lastReplies: [SessionKey: String] = [:]
     private var asks: TelegramAsks
+    /// The phase each session was in when /interrupt sent Ctrl-C, so a repeat sends Escape until it changes.
+    private var ctrlCSent: [SessionKey: PromptPhase] = [:]
     /// Telegram prompts waiting per session. A queue stays after its last delivery until the session moves or the
     /// move wait passes, so a prompt that arrives before the delivered one's hook still waits its turn.
     private var prompts: [SessionKey: PromptQueue] = [:]
@@ -719,6 +721,7 @@ final class TelegramBridge {
                 turnPrompts[key] = nil
                 lastReplies[key] = nil
                 progress[key] = nil
+                ctrlCSent[key] = nil
             }
         case .live:
             for (key, live) in store.live.records where key.host == SessionKey.local && !live.phase.isEnded {
@@ -738,6 +741,7 @@ final class TelegramBridge {
             break
         }
         dropEndedTurns()
+        for key in ctrlCSent.filter({ $0.value != gateState($0.key).phase }).map(\.key) { ctrlCSent[key] = nil }
         refreshPrompts()
         followTranscripts()
         reconcile()
@@ -891,7 +895,9 @@ final class TelegramBridge {
         let command = TopicCommand.parse(name: name, args: args)
         let now = clock()
         let age = sentAt.map { Int(now.timeIntervalSince1970) - $0 }
-        let action = CommandPlan.decide(command, CommandState(gate: gateState(key), host: .mac, age: age))
+        let gate = gateState(key)
+        let action = CommandPlan.decide(command, CommandState(gate: gate, host: .mac, age: age,
+                                                             interrupted: ctrlCSent[key] == gate.phase))
         log("tg command \(sid8(key)) message=\(messageId) \(name) \(action.word)")
         let threadId = map[key]?.threadId ?? thread
         let place = store.live.records[key]?.place
@@ -913,6 +919,7 @@ final class TelegramBridge {
                 commandReply(key, threadId: threadId, replyTo: messageId, reply: .terminalFailed)
                 return
             }
+            if commandKey == .ctrlC { ctrlCSent[key] = gate.phase }
             notice(key, replyTo: messageId, .delivered)
         case .rename(let newName):
             store.renameSession(key, to: newName)

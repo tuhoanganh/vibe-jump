@@ -108,6 +108,7 @@ enum CommandReply: String, CaseIterable, Sendable {
     case keyUsage = "key_usage"
     case renameUsage = "rename_usage"
     case renameLong = "rename_long"
+    case renameControl = "rename_control"
     case terminalFailed = "terminal_failed"
     case answerBusy = "answer_busy"
     case stale
@@ -134,6 +135,7 @@ enum CommandReply: String, CaseIterable, Sendable {
         case .keyUsage: "Usage: /key enter, esc, tab, shift-tab, up, down, left, right, space, ctrl-u, or 1 to 9."
         case .renameUsage: "Usage: /rename <name>"
         case .renameLong: "A name is at most 64 characters."
+        case .renameControl: "A name can't have control characters."
         case .terminalFailed: "Couldn't reach the terminal."
         case .answerBusy: "An answer is being typed. Try again."
         case .stale: "Sent too long ago, so not run. Send it again."
@@ -179,18 +181,44 @@ enum TopicCommand: Equatable, Sendable {
         case "kill": return .kill
         case "status": return .status
         case "key":
-            let word = args.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !word.isEmpty, !word.contains(where: \.isWhitespace),
-                  let key = CommandKey.parse(word) else { return .usage(.keyUsage) }
+            let words = whitespaceWords(args)
+            guard words.count == 1, let key = CommandKey.parse(words[0]) else { return .usage(.keyUsage) }
             return .key(key)
         case "rename":
-            let clean = args.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let clean = whitespaceWords(args).joined(separator: " ")
             if clean.isEmpty { return .usage(.renameUsage) }
+            if clean.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+                return .usage(.renameControl)
+            }
             if clean.unicodeScalars.count > 64 { return .usage(.renameLong) }
             return .rename(clean)
         case "list", "new": return .general(name.lowercased())
         default: return .general(name)
         }
+    }
+
+    /// Unicode White_Space on scalars, so Swift and Python split whitespace the same way.
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09...0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func whitespaceWords(_ text: String) -> [String] {
+        var words: [String] = []
+        var current = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if isSpace(scalar) {
+                if !current.isEmpty { words.append(String(current)); current = String.UnicodeScalarView() }
+            } else {
+                current.append(scalar)
+            }
+        }
+        if !current.isEmpty { words.append(String(current)) }
+        return words
     }
 }
 
@@ -202,6 +230,8 @@ struct CommandState: Equatable, Sendable {
     var gate = GateState()
     var host: CommandHost = .mac
     var age: Int? = nil
+    /// A Ctrl-C was already sent for this phase, so a second /interrupt sends Escape instead.
+    var interrupted = false
 }
 
 enum CommandAction: Equatable, Sendable {
@@ -253,6 +283,7 @@ enum CommandPlan {
         case .esc: return .key(.esc)
         case .key(let key): return .key(key)
         case .interrupt:
+            if state.interrupted { return .key(.esc) }
             return [.working, .thinking, .compacting].contains(state.gate.phase) ? .key(.ctrlC) : .key(.esc)
         case .rename(let name): return .rename(name)
         case .kill: return .confirmKill

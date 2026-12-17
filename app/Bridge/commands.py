@@ -71,6 +71,7 @@ class CommandReply(enum.Enum):
     KEY_USAGE = "key_usage"
     RENAME_USAGE = "rename_usage"
     RENAME_LONG = "rename_long"
+    RENAME_CONTROL = "rename_control"
     TERMINAL_FAILED = "terminal_failed"
     ANSWER_BUSY = "answer_busy"
     STALE = "stale"
@@ -106,6 +107,7 @@ _REPLY_TEXT = {
                             "or 1 to 9.",
     CommandReply.RENAME_USAGE: "Usage: /rename <name>",
     CommandReply.RENAME_LONG: "A name is at most 64 characters.",
+    CommandReply.RENAME_CONTROL: "A name can't have control characters.",
     CommandReply.TERMINAL_FAILED: "Couldn't reach the terminal.",
     CommandReply.ANSWER_BUSY: "An answer is being typed. Try again.",
     CommandReply.STALE: "Sent too long ago, so not run. Send it again.",
@@ -152,6 +154,28 @@ _KEY_BYTES = {
 }
 
 
+_WHITE_SPACE = frozenset(
+    [chr(code) for code in range(0x09, 0x0E)] + [" ", "\x85", "\xa0", "\u1680"]
+    + [chr(code) for code in range(0x2000, 0x200B)] + ["\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
+)
+
+
+def _whitespace_words(text: str) -> list[str]:
+    """Unicode White_Space on code points, so the split matches Swift's TopicCommand.parse."""
+    words: list[str] = []
+    current: list[str] = []
+    for ch in text:
+        if ch in _WHITE_SPACE:
+            if current:
+                words.append("".join(current))
+                current = []
+        else:
+            current.append(ch)
+    if current:
+        words.append("".join(current))
+    return words
+
+
 @dataclass(frozen=True)
 class TopicCommand:
     """One parsed topic command: kind names the word and value holds its argument."""
@@ -174,15 +198,17 @@ class TopicCommand:
                 return cls("usage", CommandReply.NOW_CONTROL.value)
             return cls("now", lines)
         if lowered == "key":
-            word = args.strip()
-            if not word or any(ch.isspace() for ch in word):
+            parts = _whitespace_words(args)
+            if len(parts) != 1:
                 return cls("usage", CommandReply.KEY_USAGE.value)
-            key = CommandKey.parse(word)
+            key = CommandKey.parse(parts[0])
             return cls("key", key.value) if key is not None else cls("usage", CommandReply.KEY_USAGE.value)
         if lowered == "rename":
-            clean = " ".join(args.split())
+            clean = " ".join(_whitespace_words(args))
             if not clean:
                 return cls("usage", CommandReply.RENAME_USAGE.value)
+            if any(unicodedata.category(ch) == "Cc" for ch in clean):
+                return cls("usage", CommandReply.RENAME_CONTROL.value)
             if len(clean) > 64:
                 return cls("usage", CommandReply.RENAME_LONG.value)
             return cls("rename", clean)
@@ -199,6 +225,8 @@ class CommandState:
     terminal: bool = True
     host: str = "mac"
     age: int | None = None
+    # A Ctrl-C was already sent for this phase, so a second /interrupt sends Escape instead.
+    interrupted: bool = False
 
     def gate(self) -> prompts.GateState:
         return prompts.GateState(self.phase, self.ask, self.topic_open, self.terminal)
@@ -239,6 +267,8 @@ class CommandPlan:
         if command.kind == "key":
             return CommandAction("key", command.value)
         if command.kind == "interrupt":
+            if state.interrupted:
+                return CommandAction("key", "esc")
             busy = state.phase in ("working", "thinking", "compacting")
             return CommandAction("key", "ctrl-c" if busy else "esc")
         if command.kind == "rename":

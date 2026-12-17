@@ -9,6 +9,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -21,6 +22,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -33,6 +35,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -45,6 +48,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -57,6 +61,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -69,6 +74,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -81,6 +87,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -93,6 +100,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -105,6 +113,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -117,6 +126,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -129,6 +139,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -141,6 +152,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -153,6 +165,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -165,6 +178,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -177,6 +191,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -189,6 +204,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -201,6 +217,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -213,6 +230,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -225,6 +243,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -237,6 +256,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -249,6 +269,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -261,6 +282,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -273,6 +295,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -285,6 +308,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -297,6 +321,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -309,6 +334,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -321,6 +347,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -333,6 +360,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -345,6 +373,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -357,6 +386,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -369,6 +399,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -381,6 +412,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -393,6 +425,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -405,6 +438,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -417,6 +451,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -429,6 +464,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -441,6 +477,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -454,6 +491,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -467,6 +505,7 @@
         "kind" : "screen"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -480,6 +519,7 @@
         "kind" : "screen"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -493,6 +533,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -506,6 +547,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -519,6 +561,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -532,6 +575,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -545,6 +589,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -558,6 +603,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -571,6 +617,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -584,6 +631,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -597,6 +645,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -610,6 +659,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -623,6 +673,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -636,6 +687,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -649,6 +701,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -662,6 +715,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -675,6 +729,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -688,6 +743,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -701,6 +757,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -714,6 +771,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -727,6 +785,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -740,6 +799,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -753,6 +813,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -766,6 +827,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -779,6 +841,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -792,6 +855,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -805,6 +869,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -818,6 +883,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -831,6 +897,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -844,6 +911,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -857,6 +925,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -870,6 +939,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -883,6 +953,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -896,6 +967,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -909,6 +981,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -922,6 +995,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -935,6 +1009,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -948,6 +1023,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -961,6 +1037,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -974,6 +1051,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -987,6 +1065,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1000,6 +1079,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1013,45 +1093,7 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "phase" : "starting",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -1065,6 +1107,133 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1078,6 +1247,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : true,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1091,6 +1275,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1104,10 +1303,11 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : true,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "ctrl-c"
+      "value" : "esc"
     },
     {
       "action" : "key",
@@ -1117,45 +1317,7 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "phase" : "thinking",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -1169,6 +1331,119 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1182,6 +1457,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1195,6 +1485,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1208,6 +1513,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1221,6 +1541,35 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ctrl-c"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1234,6 +1583,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : true,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1247,6 +1611,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1260,22 +1639,10 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : true,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
-      "value" : "ctrl-c"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "phase" : "failed",
-      "terminal" : true,
-      "topic_open" : true,
       "value" : "esc"
     },
     {
@@ -1285,33 +1652,8 @@
       "command" : {
         "kind" : "interrupt"
       },
-      "host" : "vm",
-      "phase" : "failed",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
       "host" : "mac",
-      "phase" : "failed",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -1325,6 +1667,119 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1338,6 +1793,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1351,6 +1821,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1364,6 +1849,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1377,45 +1877,7 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
-      "phase" : "question",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
-      "phase" : "question",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "mac",
-      "phase" : "question",
-      "terminal" : true,
-      "topic_open" : true,
-      "value" : "esc"
-    },
-    {
-      "action" : "key",
-      "age" : null,
-      "ask" : true,
-      "command" : {
-        "kind" : "interrupt"
-      },
-      "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -1429,6 +1891,119 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : true,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -1442,6 +2017,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -1455,6 +2045,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -1468,6 +2073,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "key",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -1481,6 +2101,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1494,6 +2129,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1507,6 +2157,21 @@
         "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1520,6 +2185,21 @@
         "kind" : "interrupt"
       },
       "host" : "vm",
+      "interrupted" : false,
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : true,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -1534,6 +2214,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -1548,6 +2229,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -1562,6 +2244,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -1576,6 +2259,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -1590,6 +2274,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1604,6 +2289,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1618,6 +2304,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1632,6 +2319,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -1646,6 +2334,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -1660,6 +2349,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -1674,6 +2364,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -1688,6 +2379,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -1702,6 +2394,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1716,6 +2409,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1730,6 +2424,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1744,6 +2439,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -1758,6 +2454,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1772,6 +2469,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1786,6 +2484,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1800,6 +2499,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -1814,6 +2514,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -1828,6 +2529,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -1842,6 +2544,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -1856,6 +2559,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -1870,6 +2574,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1884,6 +2589,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1898,6 +2604,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1912,6 +2619,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -1926,6 +2634,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -1940,6 +2649,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -1954,6 +2664,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -1968,6 +2679,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -1982,6 +2694,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -1996,6 +2709,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2010,6 +2724,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2024,6 +2739,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2038,6 +2754,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2052,6 +2769,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2066,6 +2784,7 @@
         "value" : "up"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2080,6 +2799,7 @@
         "value" : "up"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2094,6 +2814,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2108,6 +2829,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2122,6 +2844,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2136,6 +2859,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2150,6 +2874,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2164,6 +2889,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2178,6 +2904,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2192,6 +2919,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2206,6 +2934,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2220,6 +2949,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2234,6 +2964,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2248,6 +2979,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2262,6 +2994,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2276,6 +3009,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2290,6 +3024,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2304,6 +3039,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2318,6 +3054,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2332,6 +3069,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2346,6 +3084,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2360,6 +3099,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2374,6 +3114,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2388,6 +3129,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2402,6 +3144,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2416,6 +3159,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2430,6 +3174,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2444,6 +3189,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2458,6 +3204,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2472,6 +3219,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2486,6 +3234,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -2500,6 +3249,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -2514,6 +3264,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -2528,6 +3279,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -2542,6 +3294,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2556,6 +3309,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2570,6 +3324,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2584,6 +3339,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -2598,6 +3354,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2612,6 +3369,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2626,6 +3384,7 @@
         "value" : "name"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2640,6 +3399,7 @@
         "value" : "name"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -2653,6 +3413,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2666,6 +3427,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -2678,6 +3440,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -2691,6 +3454,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -2703,6 +3467,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2716,6 +3481,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -2728,6 +3494,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -2741,6 +3508,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -2753,6 +3521,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2766,6 +3535,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -2778,6 +3548,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -2791,6 +3562,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -2803,6 +3575,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2816,6 +3589,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -2828,6 +3602,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -2841,6 +3616,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -2853,6 +3629,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2866,6 +3643,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -2878,6 +3656,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -2891,6 +3670,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -2903,6 +3683,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2916,6 +3697,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -2928,6 +3710,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -2941,6 +3724,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -2953,6 +3737,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2966,6 +3751,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -2978,6 +3764,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -2991,6 +3778,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -3003,6 +3791,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -3016,6 +3805,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3028,6 +3818,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -3041,6 +3832,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3053,6 +3845,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -3066,6 +3859,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3078,6 +3872,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -3091,6 +3886,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3103,6 +3899,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3116,6 +3913,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3129,6 +3927,7 @@
         "kind" : "kill"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3142,6 +3941,7 @@
         "kind" : "kill"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3155,6 +3955,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -3167,6 +3968,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -3179,6 +3981,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -3191,6 +3994,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true
@@ -3203,6 +4007,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -3215,6 +4020,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -3227,6 +4033,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -3239,6 +4046,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true
@@ -3251,6 +4059,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -3263,6 +4072,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -3275,6 +4085,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -3287,6 +4098,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true
@@ -3299,6 +4111,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -3311,6 +4124,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -3323,6 +4137,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -3335,6 +4150,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true
@@ -3347,6 +4163,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -3359,6 +4176,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -3371,6 +4189,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -3383,6 +4202,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true
@@ -3395,6 +4215,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -3407,6 +4228,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -3419,6 +4241,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -3431,6 +4254,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true
@@ -3443,6 +4267,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -3455,6 +4280,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -3467,6 +4293,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -3479,6 +4306,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -3491,6 +4319,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3503,6 +4332,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3515,6 +4345,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3527,6 +4358,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -3539,6 +4371,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3551,6 +4384,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3563,6 +4397,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3575,6 +4410,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
@@ -3587,6 +4423,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3600,6 +4437,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3613,6 +4451,7 @@
         "kind" : "status"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3626,6 +4465,7 @@
         "kind" : "status"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -3642,6 +4482,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -3660,6 +4501,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -3678,6 +4520,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -3694,6 +4537,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "starting",
       "terminal" : true,
       "topic_open" : true,
@@ -3710,6 +4554,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -3728,6 +4573,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -3746,6 +4592,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -3762,6 +4609,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "working",
       "terminal" : true,
       "topic_open" : true,
@@ -3778,6 +4626,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -3796,6 +4645,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -3814,6 +4664,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -3830,6 +4681,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "thinking",
       "terminal" : true,
       "topic_open" : true,
@@ -3846,6 +4698,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -3864,6 +4717,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -3882,6 +4736,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -3898,6 +4753,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "waiting",
       "terminal" : true,
       "topic_open" : true,
@@ -3914,6 +4770,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -3932,6 +4789,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -3950,6 +4808,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -3966,6 +4825,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "compacting",
       "terminal" : true,
       "topic_open" : true,
@@ -3982,6 +4842,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -4000,6 +4861,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -4018,6 +4880,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -4034,6 +4897,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "failed",
       "terminal" : true,
       "topic_open" : true,
@@ -4050,6 +4914,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -4066,6 +4931,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -4082,6 +4948,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -4098,6 +4965,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true,
@@ -4114,6 +4982,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -4130,6 +4999,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -4146,6 +5016,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -4162,6 +5033,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true,
@@ -4178,6 +5050,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4196,6 +5069,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4214,6 +5088,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4230,6 +5105,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4246,6 +5122,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -4262,6 +5139,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -4278,6 +5156,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -4294,6 +5173,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "ended",
       "terminal" : true,
       "topic_open" : true,
@@ -4307,6 +5187,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : false,
@@ -4320,10 +5201,213 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : false,
       "topic_open" : true,
       "value" : "read_only"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "esc"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "esc"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true,
+      "value" : "read_only"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "status",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "status",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true,
+      "value" : "read_only"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true,
+      "value" : "read_only"
+    },
+    {
+      "action" : "screen",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "screen"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "screen",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "screen"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "screen",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "screen"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "screen",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "screen"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
     },
     {
       "action" : "key",
@@ -4333,6 +5417,7 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4346,38 +5431,13 @@
         "kind" : "esc"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
       "value" : "stale"
     },
     {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "esc"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : false,
-      "value" : "ended"
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "esc"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : false,
-      "topic_open" : true,
-      "value" : "read_only"
-    },
-    {
       "action" : "key",
       "age" : 120,
       "ask" : false,
@@ -4385,6 +5445,7 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4398,140 +5459,294 @@
         "kind" : "esc"
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
       "value" : "stale"
     },
     {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "mac",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : false,
-      "value" : "ended"
-    },
-    {
-      "action" : "status",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "mac",
-      "phase" : "done",
-      "terminal" : false,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
+      "action" : "key",
       "age" : 120,
       "ask" : false,
       "command" : {
-        "kind" : "status"
+        "kind" : "interrupt"
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : 121,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "mac",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : false,
-      "value" : "ended"
-    },
-    {
-      "action" : "status",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : false,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : 120,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "status",
-      "age" : 121,
-      "ask" : false,
-      "command" : {
-        "kind" : "status"
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : true
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "now",
-        "value" : [
-          "hi"
-        ]
-      },
-      "host" : "mac",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : false,
-      "value" : "ended"
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "now",
-        "value" : [
-          "hi"
-        ]
-      },
-      "host" : "mac",
-      "phase" : "done",
-      "terminal" : false,
       "topic_open" : true,
-      "value" : "read_only"
+      "value" : "esc"
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "key",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "esc"
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "interrupt"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "key",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "key",
+        "value" : "up"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "up"
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "key",
+        "value" : "up"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "key",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "key",
+        "value" : "up"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "up"
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "key",
+        "value" : "up"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "rename",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "rename",
+        "value" : "name"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "name"
+    },
+    {
+      "action" : "rename",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "rename",
+        "value" : "name"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "name"
+    },
+    {
+      "action" : "rename",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "rename",
+        "value" : "name"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "name"
+    },
+    {
+      "action" : "rename",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "rename",
+        "value" : "name"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "name"
+    },
+    {
+      "action" : "reply",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "kill_mac"
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "confirm_kill",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "kill"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "status",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "mac",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
+    },
+    {
+      "action" : "status",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "status"
+      },
+      "host" : "vm",
+      "interrupted" : false,
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true
     },
     {
       "action" : "now",
@@ -4544,6 +5759,7 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4562,42 +5778,11 @@
         ]
       },
       "host" : "mac",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
       "value" : "stale"
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "now",
-        "value" : [
-          "hi"
-        ]
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : true,
-      "topic_open" : false,
-      "value" : "ended"
-    },
-    {
-      "action" : "reply",
-      "age" : null,
-      "ask" : false,
-      "command" : {
-        "kind" : "now",
-        "value" : [
-          "hi"
-        ]
-      },
-      "host" : "vm",
-      "phase" : "done",
-      "terminal" : false,
-      "topic_open" : true,
-      "value" : "read_only"
     },
     {
       "action" : "now",
@@ -4610,6 +5795,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -4628,6 +5814,7 @@
         ]
       },
       "host" : "vm",
+      "interrupted" : false,
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true,
@@ -5084,6 +6271,30 @@
       "value" : "a b"
     },
     {
+      "args" : "a\u0007b",
+      "kind" : "usage",
+      "name" : "rename",
+      "value" : "rename_control"
+    },
+    {
+      "args" : "a\u001cb",
+      "kind" : "usage",
+      "name" : "rename",
+      "value" : "rename_control"
+    },
+    {
+      "args" : " a　b ",
+      "kind" : "rename",
+      "name" : "rename",
+      "value" : "a b"
+    },
+    {
+      "args" : "á  b",
+      "kind" : "rename",
+      "name" : "rename",
+      "value" : "á b"
+    },
+    {
       "args" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "kind" : "rename",
       "name" : "rename",
@@ -5373,6 +6584,18 @@
       "kind" : "usage",
       "name" : "key",
       "value" : "key_usage"
+    },
+    {
+      "args" : " up　",
+      "kind" : "key",
+      "name" : "key",
+      "value" : "up"
+    },
+    {
+      "args" : "\u001cup\u001c",
+      "kind" : "usage",
+      "name" : "key",
+      "value" : "key_usage"
     }
   ],
   "replies" : {
@@ -5395,6 +6618,7 @@
     "now_unknown" : "Couldn't read Claude's input box, so it wasn't sent.",
     "now_usage" : "Usage: /now <prompt>",
     "read_only" : "This session is read-only from Telegram.",
+    "rename_control" : "A name can't have control characters.",
     "rename_long" : "A name is at most 64 characters.",
     "rename_usage" : "Usage: /rename <name>",
     "stale" : "Sent too long ago, so not run. Send it again.",
