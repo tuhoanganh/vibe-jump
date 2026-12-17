@@ -4021,7 +4021,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1911,
+              "held_dialog"
+            ]
           ],
           "id" : 1911,
           "now" : 2,
