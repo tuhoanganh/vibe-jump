@@ -403,7 +403,7 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, b
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
     cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
     `-- INSERT --` means normal mode. Claude is busy when the footer says `esc to interrupt`
-    or a spinner works above the box; the Mac's 2.1.351 footer never says it. With busy_ok busy is set and the box
+    or a spinner works above the box; the Local Machine's 2.1.351 footer never says it. With busy_ok busy is set and the box
     is still classified."""
     rows = [_cells(line) for line in screen.split("\n")]
     plain = [_plain(cells) for cells in rows]
