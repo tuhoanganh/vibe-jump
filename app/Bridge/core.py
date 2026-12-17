@@ -448,7 +448,7 @@ class Core:
         return "hook", phase, session_id
 
     def _conversation(self, event, change, session_id: SessionId, now: float) -> None:
-        """Hold the reply, echo, or one-liner a hook event produces, under the Mac's gates."""
+        """Hold the reply, echo, or one-liner a hook event produces, under the Local Machine's gates."""
         if event.agent is not None:
             return
         kind = event.kind
@@ -665,7 +665,7 @@ class Core:
         lane.backlog = []
 
     def _subagents(self, event) -> None:
-        """A turn's subagent list, held to the Mac's SubagentList. A user prompt opens a fresh list and
+        """A turn's subagent list, held to the Local Machine's SubagentList. A user prompt opens a fresh list and
         leaves older ones live while their rows run; an Agent call names the subagent the next start
         reports; a stop reads its transcript's numbers and edits whichever list holds its row."""
         session_id = event.session_id
@@ -845,7 +845,7 @@ class Core:
         command = commands.TopicCommand.parse(item.name.value, item.args)
         gate = self._gate_state(session_id)
         age = None if item.sent_at is None else int(now) - item.sent_at
-        state = commands.CommandState(gate.phase, gate.ask, gate.topic_open, gate.terminal, "vm", age,
+        state = commands.CommandState(gate.phase, gate.ask, gate.topic_open, gate.terminal, "remote", age,
                                       self.ctrl_c_sent.get(session_id) == gate.phase)
         action = commands.CommandPlan.decide(command, state)
         self._log("tg command", sid=_sid8(session_id), msg=item.message_id, name=item.name.value,

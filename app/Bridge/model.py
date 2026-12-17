@@ -1,4 +1,4 @@
-"""Domain types for the VM bridge. No I/O.
+"""Domain types for the Remote Machine bridge. No I/O.
 
 Every boundary parses its own raw input into these types: store.py (env, state),
 telegram.py (Bot API results, updates), spool.py (records), reducer.decode (hook
@@ -355,7 +355,7 @@ class PhaseChange:
 class RecordKind(enum.Enum):
     HOOK = "hook"              # Claude Code hook payload; pane from the hook's $TMUX_PANE
     ANSWER = "answer"          # answer.py --by notice {pane, choice, by, request}
-    NOTIFY = "notify"          # Mac --bridge-notify {sessionId, rename|archive|unarchive}
+    NOTIFY = "notify"          # Local Machine --bridge-notify {sessionId, rename|archive|unarchive}
 
 
 @dataclass(frozen=True)

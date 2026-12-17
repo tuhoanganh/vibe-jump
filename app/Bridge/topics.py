@@ -220,7 +220,7 @@ def priority(op: TopicOp) -> Priority:
 
 def paced(op: TopicOp) -> bool:
     """A callback answer posts nothing into the chat, whose group limit counts messages, so it keeps none of the
-    chat's pacing, as on the Mac: it goes inside the 1 s gap without restarting it (S3.2a), spends no slot of the
+    chat's pacing, as on the Local Machine: it goes inside the 1 s gap without restarting it (S3.2a), spends no slot of the
     20-per-61 s window, and no held tier holds it. A press's answer never waits behind an edit or a full window."""
     return not isinstance(op, AnswerPress)
 

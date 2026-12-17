@@ -1,6 +1,6 @@
 """What a hook event posts into its topic: a reply, a prompt echo, a one-liner, or the turn's in-between text.
 
-Mirrors the Mac's TelegramBridge.receive, PromptEchoes, and MessagePost. The reply gate and the
+Mirrors the Local Machine's TelegramBridge.receive, PromptEchoes, and MessagePost. The reply gate and the
 echo skip are state decisions, so core applies them; everything here is a pure transform over one
 HookEvent. app/Tests/bridge-golden/conversation pins both against the Swift output: a sample file
 holds one event's posts, a turn file a hook sequence's posts through core.
@@ -63,7 +63,7 @@ def _chunked(parts: list[str], silent: bool, html: bool, priority: Priority) -> 
 
 def echo_parts(prompt: str) -> list[str]:
     """The echo Telegram shows: a bold header, then the prompt quoted and escaped. Only the first
-    part carries the header, and every part closes its quote. Must equal the Mac's htmlParts."""
+    part carries the header, and every part closes its quote. Must equal the Local Machine's htmlParts."""
     chunks = _echo_chunks(prompt)
     return [(ECHO_HEADER if index == 0 else "") + ECHO_OPEN + _escape(chunk) + ECHO_CLOSE
             for index, chunk in enumerate(chunks)]

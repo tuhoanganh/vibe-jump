@@ -1,6 +1,6 @@
-"""Pane asks: Telegram messages for the permission and question dialogs on this VM, answered from their buttons.
+"""Pane asks: Telegram messages for the permission and question dialogs on this Remote Machine, answered from their buttons.
 
-Mirrors the Mac's TelegramAsks (TelegramAsk.swift) on a pane route, and app/Tests/bridge-golden/asks holds the
+Mirrors the Local Machine's TelegramAsks (TelegramAsk.swift) on a pane route, and app/Tests/bridge-golden/asks holds the
 text, the buttons, the confirm step, the question flow, and the endings to the Swift output. A permission is one
 message. A question set is one message per question, answered once every question has a choice, by one answer.py
 key script for the whole set. A press spends its keyboard's token, so a repeat or stale tap never runs answer.py
@@ -69,7 +69,7 @@ AS_TEXT = "Send your answer as text"
 NO_COMMAND = "An answer can't start with / or !"
 TOO_LONG = f"Keep your answer under {TEXT_LIMIT} characters"
 
-# The bridge runs in the VM its sessions run on, so every terminal it names is the remote one.
+# The bridge runs on the Remote Machine its sessions run on, so every terminal it names is the remote one.
 MACHINE = Machine.REMOTE
 TERMINAL = "Answered in " + answer_label(AnswerSource.TERMINAL, MACHINE)
 GONE = "No longer pending"

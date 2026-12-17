@@ -1,4 +1,4 @@
-"""The VM bot's animated creature avatar.
+"""The Remote Machine bot's animated creature avatar.
 
 The MP4 ships inside vj-bridge.pyz (see remote-setup: the zipapp carries it beside the .py files).
 setMyProfilePhoto takes it as multipart with `attach://anim`, and the recorded hash in state.json makes

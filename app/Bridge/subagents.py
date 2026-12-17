@@ -1,4 +1,4 @@
-"""The per-turn subagent list, held to the Mac's SubagentList by bridge-golden/subagents.
+"""The per-turn subagent list, held to the Local Machine's SubagentList by bridge-golden/subagents.
 
 One silent message per turn lists every subagent: a state symbol, the agent type, and the Agent tool
 call's short description. A SubagentStop edits its row to done and adds the transcript's elapsed time
