@@ -61,8 +61,12 @@ from model import (
     Update,
 )
 
-POLL_TIMEOUT_S = 50
-HTTP_TIMEOUT_S = 60
+# The Remote Machine's link to Telegram drops for 10-50 s every few minutes (2026-12-17 bridge.log), and the
+# long poll open across a drop never answers. An idle long poll sends nothing, so only the read timeout finds the
+# dead socket, and an update sent meanwhile waits for it. A short poll keeps that wait under HTTP_TIMEOUT_S; the
+# margin lets Telegram's empty answer arrive before the client gives up.
+POLL_TIMEOUT_S = 10
+HTTP_TIMEOUT_S = 15
 # A reused connection answers in about 0.25 s and a new one in under 2.5 s from the Remote Machine (2026-12-12), so a
 # call past these timeouts has stalled. A stalled call holds every op behind it.
 SEND_TIMEOUT_S = 5
