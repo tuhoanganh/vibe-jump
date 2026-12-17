@@ -24,7 +24,8 @@ REAL_HOME="$(id -P | cut -d: -f9)"
 # VIBE_JUMP_SUPPORT_DIR marks a test run, as it does for the app. Preferences, the Keychain, the login item
 # and privacy permissions belong to the user, not to $HOME, so a test run uses test names or skips them.
 if [ -n "${VIBE_JUMP_SUPPORT_DIR:-}" ]; then
-  TEST=1; DOMAIN=local.vibejump.test; KEY_SERVICE="VibeJump OmniRoute API key (test)"
+  TEST=1; DOMAIN="${VIBE_JUMP_TEST_SUITE:-local.vibejump.test}"; export VIBE_JUMP_TEST_SUITE="$DOMAIN"
+  KEY_SERVICE="VibeJump OmniRoute API key (test)"
 else
   TEST=0; DOMAIN=local.vibejump; KEY_SERVICE="VibeJump OmniRoute API key"
 fi
