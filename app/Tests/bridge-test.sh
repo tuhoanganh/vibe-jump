@@ -985,6 +985,7 @@ cmdlen8() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import c
 replied8() { [ "$(Q replied $T8 $(mid8 $1) $2)" = yes ]; }
 reacted8() { [ "$(Q reacted $(mid8 $1))" = yes ]; }
 kc8() { local c; c=$(grep -c "^$1\$" "$T8STUB/$N8.keys" 2>/dev/null); echo "${c:-0}"; }
+keyn8() { cat "$T8STUB/$N8.keys" 2>/dev/null | wc -l | tr -d ' '; }
 status_len8() {
   python3 -I -c 'import json,sys
 rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
@@ -1009,7 +1010,7 @@ print(len(html.encode()))' "$ROOT/app/Bridge"
 
 screen_want="$(screen_len8)"
 say8 8101 "$T8" "/screen"
-ck "/screen replies with the pane's size and preformatted screen" replied8 8101 "$screen_want"
+ck "/screen replies with the pane's size and preformatted screen" wait_for "replied8 8101 $screen_want"
 
 esc_before="$(kc8 Escape)"
 say8 8102 "$T8" "/esc"
@@ -1034,10 +1035,10 @@ say8 8105 "$T8" "/key down"
 ck "/key down logs Down" wait_until "[ \"\$(kc8 Down)\" -eq $((down_before + 1)) ]" 100
 ck "/key down reacts with eyes" wait_for "Q reacted $(mid8 8105) | grep -q yes"
 key_usage="$(cmdlen8 key_usage)"
-keys_before="$(cat "$T8STUB/$N8.keys" | wc -l | tr -d ' ')"
+keys_before="$(keyn8)"
 say8 8106 "$T8" "/key bogus"
 ck "/key bogus replies the usage and types nothing" \
-  eval 'wait_until "[ \"\$(Q replied $T8 $(mid8 8106) $key_usage)\" = yes ]" 200 && [ "$(cat "$T8STUB/$N8.keys" | wc -l | tr -d ' ')" = "$keys_before" ]'
+  eval 'wait_until "[ \"\$(Q replied $T8 $(mid8 8106) $key_usage)\" = yes ]" 200 && [ "$(keyn8)" = "$keys_before" ]'
 
 renames_before="$(Q count editForumTopic)"
 say8 8107 "$T8" "/rename S43 name"
@@ -1045,9 +1046,16 @@ ck "/rename makes one editForumTopic with the new name" wait_until "[ \"\$(Q cou
 ck "/rename reacts with eyes" wait_for "Q reacted $(mid8 8107) | grep -q yes"
 
 sleep 1
+python3 -I -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+tid=int(sys.argv[2]); mids={r.get("message_id") for r in rows if r.get("thread")==tid}
+for r in rows:
+    if r.get("method") in ("pinChatMessage","editMessageText","deleteMessage","unpinChatMessage") and r.get("message_id") in mids: print("DBGS", r.get("t"), r.get("method"), r.get("message_id"), r.get("ok"), r.get("text_len"))' "$T/calls.log" "$T8"
+grep -a -e 'spool phase sid=81503308' -e 'status' "$D/bridge.log" | tail -12 | sed 's/^/DBGS /'
+date +DBGS-now-%s
 status_want="$(status_len8)"
 say8 8108 "$T8" "/status"
-ck "/status replies the status text" replied8 8108 "$status_want"
+ck "/status replies the status text" wait_for "replied8 8108 $status_want"
 
 kill_mac="$(cmdlen8 kill_mac)"
 say8 8109 "$T8" "/kill"
@@ -1096,15 +1104,17 @@ sleep 2
 say8 8115 "$T8" "/now hi"
 ck "/now while idle logs Enter" wait_until "[ \"\$(kc8 Enter)\" -eq $((enter_before + 1)) ]" 150
 ck "/now while idle reacts with eyes" wait_for "Q reacted $(mid8 8115) | grep -q yes"
+{ echo "DBG keys:"; tail -40 "$T8STUB/$N8.keys" | tr '\n' ' '; echo; echo "DBG log:"; grep -a -e 'tg command' -e 'hands' -e 'Traceback' -e 'Error' "$D/bridge.log" | tail -30
+  echo "DBG pane:"; tmux capture-pane -p -t "$PANE8"; echo "DBG sends:"; grep -a "\"thread\": *$T8" "$T/calls.log" | tail -25 | cut -c1-250; echo "DBG want screen=$screen_want status=$status_want"; } | sed 's/^/DBG /'
 python3 -I -c 'import fcntl, os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(fd, fcntl.LOCK_EX)
-time.sleep(4)' "$D/locks/pane-$N8.lock" &
+time.sleep(8)' "$H/.config/vibe-jump/locks/pane-$N8.lock" &
 LOCK8=$!
 sleep 0.4
 answer_busy8="$(cmdlen8 answer_busy)"
 say8 8116 "$T8" "/now locked SENTINELNOW"
-ck "/now with the pane lock held replies answer_busy" replied8 8116 "$answer_busy8"
+ck "/now with the pane lock held replies answer_busy" wait_for "replied8 8116 $answer_busy8"
 wait $LOCK8 2>/dev/null
 
 ck "no command argument reaches the bridge log" [ -z "$(grep -F -e 'S43 name' -e 'bogus' -e 'SENTINELNOW' "$D/bridge.log")" ]

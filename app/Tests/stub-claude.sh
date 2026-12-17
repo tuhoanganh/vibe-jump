@@ -365,5 +365,6 @@ dir="${1:-}"
 if [ -z "$dir" ]; then
   while :; do sleep 1; done
 fi
-stty -icanon -echo -isig min 0 time 2
+# -ixon: C-s is the second key of Claude's send-now chord, so the tty must pass it on, not stop output.
+stty -icanon -echo -isig -ixon min 0 time 2
 exec python3 -I -c "$BOX_PY" "$dir/${TMUX_PANE#%}" "$QUESTION_PY"
