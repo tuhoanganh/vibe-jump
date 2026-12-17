@@ -276,6 +276,9 @@ class PromptQueue:
     def tick(self, now: float) -> list[Action]:
         return self.drain(now)
 
+    def interrupted(self, now: float) -> list[Action]:
+        return []
+
     def typed_now(self, now: float) -> list[Action]:
         """An idle /now took the session's turn. The queued head waits for that turn as it would after a
         delivery, instead of meeting a busy box."""

@@ -139,6 +139,7 @@ private enum PromptStep {
     case settle(TimeInterval, Int, PromptOutcome)
     case tick(TimeInterval)
     case now(TimeInterval)
+    case interrupt(TimeInterval)
 }
 
 private struct PromptScenario {
@@ -420,6 +421,28 @@ extension SelfTest {
             .state(5, .done),
             .settle(5, 1804, .delivered),
         ]),
+        PromptScenario(name: "interrupt-frees", steps: [
+            .state(0, .thinking),
+            .prompt(1, 1901, "behind an interrupted turn"),
+            .interrupt(2),
+            .settle(2, 1901, .heldBusy),
+            .state(2.5, .thinking),
+            .tick(3),
+            .settle(3, 1901, .delivered),
+            .prompt(4, 1902, "next waits for the turn"),
+            .state(5, .done),
+            .settle(5, 1902, .delivered),
+        ]),
+        PromptScenario(name: "interrupt-then-move", steps: [
+            .state(0, .working),
+            .prompt(1, 1911, "after a phase change"),
+            .interrupt(2),
+            .settle(2, 1911, .heldDialog),
+            .state(3, .thinking),
+            .tick(13),
+            .state(14, .done),
+            .settle(14, 1911, .delivered),
+        ]),
     ]
 
     private static func actionJSON(_ action: PromptAction) -> [Any] {
@@ -454,6 +477,9 @@ extension SelfTest {
             case .now(let now):
                 actions = queue.typedNow(now: now)
                 object = ["do": "now", "now": now]
+            case .interrupt(let now):
+                actions = queue.interrupted(now: now)
+                object = ["do": "interrupt", "now": now]
             }
             object["expect"] = actions.map(actionJSON)
             object["refs"] = queue.refs
@@ -820,6 +846,18 @@ extension SelfTest {
         check("queue: a resumed session's first lag hold waits 1 s, whatever the ended session's holds were",
               resumed[7] == [.reply(1701, .ended)] && resumed[11].isEmpty
                   && resumed[12] == [.dispatch(1702, lines: ["first after a resume"])], "\(resumed)")
+
+        let interrupt = scenario("interrupt-frees")
+        let freed: [PromptAction] = [.dispatch(1901, lines: ["behind an interrupted turn"])]
+        check("queue: an interrupt frees the queued prompt while the phase still reads thinking, and a busy box holds it",
+              interrupt[2] == freed && interrupt[3].isEmpty && interrupt[4].isEmpty && interrupt[5] == freed
+                  && replies(interrupt) == ["1901 queued", "1901 delivered", "1902 queued", "1902 delivered"]
+                  && interrupt[7] == [.reply(1902, .queued)]
+                  && interrupt[8] == [.dispatch(1902, lines: ["next waits for the turn"])], "\(interrupt)")
+        let interruptMove = scenario("interrupt-then-move")
+        check("queue: a phase change after an interrupt ends its hold on the queue",
+              interruptMove[2] == [.dispatch(1911, lines: ["after a phase change"])] && interruptMove[5].isEmpty
+                  && interruptMove[6] == [.dispatch(1911, lines: ["after a phase change"])], "\(interruptMove)")
     }
 
     private static func checkPromptBoxFixtures(samplesDir: URL) {

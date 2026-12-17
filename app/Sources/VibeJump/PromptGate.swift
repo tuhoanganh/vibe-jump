@@ -291,6 +291,8 @@ struct PromptQueue: Sendable {
         return []
     }
 
+    mutating func interrupted(now: TimeInterval) -> [PromptAction] { [] }
+
     private mutating func drain(now: TimeInterval) -> [PromptAction] {
         if let moveDeadline, now >= moveDeadline { self.moveDeadline = nil }
         guard inflight == nil, moveDeadline == nil, !items.isEmpty else { return [] }
