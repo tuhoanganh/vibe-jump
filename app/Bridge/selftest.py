@@ -4064,7 +4064,7 @@ def _check_core_commands(tmp: Path) -> None:
     general = _send_command(core, "screen", message_id=19, thread=None)
     _eq(_command_notes(general), [("Not yet", None)])
     listed = _send_command(core, "list", message_id=20)
-    _eq((listed.jobs, _command_notes(listed)), ((), [("Not yet", None)]))
+    _eq((listed.jobs, _command_notes(listed)), ((), [("Not yet", 20)]))
 
     queue_core = _command_core()
     queue_core.handle([_batch([_hook("PreToolUse", SID, pane="%1", tool_name="Bash",
@@ -4139,6 +4139,9 @@ def _check_core_kill_confirm(tmp: Path) -> None:
 
     late_core = _command_core()
     late_eff = _send_command(late_core, "kill", message_id=23, now=1000.0)
+    _eq(len(late_core.kill_confirms), 1)
+    late_core.handle([], 1061.0)
+    _eq(late_core.kill_confirms, {})
     late_note = next(op for op in late_eff.ops if isinstance(op, model.SendNote))
     token3 = late_note.keyboard[0][0][1].split(":")[1]
     late = late_core.handle([model.Update(late_core.last_update_id + 1,
@@ -4157,6 +4160,19 @@ def _check_core_kill_confirm(tmp: Path) -> None:
     _eq(([op.text for op in ended.ops if isinstance(op, model.AnswerPress)],
          [job for job in ended.jobs if isinstance(job, model.KillJob)]),
         ([commands.CommandReply.ENDED.text], []))
+
+    asked = _ask_core()
+    _post_ask(asked)
+    asked_eff = _send_command(asked, "kill", message_id=25, now=1000.0)
+    asked_note = next(op for op in asked_eff.ops if isinstance(op, model.SendNote))
+    token5 = asked_note.keyboard[0][0][1].split(":")[1]
+    pressed = asked.handle([model.Update(asked.last_update_id + 1,
+                                         model.Press("cb7", 640, "kill", token5, 0))], 1001.0)
+    asked_job = next(job for job in pressed.jobs if isinstance(job, model.KillJob))
+    killed = asked.handle([model.KillDone(asked_job, "killed")], 1002.0)
+    edit = _edits(killed)[0]
+    _eq(edit.text.endswith("\n\n" + asks.GONE), True)
+    _eq(asked.asks.waiting(model.SessionId(SID)), False)
 
 
 def _check_hands_commands(tmp: Path) -> None:

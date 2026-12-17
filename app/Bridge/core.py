@@ -305,6 +305,8 @@ class Core:
             if self.asks.probed(probe.job.ask, probe.present, probe.screen if caught_up else None, now):
                 self._log("tg ask seen", ask=probe.job.ask)
         self.asks.expire(now)
+        self.kill_confirms = {token: confirm for token, confirm in self.kill_confirms.items()
+                              if now <= confirm.expires}
         self._jobs.extend(self.asks.probes(now))
         self._sync_prompts(now)
         refs = self._prompt_refs()
@@ -849,7 +851,7 @@ class Core:
         self._log("tg command", sid=_sid8(session_id), msg=item.message_id, name=item.name.value,
                   action=action.kind)
         if action.kind == "not_yet":
-            self._add_note(str(session_id), "Not yet", True, Priority.NOTICE)
+            self._add_note(str(session_id), "Not yet", True, Priority.NOTICE, item.message_id)
             return
         if action.kind == "reply":
             self._command_reply(session_id, item.message_id, _COMMAND_REPLIES[action.value])
@@ -941,6 +943,7 @@ class Core:
             session = self.sessions.get(job.session_id)
             if session is not None:
                 session.pane_gone = True
+            self.asks.gone(job.session_id)
             return
         reply = commands.CommandReply.KILL_REFUSED if done.outcome == "refused" else commands.CommandReply.KILL_FAILED
         self._command_reply(job.session_id, job.message_id, reply)
