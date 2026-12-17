@@ -176,7 +176,7 @@ extension SelfTest {
         func labels(_ tool: ToolCall, suggestions: [JSONValue], pane: Bool) async -> [String] {
             let session = "grant-\(UUID().uuidString.prefix(6))"
             let request = hook(.permissionRequest(tool, suggestions: suggestions), session: session,
-                               host: pane ? vm : nil, pane: pane ? "%3" : nil, iterm: pane ? nil : "w0t0p0:X")
+                               host: pane ? remoteHost : nil, pane: pane ? "%3" : nil, iterm: pane ? nil : "w0t0p0:X")
             store.apply(request)
             if pane { _ = await store.reply(to: request) } else { Task { _ = await store.reply(to: request) } }
             _ = await waitFor { store.held[SessionKey(request)] != nil }
@@ -184,7 +184,7 @@ extension SelfTest {
             var asks = TelegramAsks(leftovers: [])
             asks.hold(SessionKey(request), held)
             guard case .post(_, _, _, _, let keyboard)? = asks.posts(thread: { _ in 7 }).first else { return [] }
-            store.apply(hook(.stop(lastAssistantMessage: "Done."), session: session, host: pane ? vm : nil,
+            store.apply(hook(.stop(lastAssistantMessage: "Done."), session: session, host: pane ? remoteHost : nil,
                              pane: pane ? "%3" : nil, iterm: pane ? nil : "w0t0p0:X"))
             check("ask grants: every callback_data is ask:<token>:<index> under 64 bytes",
                   keyboard.joined().enumerated().allSatisfy { index, button in
@@ -306,11 +306,11 @@ extension SelfTest {
                   && !rig.log.all.joined().contains("4201"), "\(rig.log.all)")
 
         _ = rig.recorder.take()
-        let vmAsk = hook(.permissionRequest(askBash, suggestions: []), session: "vm-ask-\(UUID().uuidString.prefix(6))")
-        rig.store.apply(vmAsk)
-        _ = await rig.store.reply(to: vmAsk)
-        check("ask: a VM pane permission is held by the panel and posted only by that VM's bridge, never the Mac bot",
-              rig.store.held[SessionKey(vmAsk)]?.route == .pane && rig.recorder.asks().isEmpty)
+        let remoteAsk = hook(.permissionRequest(askBash, suggestions: []), session: "remote-ask-\(UUID().uuidString.prefix(6))")
+        rig.store.apply(remoteAsk)
+        _ = await rig.store.reply(to: remoteAsk)
+        check("ask: a Remote Machine pane permission is held by the panel and posted only by that Remote Machine's bridge, never the Local Machine bot",
+              rig.store.held[SessionKey(remoteAsk)]?.route == .pane && rig.recorder.asks().isEmpty)
     }
 
     private static func checkAskConfirm() async {

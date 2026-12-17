@@ -101,7 +101,7 @@ enum CommandKey: String, CaseIterable, Sendable {
 enum CommandReply: String, CaseIterable, Sendable {
     case ended
     case readOnly = "read_only"
-    case killMac = "kill_mac"
+    case killLocal = "kill_local"
     case killConfirm = "kill_confirm"
     case killRefused = "kill_refused"
     case killFailed = "kill_failed"
@@ -128,7 +128,7 @@ enum CommandReply: String, CaseIterable, Sendable {
         switch self {
         case .ended: "This session has ended."
         case .readOnly: "This session is read-only from Telegram."
-        case .killMac: "VibeJump can't end Mac sessions."
+        case .killLocal: "VibeJump can't end Local Machine sessions."
         case .killConfirm: "Kill this session?"
         case .killRefused: "Not a Claude pane, so it wasn't killed."
         case .killFailed: "Couldn't kill the pane."
@@ -223,12 +223,12 @@ enum TopicCommand: Equatable, Sendable {
 }
 
 enum CommandHost: String, Sendable {
-    case mac, vm
+    case local, remote
 }
 
 struct CommandState: Equatable, Sendable {
     var gate = GateState()
-    var host: CommandHost = .mac
+    var host: CommandHost = .local
     var age: Int? = nil
     /// A Ctrl-C was already sent for this phase, so a second /interrupt sends Escape instead.
     var interrupted = false
@@ -269,7 +269,7 @@ enum CommandPlan {
         }
         if GateDecision.decide(state.gate) == .ended { return .reply(.ended) }
         if isKeystroke(command), let age = state.age, age > 120 { return .reply(.stale) }
-        if command == .kill, state.host == .mac { return .reply(.killMac) }
+        if command == .kill, state.host == .local { return .reply(.killLocal) }
         if !state.gate.terminal {
             switch command {
             case .screen, .esc, .interrupt, .key, .kill, .now: return .reply(.readOnly)

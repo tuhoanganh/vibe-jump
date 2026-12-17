@@ -280,7 +280,7 @@ extension SelfTest {
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "gone", host: nil, pane: nil, iterm: "w0t0p0:A", pid: dead))
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "alive", host: nil, pane: nil, iterm: "w0t0p1:B", pid: getpid()))
         store.apply(hook(.userPromptSubmit(prompt: "p"), session: "nopid", host: nil, pane: nil, iterm: "w0t0p2:C"))
-        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "remote", host: vm, pane: "%3", pid: dead))
+        store.apply(hook(.userPromptSubmit(prompt: "p"), session: "remote", host: remoteHost, pane: "%3", pid: dead))
         let heldRequest = hook(.permissionRequest(tool("Bash"), suggestions: []), session: "gone", host: nil, pane: nil, iterm: "w0t0p0:A", pid: dead)
         store.apply(heldRequest)
         let answer = Task { await store.reply(to: heldRequest) }

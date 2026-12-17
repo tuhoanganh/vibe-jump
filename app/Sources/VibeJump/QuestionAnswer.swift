@@ -47,9 +47,9 @@ extension QuestionAsk {
     static let paneTextLimit = 500
     static let paneTextRule = "A typed answer can't start with / or ! and must fit in \(paneTextLimit) characters."
 
-    /// What answer.py takes on stdin to answer this set in a VM pane: the questions as the dialog shows them and each
+    /// What answer.py takes on stdin to answer this set in a Remote Machine pane: the questions as the dialog shows them and each
     /// answer as option indexes or one line of text. Nil when a choice does not fit, or a typed answer is one answer.py
-    /// refuses to paste. The VM bridge builds the same request (bridge-golden/asks/question.json).
+    /// refuses to paste. The Remote Machine bridge builds the same request (bridge-golden/asks/question.json).
     func paneRequest(choices: [QuestionChoice]) -> Data? {
         guard choices.count == questions.count else { return nil }
         var answers: [JSONValue] = []

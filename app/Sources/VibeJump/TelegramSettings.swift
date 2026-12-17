@@ -17,10 +17,11 @@ final class TelegramSettings: ObservableObject {
     static let chatIdKey = "telegram.chatId"
     static let allowedKey = "telegram.allowedUserIds"
     static let remoteHostsKey = "telegram.remoteHosts"
-    static let macAccount = "mac"
-    static let vmPrefix = "vm:"
+    /// The Keychain accounts keep their old values ("mac", "vm:<key>") so tokens saved by earlier builds still resolve.
+    static let localAccount = "mac"
+    static let remotePrefix = "vm:"
 
-    static func vmAccount(_ host: String) -> String { vmPrefix + host }
+    static func remoteAccount(_ host: String) -> String { remotePrefix + host }
 
     let defaults: UserDefaults
     let secrets: SecretStore
@@ -46,7 +47,7 @@ final class TelegramSettings: ObservableObject {
 
     private static func migrateRemoteHosts(from secrets: SecretStore, into defaults: UserDefaults) -> [String] {
         guard let accounts = secrets.accounts() else { return [] }
-        let hosts = accounts.filter { $0.hasPrefix(vmPrefix) }.map { String($0.dropFirst(vmPrefix.count)) }.sorted()
+        let hosts = accounts.filter { $0.hasPrefix(remotePrefix) }.map { String($0.dropFirst(remotePrefix.count)) }.sorted()
         defaults.set(hosts, forKey: remoteHostsKey)
         return hosts
     }
@@ -61,14 +62,14 @@ final class TelegramSettings: ObservableObject {
     }
 
     func deployBridge(to host: String, engine: Engine) async -> BridgeResult {
-        guard let token = token(Self.vmAccount(host)) else { return BridgeResult(ok: false, word: "no-token") }
+        guard let token = token(Self.remoteAccount(host)) else { return BridgeResult(ok: false, word: "no-token") }
         guard let chatId = chatID else { return BridgeResult(ok: false, word: "no-chat-id") }
         guard !allowlist.isEmpty else { return BridgeResult(ok: false, word: "no-allowed-ids") }
         return await engine.bridgeSetup(host: host, payload: Data(BridgeConfig.lines(token: token, chatId: chatId, allowlist: allowlist).utf8))
     }
 
     func removeRemoteHost(_ host: String, engine: Engine) async -> BridgeResult {
-        removeToken(Self.vmAccount(host))
+        removeToken(Self.remoteAccount(host))
         let result = await engine.bridgeUninstall(host: host)
         if result.ok { remoteHosts.removeAll { $0 == host } }
         return result
@@ -76,7 +77,7 @@ final class TelegramSettings: ObservableObject {
 
     /// For a machine that stays unreachable: nothing contacts the host, so its bridge may still be running.
     func forgetRemoteHost(_ host: String) {
-        removeToken(Self.vmAccount(host))
+        removeToken(Self.remoteAccount(host))
         remoteHosts.removeAll { $0 == host }
     }
 
@@ -282,7 +283,7 @@ enum TelegramCheck {
 enum TelegramCheckCommand {
     static func run(host: String?, defaults: UserDefaults) async -> Int32 {
         let settings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
-        let account = host.map(TelegramSettings.vmAccount) ?? TelegramSettings.macAccount
+        let account = host.map(TelegramSettings.remoteAccount) ?? TelegramSettings.localAccount
         let piped = isatty(STDIN_FILENO) == 0
             ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -313,7 +314,7 @@ enum BridgeConfig {
 
     static func run(host: String, defaults: UserDefaults) -> Int32 {
         let settings = TelegramSettings(defaults: defaults, secrets: KeychainService(name: TelegramSettings.service))
-        guard let token = settings.token(TelegramSettings.vmAccount(host)) else {
+        guard let token = settings.token(TelegramSettings.remoteAccount(host)) else {
             FileHandle.standardError.write(Data("error: no bot token saved for \(host)\n".utf8))
             return 2
         }

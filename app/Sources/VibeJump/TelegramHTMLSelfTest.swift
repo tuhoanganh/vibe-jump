@@ -201,7 +201,7 @@ extension SelfTest {
         check("telegram html golden writes one file per case", written == cases.count, "wrote \(written) of \(cases.count)")
     }
 
-    /// The prompt echo's exact HTML, so the VM bridge's formatter is held to the same output.
+    /// The prompt echo's exact HTML, so the Remote Machine bridge's formatter is held to the same output.
     private static func writeEchoGolden() {
         guard let engine = ProcessInfo.processInfo.environment["VIBE_JUMP_ENGINE"] else { return }
         let outDir = URL(fileURLWithPath: engine).deletingLastPathComponent().appendingPathComponent("bridge-golden/echo")

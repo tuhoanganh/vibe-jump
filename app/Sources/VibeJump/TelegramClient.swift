@@ -35,7 +35,7 @@ struct TelegramCall: Equatable, Sendable {
     let method: String
     let body: Data
 
-    /// Every text the bot sends or edits turns its link previews off, as on the VM.
+    /// Every text the bot sends or edits turns its link previews off, as on the Remote Machine.
     static func json(_ method: String, _ fields: [String: Any]) -> TelegramCall {
         var fields = fields
         if method == "sendMessage" || method == "editMessageText" {

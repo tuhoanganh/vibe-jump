@@ -384,19 +384,19 @@ extension SelfTest {
               "\(reloaded.enabled) \(reloaded.chatId) \(reloaded.allowlist)")
         check("the group chat id parses as a negative id", reloaded.chatID == -1005617049053)
 
-        check("a bot token saves to the secret store", settings.saveToken(" \(token)\n", account: TelegramSettings.macAccount))
-        check("a saved token reads back trimmed", settings.token(TelegramSettings.macAccount) == token)
-        check("another settings object reads the same token", reloaded.token(TelegramSettings.macAccount) == token)
+        check("a bot token saves to the secret store", settings.saveToken(" \(token)\n", account: TelegramSettings.localAccount))
+        check("a saved token reads back trimmed", settings.token(TelegramSettings.localAccount) == token)
+        check("another settings object reads the same token", reloaded.token(TelegramSettings.localAccount) == token)
         check("the token never reaches UserDefaults", !defaultsDescribes(defaults, token))
         check("removing a token deletes it",
-              settings.removeToken(TelegramSettings.macAccount) && !settings.hasToken(TelegramSettings.macAccount))
-        check("an empty token is not saved", !settings.saveToken("  ", account: TelegramSettings.macAccount))
+              settings.removeToken(TelegramSettings.localAccount) && !settings.hasToken(TelegramSettings.localAccount))
+        check("an empty token is not saved", !settings.saveToken("  ", account: TelegramSettings.localAccount))
 
         let host = "juniper@10.98.99.100"
-        check("a VM token is keyed by host",
-              settings.saveToken("VM-\(token)", account: TelegramSettings.vmAccount(host))
-                && reloaded.token(TelegramSettings.vmAccount(host)) == "VM-\(token)"
-                && reloaded.token(TelegramSettings.macAccount) == nil)
+        check("a Remote Machine token is keyed by host",
+              settings.saveToken("Remote-\(token)", account: TelegramSettings.remoteAccount(host))
+                && reloaded.token(TelegramSettings.remoteAccount(host)) == "Remote-\(token)"
+                && reloaded.token(TelegramSettings.localAccount) == nil)
         check("RouterKeychain keeps its service name",
               RouterKeychain.service == KeychainService.scoped("VibeJump OmniRoute API key"))
 
@@ -405,12 +405,12 @@ extension SelfTest {
         defer { _ = try? keychain.deleteAll() }
         let onKeychain = TelegramSettings(defaults: defaults, secrets: keychain)
         check("a bot token round-trips through the real Keychain",
-              onKeychain.saveToken(token, account: TelegramSettings.macAccount)
-                && onKeychain.token(TelegramSettings.macAccount) == token)
-        check("the Keychain lists the saved account", keychain.accounts() == [TelegramSettings.macAccount], "\(keychain.accounts() ?? [])")
+              onKeychain.saveToken(token, account: TelegramSettings.localAccount)
+                && onKeychain.token(TelegramSettings.localAccount) == token)
+        check("the Keychain lists the saved account", keychain.accounts() == [TelegramSettings.localAccount], "\(keychain.accounts() ?? [])")
         check("a Keychain-backed token stays out of UserDefaults", !defaultsDescribes(defaults, token))
         check("removing a Keychain token leaves nothing behind",
-              onKeychain.removeToken(TelegramSettings.macAccount) && !onKeychain.hasToken(TelegramSettings.macAccount))
+              onKeychain.removeToken(TelegramSettings.localAccount) && !onKeychain.hasToken(TelegramSettings.localAccount))
 
         let bridgeLines = BridgeConfig.lines(token: token, chatId: -1005617049053,
                                              allowlist: TelegramAllowlist(parsing: "263847120, 42, @TuHoang0"))
@@ -448,20 +448,20 @@ extension SelfTest {
     private static func checkRemoteMachines() async {
         let defaults = SelfTestDefaults.make("telegram-remote").defaults
         let secrets = EphemeralSecrets([
-            TelegramSettings.macAccount: "mac-token",
-            TelegramSettings.vmAccount("zebra@10.0.0.2"): "t",
-            TelegramSettings.vmAccount("alpha@10.0.0.1"): "t",
+            TelegramSettings.localAccount: "local-token",
+            TelegramSettings.remoteAccount("zebra@10.0.0.2"): "t",
+            TelegramSettings.remoteAccount("alpha@10.0.0.1"): "t",
         ])
         let migrated = TelegramSettings(defaults: defaults, secrets: secrets)
-        check("a first launch lists every host that already has a VM bot token, sorted",
+        check("a first launch lists every host that already has a Remote Machine bot token, sorted",
               migrated.remoteHosts == ["alpha@10.0.0.1", "zebra@10.0.0.2"], "\(migrated.remoteHosts)")
-        secrets.save("t", account: TelegramSettings.vmAccount("new@10.0.0.3"))
+        secrets.save("t", account: TelegramSettings.remoteAccount("new@10.0.0.3"))
         let relaunched = TelegramSettings(defaults: defaults, secrets: secrets)
         check("a later launch keeps the stored list and adopts no new token",
               relaunched.remoteHosts == ["alpha@10.0.0.1", "zebra@10.0.0.2"], "\(relaunched.remoteHosts)")
 
         let lockedDefaults = SelfTestDefaults.make("telegram-remote-locked").defaults
-        let locked = EphemeralSecrets([TelegramSettings.vmAccount("alpha@10.0.0.1"): "t"])
+        let locked = EphemeralSecrets([TelegramSettings.remoteAccount("alpha@10.0.0.1"): "t"])
         locked.listable = false
         check("a first launch that cannot list the Keychain shows no hosts and saves no list",
               TelegramSettings(defaults: lockedDefaults, secrets: locked).remoteHosts.isEmpty
@@ -475,12 +475,12 @@ extension SelfTest {
         check("the + menu is empty once every connected remote machine is added",
               TelegramSettings.addable(known: [SessionKey.local, "a@h"], added: ["a@h"]).isEmpty)
 
-        let token = "424242:VJ-FAKE-VM-TOKEN"
+        let token = "424242:VJ-FAKE-REMOTE-TOKEN"
         let host = "user@192.0.2.10"
         let remoteDefaults = SelfTestDefaults.make("telegram-remote-rows").defaults
         let remoteSecrets = EphemeralSecrets()
         let remote = TelegramSettings(defaults: remoteDefaults, secrets: remoteSecrets)
-        check("no saved VM token starts an empty remote list", remote.remoteHosts.isEmpty)
+        check("no saved Remote Machine token starts an empty remote list", remote.remoteHosts.isEmpty)
         remote.addRemoteHost("zebra@h")
         remote.addRemoteHost(host)
         remote.addRemoteHost(host)
@@ -504,7 +504,7 @@ extension SelfTest {
         let untokened = await remote.deployBridge(to: host, engine: engine)
         check("deploy without a saved token runs no engine", untokened == BridgeResult(ok: false, word: "no-token") && engineCalls().isEmpty,
               "\(untokened) \(engineCalls())")
-        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        remote.saveToken(token, account: TelegramSettings.remoteAccount(host))
         let deployed = await remote.deployBridge(to: host, engine: engine)
         check("deploy hands the token, chat id and allowlist to --bridge-setup on stdin",
               deployed == BridgeResult(ok: true, word: "systemd")
@@ -521,12 +521,12 @@ extension SelfTest {
         clearCalls()
         let removed = await remote.removeRemoteHost(host, engine: engine)
         check("remove deletes the token, runs --bridge-uninstall once, and drops the row",
-              removed.ok && !remote.hasToken(TelegramSettings.vmAccount(host)) && engineCalls() == ["--bridge-uninstall \(host)"]
+              removed.ok && !remote.hasToken(TelegramSettings.remoteAccount(host)) && engineCalls() == ["--bridge-uninstall \(host)"]
                 && TelegramSettings(defaults: remoteDefaults, secrets: remoteSecrets).remoteHosts == ["zebra@h"],
               "\(removed) \(engineCalls()) \(remote.remoteHosts)")
 
         remote.addRemoteHost(host)
-        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        remote.saveToken(token, account: TelegramSettings.remoteAccount(host))
         clearCalls()
         setenv("FAKE_MODE", "uninstallfail", 1)
         let refused = await remote.removeRemoteHost(host, engine: engine)
@@ -540,13 +540,13 @@ extension SelfTest {
               silent == BridgeResult(ok: false, word: "exit-3") && remote.remoteHosts.contains(host), "\(silent)")
 
         setenv("FAKE_MODE", "uninstallfail", 1)
-        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        remote.saveToken(token, account: TelegramSettings.remoteAccount(host))
         clearCalls()
         _ = await remote.removeRemoteHost(host, engine: engine)
-        remote.saveToken(token, account: TelegramSettings.vmAccount(host))
+        remote.saveToken(token, account: TelegramSettings.remoteAccount(host))
         remote.forgetRemoteHost(host)
         check("forgetting after a failed remove deletes the token and the row and runs --bridge-uninstall no second time",
-              !remote.hasToken(TelegramSettings.vmAccount(host)) && remote.remoteHosts == ["zebra@h"]
+              !remote.hasToken(TelegramSettings.remoteAccount(host)) && remote.remoteHosts == ["zebra@h"]
                 && TelegramSettings(defaults: remoteDefaults, secrets: remoteSecrets).remoteHosts == ["zebra@h"]
                 && engineCalls() == ["--bridge-uninstall \(host)"],
               "\(remote.remoteHosts) \(engineCalls())")
@@ -555,7 +555,7 @@ extension SelfTest {
     }
 
     private static func checkTelegramConnection() async {
-        let bot = object(#"{"id":9247257825,"is_bot":true,"first_name":"VibeJump Mac","username":"jarvis_circle_bot"}"#)
+        let bot = object(#"{"id":9247257825,"is_bot":true,"first_name":"VibeJump Local Machine","username":"jarvis_circle_bot"}"#)
         let chat = object(#"{"id":-1005617049053,"type":"supergroup","is_forum":true,"title":"VibeJump"}"#)
         let admin = object(#"{"status":"administrator","can_manage_topics":true,"can_pin_messages":true,"can_delete_messages":true}"#)
 

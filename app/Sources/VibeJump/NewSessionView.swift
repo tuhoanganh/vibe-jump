@@ -17,11 +17,11 @@ struct NewSessionPane: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             if store.reachableHosts.isEmpty {
-                Text("No reachable VMs. Refresh and try again.")
+                Text("No reachable Remote Machines. Refresh and try again.")
                     .themeFont(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                Picker("VM", selection: $store.draft.host) {
+                Picker("Remote Machine", selection: $store.draft.host) {
                     ForEach(store.reachableHosts) { host in
                         Text(host.label).tag(host.key)
                     }
@@ -36,7 +36,7 @@ struct NewSessionPane: View {
                 if store.draft.kind.usesFolder {
                     folderRow
                 } else {
-                    Text("Opens a shell in the VM's home folder.")
+                    Text("Opens a shell in the Remote Machine's home folder.")
                         .themeFont(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -70,7 +70,7 @@ struct NewSessionPane: View {
             Menu {
                 let suggestions = store.cwdSuggestions(for: store.draft.host)
                 if suggestions.isEmpty {
-                    Text("No folders in use on this VM")
+                    Text("No folders in use on this Remote Machine")
                 }
                 ForEach(suggestions, id: \.self) { dir in
                     Button(dir) { store.draft.dir = dir }
@@ -81,7 +81,7 @@ struct NewSessionPane: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Folders used by sessions on this VM")
+            .help("Folders used by sessions on this Remote Machine")
         }
     }
 

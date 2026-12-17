@@ -160,7 +160,7 @@ private struct SessionListPane: View {
         if snapshot.hosts.isEmpty && store.groups.isEmpty {
             CenteredMessage(
                 icon: "server.rack",
-                title: "No VMs found.",
+                title: "No Remote Machines found.",
                 detail: "Deploy one in Vibe Island → Settings → SSH Remote."
             )
         } else {
@@ -452,7 +452,7 @@ private struct TunnelBadge: View {
 
     private var look: (state: IndicatorState, label: String, help: String) {
         switch phase {
-        case .up(let port, _): (.done, "tunnel", "Hook tunnel up, VM port \(port)")
+        case .up(let port, _): (.done, "tunnel", "Hook tunnel up, Remote Machine port \(port)")
         case .connecting: (.waiting, "connecting", "Hook tunnel connecting")
         case .down(let reason, let retryAt, _):
             (.error, "tunnel down", "\(reason)\nRetrying at \(Self.clock.string(from: retryAt))")

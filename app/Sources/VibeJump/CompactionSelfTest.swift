@@ -64,7 +64,7 @@ extension SelfTest {
         let store = await loadedStore(engine)
         func ago(_ seconds: Double) -> Date { Date().addingTimeInterval(-seconds) }
         func done(_ session: String, _ project: String, _ seconds: Double, reply: String? = "Finished.") {
-            store.apply(hook(.stop(lastAssistantMessage: reply), session: session, host: vm, pane: nil, cwd: "/home/user/\(project)", at: ago(seconds)))
+            store.apply(hook(.stop(lastAssistantMessage: reply), session: session, host: remoteHost, pane: nil, cwd: "/home/user/\(project)", at: ago(seconds)))
         }
         done("old-a", "billing", 3 * 3600)
         done("old-b", "notes", 1.5 * 3600)
@@ -73,7 +73,7 @@ extension SelfTest {
         return store
     }
 
-    private static func names(_ store: SessionStore, _ host: String = vm) -> [String] {
+    private static func names(_ store: SessionStore, _ host: String = remoteHost) -> [String] {
         store.groups.first { $0.key == host }?.cards.map(\.name) ?? []
     }
 
@@ -117,10 +117,10 @@ extension SelfTest {
         unsetenv("FAKE_ENGINE_LOG")
         try? FileManager.default.removeItem(atPath: log)
 
-        store.apply(hook(.userPromptSubmit(prompt: "Look again"), session: "old-a", host: vm, pane: nil, cwd: "/home/user/billing"))
+        store.apply(hook(.userPromptSubmit(prompt: "Look again"), session: "old-a", host: remoteHost, pane: nil, cwd: "/home/user/billing"))
         check("a new prompt restores the full card and lifts it above the dormant ones",
               names(store) == ["my-project", "billing", "gateway", "notes", "infra-2"] && compactNames(store) == ["notes", "infra-2"], "\(names(store)) \(compactNames(store))")
-        store.apply(hook(.stop(lastAssistantMessage: "Done again."), session: "old-a", host: vm, pane: nil, cwd: "/home/user/billing"))
+        store.apply(hook(.stop(lastAssistantMessage: "Done again."), session: "old-a", host: remoteHost, pane: nil, cwd: "/home/user/billing"))
         check("finishing again keeps the full card until the threshold passes", card("billing").map(store.isCompact) == false)
 
         store.selection = card("my-project")?.id
@@ -137,7 +137,7 @@ extension SelfTest {
         store.unarchiveAll()
         check("unarchiving brings it back compact", card("notes").map(store.isCompact) == true)
 
-        let ask = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("ls")])), suggestions: []), session: "old-b", host: vm, pane: nil,
+        let ask = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("ls")])), suggestions: []), session: "old-b", host: remoteHost, pane: nil,
                        cwd: "/home/user/notes", at: Date().addingTimeInterval(-2 * 3600))
         store.apply(ask)
         Task { _ = await store.reply(to: ask) }
@@ -164,7 +164,7 @@ extension SelfTest {
     private static func checkCompactRows(_ engine: Engine) async {
         let store = await dormantStore(engine)
         for i in 0..<20 {
-            store.apply(hook(.stop(lastAssistantMessage: "Old reply \(i)."), session: "pile-\(i)", host: vm, pane: nil,
+            store.apply(hook(.stop(lastAssistantMessage: "Old reply \(i)."), session: "pile-\(i)", host: remoteHost, pane: nil,
                              cwd: "/home/user/pile-\(i)", at: Date().addingTimeInterval(-Double(4 + i) * 3600)))
         }
         store.resetForOpen()

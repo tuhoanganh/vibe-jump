@@ -321,10 +321,10 @@ extension SelfTest {
         check("This Machine shows with accounts only and no cards", only.map(\.key) == [SessionKey.local] && only.first?.accounts?.accounts.count == 7 && only.first?.usage == nil)
         check("This Machine with accounts only is hidden while filtering", HostGroup.build(hosts: [], cards: [], includeEmpty: false, accounts: board).isEmpty)
         check("no accounts and no cards means no This Machine group", HostGroup.build(hosts: [], cards: [], includeEmpty: true).isEmpty)
-        let vm = try! JSONDecoder().decode(HostInfo.self, from: Data("{\"key\":\"vm\",\"label\":\"vm\"}".utf8))
-        let withVM = HostGroup.build(hosts: [vm], cards: [], includeEmpty: true, usage: ["vm": usageFixture()], accounts: board)
-        check("the This Machine group follows the VM hosts", withVM.map(\.key) == ["vm", SessionKey.local])
-        check("a VM host keeps its own meter and carries no accounts", withVM.first?.accounts == nil && withVM.first?.usage != nil
+        let remoteHost = try! JSONDecoder().decode(HostInfo.self, from: Data("{\"key\":\"remote\",\"label\":\"remote\"}".utf8))
+        let withRemote = HostGroup.build(hosts: [remoteHost], cards: [], includeEmpty: true, usage: ["remote": usageFixture()], accounts: board)
+        check("the This Machine group follows the Remote Machine hosts", withRemote.map(\.key) == ["remote", SessionKey.local])
+        check("a Remote Machine host keeps its own meter and carries no accounts", withRemote.first?.accounts == nil && withRemote.first?.usage != nil
               && UsageMeter.text(usageFixture(), now: Date()) != nil)
         let both = HostGroup.build(hosts: [], cards: [], includeEmpty: true, usage: [SessionKey.local: usageFixture()], accounts: board)
         check("This Machine keeps its statusline usage alongside the accounts", both.first?.usage != nil && both.first?.accounts != nil)

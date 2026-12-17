@@ -34,7 +34,7 @@ extension SelfTest {
         func makeManager(tokens: TunnelTokens = TunnelTokens(), deadline: TimeInterval = 5, stableAfter: TimeInterval = 5) -> TunnelManager {
             TunnelManager(engine: .resolve(), tokens: tokens, backoff: tunnelBackoff, connectDeadline: deadline, stableAfter: stableAfter)
         }
-        // The lines a VM would receive on stdin, "<vmPort> <token>", one entry per launch.
+        // The lines a Remote Machine would receive on stdin, "<remotePort> <token>", one entry per launch.
         func stdinLines(_ host: String) -> [String] {
             let prefix = "stdin \(host) "
             return ((try? String(contentsOfFile: fakeLog, encoding: .utf8)) ?? "").split(separator: "\n")
@@ -72,10 +72,10 @@ extension SelfTest {
             manager.setHosts([upHost])
             manager.setLocalPort(5001)
             let up = await waitFor(seconds: 6) { isUp(manager, upHost) }
-            check("tunnel reports up with the VM port from ssh's allocation line", up, "\(String(describing: manager.phases[upHost]))")
+            check("tunnel reports up with the Remote Machine port from ssh's allocation line", up, "\(String(describing: manager.phases[upHost]))")
             check("tunnel launch targets the host and the local port", launches(upHost).first?.port == "5001", "\(launches())")
             let logged = (try? String(contentsOfFile: appLog, encoding: .utf8)) ?? ""
-            check("phase changes are written to the app log", logged.contains("tunnel \(upHost) connecting") && logged.contains("tunnel \(upHost) up, VM port 40001"), logged)
+            check("phase changes are written to the app log", logged.contains("tunnel \(upHost) connecting") && logged.contains("tunnel \(upHost) up, Remote Machine port 40001"), logged)
             manager.stopAll()
         }
 
@@ -277,7 +277,7 @@ extension SelfTest {
         _ = await waitFor(seconds: 6) { isUp(manager, host) && stdinLines(host).count == 1 }
         try? await Task.sleep(for: .milliseconds(300))
         let first = stdinLines(host)
-        check("after up the VM receives exactly one line, the port and a 64 hex token", first.count == 1 && first.allSatisfy(isTokenLine),
+        check("after up the Remote Machine receives exactly one line, the port and a 64 hex token", first.count == 1 && first.allSatisfy(isTokenLine),
               "\(first.count) lines, token-shaped: \(first.map(isTokenLine))")
 
         let firstToken = token(first.first)

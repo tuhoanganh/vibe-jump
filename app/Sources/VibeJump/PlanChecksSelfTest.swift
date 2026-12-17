@@ -141,19 +141,19 @@ extension SelfTest {
 
     private static func checkPlanPane(_ engine: Engine) async {
         let store = await loadedStore(engine)
-        let request = hook(.permissionRequest(planTool(), suggestions: []), session: "vm-plan", pane: "%3")
+        let request = hook(.permissionRequest(planTool(), suggestions: []), session: "remote-plan", pane: "%3")
         let returned = ReplyCapture()
         store.apply(request)
         Task { @MainActor in returned.reply = await store.reply(to: request) }
         _ = await waitFor { returned.reply != nil }
         let key = SessionKey(request)
         let empty = if case .empty? = returned.reply { true } else { false }
-        check("a VM plan returns its hook at once with no decision and stays on the card as a pane ask",
+        check("a Remote Machine plan returns its hook at once with no decision and stays on the card as a pane ask",
               empty && store.held[key]?.route == .pane && store.cards.first { $0.sessionKey == key }?.asksPlan == true)
         store.answer(key, plan: .approve(.auto))
         store.answer(key, .allowOnce)
         try? await Task.sleep(for: .milliseconds(300))
-        check("no choice sends a key to a VM plan dialog", store.held[key] != nil && store.held[key]?.sending == nil && store.banner == nil)
+        check("no choice sends a key to a Remote Machine plan dialog", store.held[key] != nil && store.held[key]?.sending == nil && store.banner == nil)
         finishTool(store, key)
     }
 

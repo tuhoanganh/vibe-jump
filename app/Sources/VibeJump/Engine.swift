@@ -238,12 +238,12 @@ struct Engine {
         throw EngineError.badOutput("kill reply was not JSON")
     }
 
-    /// Answers Claude's permission dialog in a VM pane. The host sends a key only when the dialog shows `expect` and offers the answer. The request text goes on stdin so it never reaches a `ps` argument vector.
+    /// Answers Claude's permission dialog in a Remote Machine pane. The host sends a key only when the dialog shows `expect` and offers the answer. The request text goes on stdin so it never reaches a `ps` argument vector.
     func answer(host: String, pane: String, _ answer: PermissionAnswer, expect: String) async throws -> PaneAnswer {
         try await paneAnswer(run(["--answer", host, pane, answer.paneChoice], stdin: Data(expect.utf8), requireSuccess: false))
     }
 
-    /// Answers Claude's question dialog in a VM pane with answer.py's key script. The questions and the answers, typed text
+    /// Answers Claude's question dialog in a Remote Machine pane with answer.py's key script. The questions and the answers, typed text
     /// included, go on stdin. The host keys only a dialog that shows these questions untouched.
     func answerQuestion(host: String, pane: String, request: Data) async throws -> PaneAnswer {
         var engine = self

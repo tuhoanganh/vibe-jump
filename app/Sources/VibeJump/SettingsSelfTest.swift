@@ -242,7 +242,7 @@ extension SelfTest {
         SettingsPane.telegram.store(in: defaults)
         defaults.set(true, forKey: TelegramSettings.enabledKey)
         defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
-        let secrets = EphemeralSecrets([TelegramSettings.macAccount: "render"])
+        let secrets = EphemeralSecrets([TelegramSettings.localAccount: "render"])
         guard let shot = await SettingsRender.shot(defaults: defaults, settingsFile: settingsFile, connectedHosts: [],
                                                    telegramSecrets: secrets, step: .milliseconds(60)),
               let content = shot.window.contentView else {
@@ -285,8 +285,8 @@ extension SelfTest {
         let settingsFile = AppDelegate.supportDir.appendingPathComponent("render-settings.json")
         let telegramHosts = ["juniper@10.98.99.100", "build@10.98.99.101"]
         let telegramSecrets = EphemeralSecrets([
-            TelegramSettings.macAccount: "render",
-            TelegramSettings.vmAccount(telegramHosts[0]): "render",
+            TelegramSettings.localAccount: "render",
+            TelegramSettings.remoteAccount(telegramHosts[0]): "render",
         ])
         defaults.set("-1005617049053", forKey: TelegramSettings.chatIdKey)
         defaults.set("263847120", forKey: TelegramSettings.allowedKey)

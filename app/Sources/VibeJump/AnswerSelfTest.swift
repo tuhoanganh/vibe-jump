@@ -15,7 +15,7 @@ extension SelfTest {
         await checkAnswerRow(engine)
     }
 
-    /// Ends an ask the way Claude does once the tool ran. A VM pane ask has no hook to answer, so a test that only needs it gone uses this.
+    /// Ends an ask the way Claude does once the tool ran. A Remote Machine pane ask has no hook to answer, so a test that only needs it gone uses this.
     static func finishTool(_ store: SessionStore, _ key: SessionKey) {
         guard let ask = store.held[key] else { return }
         store.apply(hook(.postToolUse(ask.tool, response: .object([:])), session: key.sessionId, host: key.host == SessionKey.local ? nil : key.host, pane: nil))
@@ -52,7 +52,7 @@ extension SelfTest {
         check("Always Allow has no hook decision when Claude suggested no rule", PermissionAnswer.alwaysAllow.hookReply(suggestions: []) == nil)
         check("the answers read Deny, Allow Once, Always Allow, Bypass in that order on a held hook",
               PermissionAnswer.allCases.map { $0.label(on: .hook) } == ["Deny", "Allow Once", "Always Allow", "Bypass"])
-        check("on a VM pane the fourth answer reads Auto Mode, because the dialog there has no bypass option",
+        check("on a Remote Machine pane the fourth answer reads Auto Mode, because the dialog there has no bypass option",
               PermissionAnswer.allCases.map { $0.label(on: .pane) } == ["Deny", "Allow Once", "Always Allow", "Auto Mode"])
         check("Deny moves a held hook's card to thinking and a pane's card to waiting, where Claude stops after No",
               PermissionAnswer.deny.outcome(on: .hook) == .denied && PermissionAnswer.deny.outcome(on: .pane) == .dismissed
@@ -68,7 +68,7 @@ extension SelfTest {
         check("the decoded suggestions reach the Always Allow decision", decision(PermissionAnswer.alwaysAllow.hookReply(suggestions: prompt.suggestions))?["updatedPermissions"] as? NSArray
               == (try? JSONSerialization.jsonObject(with: Data(suggestionsJSON.utf8)) as? NSArray))
         let write = PermissionPrompt(PermissionAsk(tool: tool("Write", input: .object(["file_path": .string("/tmp/scratch/probe-note.txt"), "content": .string("hello")])), suggestions: []))
-        check("a file prompt is titled with the tool and expects the file's name, which the VM dialog shows relative",
+        check("a file prompt is titled with the tool and expects the file's name, which the Remote Machine dialog shows relative",
               write.title == "Write" && write.code == "/tmp/scratch/probe-note.txt" && !write.isCommand && write.expect == "probe-note.txt")
         check("Always Allow is offered on a held hook only with a suggested rule, and always on a pane",
               !write.offers(.alwaysAllow, on: .hook) && write.offers(.alwaysAllow, on: .pane) && prompt.offers(.alwaysAllow, on: .hook)
@@ -83,18 +83,18 @@ extension SelfTest {
         let store = await loadedStore(engine)
         var events: [AttentionEvent] = []
         store.onAttention = { events.append($0) }
-        let request = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: []), session: "vm-ask", pane: "%3")
+        let request = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: []), session: "remote-ask", pane: "%3")
         store.apply(request)
         let box = ReplyBox()
         let reply = Task { @MainActor in box.reply = await store.reply(to: request) }
         let kept = await waitFor(seconds: 1) { store.held[SessionKey(request)] != nil }
         let returned = await waitFor(seconds: 0.5) { box.reply != nil }
         let empty = if case .empty? = box.reply { true } else { false }
-        check("a VM pane PermissionRequest stays on the card and its hook gets no decision at once", kept && returned && empty, "kept \(kept) returned \(returned)")
+        check("a Remote Machine pane PermissionRequest stays on the card and its hook gets no decision at once", kept && returned && empty, "kept \(kept) returned \(returned)")
         let card = store.cards.first { $0.sessionKey == SessionKey(request) }
         check("the pane ask is raised like a held one and its card answers through the pane",
               events == [.raised(.permission, SessionKey(request))] && card?.ask?.route == .pane && card?.heldPrompt?.isPermission == true, "\(events)")
-        store.apply(hook(.postToolUse(tool("Bash", input: bashInput), response: .object([:])), session: "vm-ask", pane: "%3"))
+        store.apply(hook(.postToolUse(tool("Bash", input: bashInput), response: .object([:])), session: "remote-ask", pane: "%3"))
         await reply.value
     }
 
@@ -165,7 +165,7 @@ extension SelfTest {
             store.answer(key, answer)
             let done = await waitFor(seconds: 3) { store.held[key] == nil }
             check("\(answer.label(on: .pane)) on a pane sends the \(token) choice with the command and clears the card",
-                  done && argvs() == [["--answer", vm, "%3", token]] && stdins() == [command] && phase(key) == after, "\(argvs()) \(stdins()) \(String(describing: phase(key)))")
+                  done && argvs() == [["--answer", remoteHost, "%3", token]] && stdins() == [command] && phase(key) == after, "\(argvs()) \(stdins()) \(String(describing: phase(key)))")
         }
 
         try? FileManager.default.removeItem(atPath: log)
@@ -201,7 +201,7 @@ extension SelfTest {
         check("a key that leaves the dialog on screen keeps the ask and says so", store.held[stuck] != nil && store.held[stuck]?.sending == nil && store.banner?.contains("still shows") == true, store.banner ?? "")
     }
 
-    /// A VM question returns its hook at once, as a permission does, and the panel answers it with answer.py's key script:
+    /// A Remote Machine question returns its hook at once, as a permission does, and the panel answers it with answer.py's key script:
     /// the questions and the answers, typed text cleaned to one line, go to `--answer-question` on stdin.
     private static func checkPaneQuestionAnswers() async {
         let (engine, log) = answerEngine()
@@ -228,13 +228,13 @@ extension SelfTest {
         let (key, reply) = await ask("q-pane")
         var empty = false
         if case .empty = reply { empty = true }
-        check("a VM question returns its hook at once and waits on the pane", empty && store.held[key]?.route == .pane)
+        check("a Remote Machine question returns its hook at once and waits on the pane", empty && store.held[key]?.route == .pane)
         store.answer(key, choices: [.options(["Blue"]), .text(" Da\nNang ")])
         let inFlight = store.cards.first { $0.sessionKey == key }?.ask?.sending
         store.answer(key, choices: [.options(["Red"]), .options(["Foo"])])
         let done = await waitFor(seconds: 3) { store.held[key] == nil }
         check("the panel's question answer runs the key script once with the questions and answers on stdin",
-              done && inFlight == .choices && recorded("ARGV: ") == ["--answer-question \(vm) %3"] && recorded("STDIN: ") == [sent],
+              done && inFlight == .choices && recorded("ARGV: ") == ["--answer-question \(remoteHost) %3"] && recorded("STDIN: ") == [sent],
               "\(recorded("ARGV: ")) \(recorded("STDIN: "))")
         unsetenv("VJ_ANSWER_DELAY")
 
@@ -294,13 +294,13 @@ extension SelfTest {
         _ = await waitFor { call.finished }
         let printed = try? JSONSerialization.jsonObject(with: call.output) as? NSDictionary
         let rules = ((printed?["hookSpecificOutput"] as? NSDictionary)?["decision"] as? NSDictionary)?["updatedPermissions"] as? NSArray
-        check("a Mac session's hook prints Always Allow with the rule Claude suggested", held && rules == (try? JSONSerialization.jsonObject(with: Data(suggestionsJSON.utf8)) as? NSArray),
+        check("a Local Machine session's hook prints Always Allow with the rule Claude suggested", held && rules == (try? JSONSerialization.jsonObject(with: Data(suggestionsJSON.utf8)) as? NSArray),
               String(decoding: call.output, as: UTF8.self))
     }
 
     private static func checkAnswerRow(_ engine: Engine) async {
         let store = await loadedStore(engine)
-        let request = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: suggestions()), session: "mac-ask", host: nil, pane: nil, iterm: "w0t0p0:X")
+        let request = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: suggestions()), session: "local-ask", host: nil, pane: nil, iterm: "w0t0p0:X")
         store.apply(request)
         let reply = Task { await store.reply(to: request) }
         _ = await waitFor { store.held[SessionKey(request)] != nil }
@@ -341,12 +341,12 @@ extension SelfTest {
             check("the hosted panel draws into a bitmap", false)
         }
 
-        let pane = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: []), session: "vm-ask", pane: "%3")
+        let pane = hook(.permissionRequest(tool("Bash", input: bashInput), suggestions: []), session: "remote-ask", pane: "%3")
         store.apply(pane)
         _ = await store.reply(to: pane)
         await writeAnswerRenders(store)
-        store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "mac-ask", host: nil, pane: nil, iterm: "w0t0p0:X"))
-        store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "vm-ask", pane: "%3"))
+        store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "local-ask", host: nil, pane: nil, iterm: "w0t0p0:X"))
+        store.apply(hook(.stop(lastAssistantMessage: "Done."), session: "remote-ask", pane: "%3"))
         _ = await reply.value
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// How an answer reaches Claude. A held hook prints the decision. A VM tmux pane gets the dialog option's digit,
+/// How an answer reaches Claude. A held hook prints the decision. A Remote Machine tmux pane gets the dialog option's digit,
 /// because there Claude waits for every PermissionRequest hook and a held hook would block Vibe Island.
 enum AnswerRoute: Equatable, Sendable {
     case hook, pane
@@ -9,7 +9,7 @@ enum AnswerRoute: Equatable, Sendable {
 enum PermissionAnswer: String, CaseIterable, Sendable {
     case deny, allowOnce, alwaysAllow, bypass
 
-    /// The VM dialog has no bypass option, so the fourth answer picks its auto mode option there and says so.
+    /// The Remote Machine dialog has no bypass option, so the fourth answer picks its auto mode option there and says so.
     func label(on route: AnswerRoute) -> String {
         switch self {
         case .deny: "Deny"
@@ -19,7 +19,7 @@ enum PermissionAnswer: String, CaseIterable, Sendable {
         }
     }
 
-    /// The word `vibe-jump --answer` and the VM's answer.py take for this answer on a pane.
+    /// The word `vibe-jump --answer` and the Remote Machine's answer.py take for this answer on a pane.
     var paneChoice: String {
         switch self {
         case .deny: "no"
@@ -29,7 +29,7 @@ enum PermissionAnswer: String, CaseIterable, Sendable {
         }
     }
 
-    /// After No on a VM dialog, Claude stops the turn and waits for the user, so the card waits too.
+    /// After No on a Remote Machine dialog, Claude stops the turn and waits for the user, so the card waits too.
     func outcome(on route: AnswerRoute) -> AskOutcome {
         switch (self, route) {
         case (.deny, .hook): .denied
@@ -64,7 +64,7 @@ struct PermissionPrompt: Equatable {
     let title: String
     let code: String
     let isCommand: Bool
-    /// Text the VM dialog must show before a key is sent: the whole command, or a file's name, which the dialog shows relative.
+    /// Text the Remote Machine dialog must show before a key is sent: the whole command, or a file's name, which the dialog shows relative.
     let expect: String
     let suggestions: [JSONValue]
 
@@ -87,7 +87,7 @@ struct PermissionPrompt: Equatable {
         suggestions = ask.suggestions
     }
 
-    /// A hook can only keep a rule Claude suggested. A VM dialog decides for itself, and the host refuses when it has no such option.
+    /// A hook can only keep a rule Claude suggested. A Remote Machine dialog decides for itself, and the host refuses when it has no such option.
     func offers(_ answer: PermissionAnswer, on route: AnswerRoute) -> Bool {
         answer != .alwaysAllow || route == .pane || !suggestions.isEmpty
     }

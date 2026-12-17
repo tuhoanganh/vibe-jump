@@ -15,7 +15,7 @@ struct SystemSound: Hashable {
 
     private init(name: String) { self.name = name }
 
-    /// Nil for a name that is not a sound on this Mac.
+    /// Nil for a name that is not a sound on this Local Machine.
     init?(named name: String) {
         guard Self.all.contains(SystemSound(name: name)) else { return nil }
         self.name = name

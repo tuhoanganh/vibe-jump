@@ -43,8 +43,8 @@ extension SelfTest {
         store.apply(hook(.stop(lastAssistantMessage: nil), session: "loc", host: nil, pane: nil, iterm: "w0t0p0:R", cwd: "/work/site"))
         check("a Stop without a message gives no reply", reply(local) == nil)
         store.apply(hook(.stop(lastAssistantMessage: "Remote work finished."), pane: "%3"))
-        check("a remote polled pane card gets the reply", reply(vm + "|%3") == "Remote work finished.", "\(String(describing: reply(vm + "|%3")))")
-        check("a polled card with no hook record has no reply", reply(vm + "|%0") == nil)
+        check("a remote polled pane card gets the reply", reply(remoteHost + "|%3") == "Remote work finished.", "\(String(describing: reply(remoteHost + "|%3")))")
+        check("a polled card with no hook record has no reply", reply(remoteHost + "|%0") == nil)
     }
 
     private static func checkReplyServer() async {

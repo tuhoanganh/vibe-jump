@@ -51,7 +51,7 @@ extension SelfTest {
         func ago(_ seconds: Double) -> Date { Date().addingTimeInterval(-seconds) }
         store.apply(hook(.userPromptSubmit(prompt: "Please check why the nightly pipeline for the demo service keeps failing\nand tell me what is blocking the release, including which approvals are still missing."), session: "d1", pane: "%3", at: ago(900)))
         store.apply(hook(.stop(lastAssistantMessage: reply ?? richReply), session: "d1", pane: "%3", at: ago(200)))
-        store.applyStatusline(StatuslinePost(host: vm, usage: nil, meta: SessionMeta(sessionId: "d1", model: "Opus 5.5", effort: "xhigh")))
+        store.applyStatusline(StatuslinePost(host: remoteHost, usage: nil, meta: SessionMeta(sessionId: "d1", model: "Opus 5.5", effort: "xhigh")))
         store.apply(hook(.userPromptSubmit(prompt: "Add a retry to the sync job and update its tests."), session: "w1", host: nil, pane: nil, iterm: "w0t1p0:0F0F0F0F-1111-2222-3333-444444444444", cwd: "/Users/user/code/site", at: ago(40)))
         store.applyStatusline(StatuslinePost(host: SessionKey.local, usage: nil, meta: SessionMeta(sessionId: "w1", model: "Opus 5.5", effort: nil)))
         let request = hook(.permissionRequest(tool("Bash", input: .object(["command": .string("rm -rf build && swift build -c release")])), suggestions: []), session: "h1", host: richDev, pane: "%1", at: ago(20))
@@ -59,8 +59,8 @@ extension SelfTest {
         Task { _ = await store.reply(to: request) }
         _ = await waitFor { !store.held.isEmpty }
         store.resetForOpen()
-        let done = vm + "|%3"
-        let top = vm + "|%0"
+        let done = remoteHost + "|%3"
+        let top = remoteHost + "|%0"
         store.selection = top
         if expanded { store.toggleExpanded(done) }
         return RichFixture(store: store, done: done, working: "hook|\(SessionKey.local)|w1", top: top, held: richDev + "|%1", heldKey: SessionKey(request))

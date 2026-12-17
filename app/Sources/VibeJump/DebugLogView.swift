@@ -138,7 +138,7 @@ struct EventLogView: View {
     private func tunnelLine(_ host: String, _ phase: TunnelPhase) -> (text: String, failed: Bool) {
         switch phase {
         case .connecting: ("tunnel \(host)  connecting", false)
-        case .up(let port, _): ("tunnel \(host)  up, VM port \(port)", false)
+        case .up(let port, _): ("tunnel \(host)  up, Remote Machine port \(port)", false)
         case .down(let reason, let retryAt, _):
             ("tunnel \(host)  down: \(reason), retry \(Self.clockFormat.string(from: retryAt))", true)
         }

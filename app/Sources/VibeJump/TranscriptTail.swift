@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// The text Claude writes between tool calls, tailed from each session's transcript. The VM bridge's
+/// The text Claude writes between tool calls, tailed from each session's transcript. The Remote Machine bridge's
 /// transcript.py is the same reader; bridge-golden/conversation pins both through the same turns.
 ///
 /// A main-thread assistant text block is in-between once a tool_use follows it in the same turn. A user

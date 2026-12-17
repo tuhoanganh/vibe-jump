@@ -57,7 +57,7 @@ extension SelfTest {
         let mixed = TelegramAllowlist(parsing: "263847120, @TuHoang0 tuhoang0,@abcd  -5 +7 @bad-name 0 x")
         check("a mixed allowlist keeps ids and usernames in order, lowercase, without repeats",
               mixed.entries == [.id(263847120), .username("tuhoang0")], "\(mixed.entries)")
-        check("an allowlist goes to a VM as ids and @usernames", mixed.wire == "263847120,@tuhoang0", mixed.wire)
+        check("an allowlist goes to a Remote Machine as ids and @usernames", mixed.wire == "263847120,@tuhoang0", mixed.wire)
         check("a username is 5 to 32 letters, digits or underscores",
               TelegramAllowlist(parsing: "@abcde @\(String(repeating: "a", count: 32)) @\(String(repeating: "b", count: 33)) @tu_hoang_0").usernames
                 == ["abcde", String(repeating: "a", count: 32), "tu_hoang_0"])

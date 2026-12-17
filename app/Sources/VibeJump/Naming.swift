@@ -98,7 +98,7 @@ struct DisplayNames: Equatable {
     }
 }
 
-/// Names for OmniRoute accounts, kept on this Mac and keyed by OmniRoute's connection id, which is all OmniRoute sends to tell accounts apart.
+/// Names for OmniRoute accounts, kept on this Local Machine and keyed by OmniRoute's connection id, which is all OmniRoute sends to tell accounts apart.
 struct AccountLabels: Equatable {
     static let key = "names.accounts"
 

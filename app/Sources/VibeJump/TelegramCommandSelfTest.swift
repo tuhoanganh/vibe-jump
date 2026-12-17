@@ -20,7 +20,7 @@ private final class CommandLog: @unchecked Sendable {
     var all: [String] { lock.withLock { lines } }
 }
 
-@MainActor private final class FakeCommandTerminal: MacCommandTerminalProtocol {
+@MainActor private final class FakeCommandTerminal: LocalCommandTerminalProtocol {
     var screenHTML: String? = "80x24\n<pre>screen</pre>"
     var keyResult = true
     var nowOutcomes: [NowOutcome] = [.deliveredBusy]
@@ -291,7 +291,7 @@ extension SelfTest {
         for (_, command) in topicCommandCases {
             for phase in PromptPhase.allCases {
                 for ask in [false, true] {
-                    for host in [CommandHost.mac, .vm] {
+                    for host in [CommandHost.local, .remote] {
                         rows.append(decisionRow(command, CommandState(gate: GateState(phase: phase, ask: ask),
                                                                       host: host)))
                         if command == .interrupt {
@@ -303,7 +303,7 @@ extension SelfTest {
             }
         }
         for (_, command) in [topicCommandCases[1], topicCommandCases[6], topicCommandCases[7]] {
-            for host in [CommandHost.mac, .vm] {
+            for host in [CommandHost.local, .remote] {
                 rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done, topicOpen: false),
                                                               host: host)))
                 rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done, terminal: false),
@@ -311,7 +311,7 @@ extension SelfTest {
             }
         }
         for (_, command) in topicCommandCases {
-            for host in [CommandHost.mac, .vm] {
+            for host in [CommandHost.local, .remote] {
                 for age in [120, 121] {
                     rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done), host: host,
                                                                    age: age)))
@@ -502,7 +502,7 @@ extension SelfTest {
         let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
         let busy = [rule, "❯ ", rule, "  esc to interrupt"]
         let busyScript = NowScript(rows: busy)
-        let busyDelivery = MacNowDelivery(script: busyScript, vim: { false }, log: { _ in })
+        let busyDelivery = LocalNowDelivery(script: busyScript, vim: { false }, log: { _ in })
         let busyOutcome = await busyDelivery.now(place: place, lines: ["steer"], sid8: "b6f2544e")
         check("now delivery: a busy box types then sends Ctrl+X Ctrl+S",
               busyOutcome == .deliveredBusy && busyScript.typed.count == 1
@@ -513,7 +513,7 @@ extension SelfTest {
 
         let idle = [rule, "❯ ", rule, " ? for shortcuts"]
         let idleScript = NowScript(rows: idle)
-        let idleOutcome = await MacNowDelivery(script: idleScript, vim: { false }, log: { _ in })
+        let idleOutcome = await LocalNowDelivery(script: idleScript, vim: { false }, log: { _ in })
             .now(place: place, lines: ["hi"], sid8: "b6f2544e")
         check("now delivery: an idle box sends Enter",
               idleOutcome == .deliveredIdle && idleScript.typed.first?.submit == "\r",
@@ -525,35 +525,35 @@ extension SelfTest {
             ("unknown", ["no box"], (0, 0), NowOutcome.unknown),
         ] as [(String, [String], (Int, Int), NowOutcome)] {
             let script = NowScript(rows: rows, cursor: cursor)
-            let outcome = await MacNowDelivery(script: script, vim: { false }, log: { _ in })
+            let outcome = await LocalNowDelivery(script: script, vim: { false }, log: { _ in })
                 .now(place: place, lines: ["x"], sid8: "b6f2544e")
             check("now delivery: \(name) refuses with nothing typed",
                   outcome == want && script.typed.isEmpty, "\(outcome)")
         }
         let normal = NowScript(rows: [rule, "❯ ", rule, "  -- NORMAL --"])
-        let normalOutcome = await MacNowDelivery(script: normal, vim: { true }, log: { _ in })
+        let normalOutcome = await LocalNowDelivery(script: normal, vim: { true }, log: { _ in })
             .now(place: place, lines: ["x"], sid8: "b6f2544e")
         check("now delivery: vim normal mode refuses with nothing typed",
               normalOutcome == .normal && normal.typed.isEmpty, "\(normalOutcome)")
 
         let changed = NowScript(rows: busy, typing: [.changed, .sent])
-        let changedOutcome = await MacNowDelivery(script: changed, vim: { false }, log: { _ in })
+        let changedOutcome = await LocalNowDelivery(script: changed, vim: { false }, log: { _ in })
             .now(place: place, lines: ["steer"], sid8: "b6f2544e")
         check("now delivery: one changed read retries once",
               changedOutcome == .deliveredBusy && changed.typed.count == 2, "\(changedOutcome)")
         let twice = NowScript(rows: busy, typing: [.changed, .changed])
-        let twiceOutcome = await MacNowDelivery(script: twice, vim: { false }, log: { _ in })
+        let twiceOutcome = await LocalNowDelivery(script: twice, vim: { false }, log: { _ in })
             .now(place: place, lines: ["steer"], sid8: "b6f2544e")
         check("now delivery: changed twice is unknown",
               twiceOutcome == .unknown && twice.typed.count == 2, "\(twiceOutcome)")
 
         let partial = NowScript(rows: busy, typing: [.partial(1)])
-        let partialOutcome = await MacNowDelivery(script: partial, vim: { false }, log: { _ in })
+        let partialOutcome = await LocalNowDelivery(script: partial, vim: { false }, log: { _ in })
             .now(place: place, lines: ["steer"], sid8: "b6f2544e")
         check("now delivery: a partial write reports partial",
               partialOutcome == .partial, "\(partialOutcome)")
         let none = NowScript(rows: busy)
-        let noneOutcome = await MacNowDelivery(script: none, vim: { false }, log: { _ in })
+        let noneOutcome = await LocalNowDelivery(script: none, vim: { false }, log: { _ in })
             .now(place: nil, lines: ["x"], sid8: "b6f2544e")
         check("now delivery: no iTerm2 place fails before reading",
               noneOutcome == .failed && none.reads == 0 && none.typed.isEmpty, "\(noneOutcome)")
@@ -660,12 +660,12 @@ extension SelfTest {
             (.usage(.keyUsage), CommandState(gate: GateState(phase: .ended)), .reply(.keyUsage)),
             (.screen, CommandState(gate: GateState(phase: .ended)), .reply(.ended)),
             (.screen, CommandState(gate: GateState(phase: .done, topicOpen: false)), .reply(.ended)),
-            (.esc, CommandState(host: .mac, age: 121), .reply(.stale)),
-            (.esc, CommandState(host: .mac, age: 120), .key(.esc)),
-            (.esc, CommandState(host: .mac, age: nil), .key(.esc)),
-            (.kill, CommandState(host: .mac), .reply(.killMac)),
-            (.kill, CommandState(host: .vm, age: 121), .reply(.stale)),
-            (.kill, CommandState(host: .vm), .confirmKill),
+            (.esc, CommandState(host: .local, age: 121), .reply(.stale)),
+            (.esc, CommandState(host: .local, age: 120), .key(.esc)),
+            (.esc, CommandState(host: .local, age: nil), .key(.esc)),
+            (.kill, CommandState(host: .local), .reply(.killLocal)),
+            (.kill, CommandState(host: .remote, age: 121), .reply(.stale)),
+            (.kill, CommandState(host: .remote), .confirmKill),
             (.screen, CommandState(gate: GateState(phase: .done, terminal: false)), .reply(.readOnly)),
             (.rename("n"), CommandState(gate: GateState(phase: .done, terminal: false)), .rename("n")),
             (.status, CommandState(gate: GateState(phase: .done, terminal: false)), .status),
@@ -687,8 +687,8 @@ extension SelfTest {
             (.now(["hi"]), CommandState(gate: GateState(phase: .permission)), .reply(.nowDialog)),
             (.now(["hi"]), CommandState(gate: GateState(phase: .done, ask: true)), .reply(.nowDialog)),
             (.now(["hi"]), CommandState(gate: GateState(phase: .working, terminal: false)), .reply(.readOnly)),
-            (.now(["hi"]), CommandState(host: .mac, age: 121), .reply(.stale)),
-            (.now(["hi"]), CommandState(host: .vm, age: 120), .now(["hi"])),
+            (.now(["hi"]), CommandState(host: .local, age: 121), .reply(.stale)),
+            (.now(["hi"]), CommandState(host: .remote, age: 120), .now(["hi"])),
         ]
         check("decision table has 20 or more rows", decisions.count >= 20, "\(decisions.count)")
         for (command, state, want) in decisions {
@@ -784,8 +784,8 @@ extension SelfTest {
               rig.terminal.keys.last?.1 == .up && rig.reactions() == [45])
 
         await rig.command("kill", messageId: 46)
-        check("bridge: /kill on the Mac replies kill_mac and reacts nothing",
-              rig.replies().map(\.text) == [CommandReply.killMac.text] && rig.reactions().isEmpty)
+        check("bridge: /kill on the Local Machine replies kill_local and reacts nothing",
+              rig.replies().map(\.text) == [CommandReply.killLocal.text] && rig.reactions().isEmpty)
 
         await rig.command("rename", "S43 name", messageId: 47)
         let custom = rig.store.names.session(NameKey.hook(host: SessionKey.local, sessionId: rig.sid))

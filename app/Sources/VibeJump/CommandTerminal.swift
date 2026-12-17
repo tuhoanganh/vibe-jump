@@ -1,30 +1,30 @@
 import Foundation
 
-@MainActor protocol MacCommandTerminalProtocol {
+@MainActor protocol LocalCommandTerminalProtocol {
     func screen(place: SessionPlace?) -> String?
     func key(place: SessionPlace?, key: CommandKey) -> Bool
     func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome
 }
 
-extension MacCommandTerminalProtocol {
+extension LocalCommandTerminalProtocol {
     func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome { .failed }
 }
 
 /// The default bridge drives no terminal, so every command fails as unreachable.
-@MainActor struct UnavailableCommandTerminal: MacCommandTerminalProtocol {
+@MainActor struct UnavailableCommandTerminal: LocalCommandTerminalProtocol {
     func screen(place: SessionPlace?) -> String? { nil }
     func key(place: SessionPlace?, key: CommandKey) -> Bool { false }
 }
 
-/// Drives one Mac session's iTerm2 tab for topic commands: /screen reads the visible terminal and /esc,
+/// Drives one Local Machine session's iTerm2 tab for topic commands: /screen reads the visible terminal and /esc,
 /// /interrupt, and /key type one key.
-@MainActor final class MacCommandTerminal: MacCommandTerminalProtocol {
+@MainActor final class LocalCommandTerminal: LocalCommandTerminalProtocol {
     private let script: ITermScripting
-    private let nowDelivery: MacNowDelivery
+    private let nowDelivery: LocalNowDelivery
 
     init(script: ITermScripting) {
         self.script = script
-        nowDelivery = MacNowDelivery(script: script)
+        nowDelivery = LocalNowDelivery(script: script)
     }
 
     private func session(_ place: SessionPlace?) -> String? {
@@ -60,10 +60,10 @@ extension MacCommandTerminalProtocol {
     }
 }
 
-/// One /now attempt in a Mac session's iTerm2 tab: read the box, refuse a dialog, draft, vim normal mode, or
+/// One /now attempt in a Local Machine session's iTerm2 tab: read the box, refuse a dialog, draft, vim normal mode, or
 /// unreadable box, then type the lines and submit with Enter or Ctrl+X Ctrl+S. One attempt only; nothing is retried
 /// and no cleanup key is sent, since C-c would end a running turn.
-@MainActor final class MacNowDelivery {
+@MainActor final class LocalNowDelivery {
     let script: ITermScripting
     let vim: () -> Bool
     let log: (String) -> Void
