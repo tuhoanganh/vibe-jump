@@ -1464,7 +1464,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1001,
+              "held_normal"
+            ]
           ],
           "id" : 1001,
           "now" : 10,
@@ -2004,7 +2008,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1901,
+              "held_normal"
+            ]
           ],
           "id" : 1901,
           "now" : 45,
@@ -3821,6 +3829,11 @@
       "reaction" : null,
       "silent" : true,
       "text" : "This session has ended."
+    },
+    "errored" : {
+      "reaction" : "🔥",
+      "silent" : true,
+      "text" : null
     },
     "failed" : {
       "reaction" : null,

@@ -296,6 +296,8 @@ struct MessagePost: Equatable, Sendable {
     let sequence: Int
     /// The owner's Telegram prompt this message answers. Only the first part replies to it.
     var replyTo: Int? = nil
+    /// An error reply: the prompt it answers gets a flame, not a party popper.
+    var error = false
 }
 
 /// The pinned status message text. Must match the VM bridge's topics.py status_text line for line, so do not add the card's activity line.
@@ -1150,7 +1152,7 @@ final class TelegramBridge {
             switch result {
             case .ok(let reply):
                 progressSent(key, post.sequence, reply)
-                if let replyTo = post.replyTo { notice(key, replyTo: replyTo, .answered) }
+                if let replyTo = post.replyTo { notice(key, replyTo: replyTo, post.error ? .errored : .answered) }
             case .failed:
                 progress[key]?.posts.removeAll { $0.sequence == post.sequence && $0.messageId == nil }
             default:
@@ -1363,8 +1365,9 @@ final class TelegramBridge {
             }
         case .failure(_, let kind):
             flushProgress(key, track: false)
+            let replyTo = turnPrompts.removeValue(forKey: key)
             posts = [MessagePost(parts: ["⚠️ Error: \(kind)"], silent: false, html: false, priority: .notice,
-                                 sequence: nextSequence(), replyTo: turnPrompts.removeValue(forKey: key))]
+                                 sequence: nextSequence(), replyTo: replyTo, error: replyTo != nil)]
         case .compacting(_, let started):
             let line = started ? "🗜 Compacting the conversation" : "✅ Compaction finished"
             posts = [MessagePost(parts: [line], silent: true, html: false,

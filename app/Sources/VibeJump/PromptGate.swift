@@ -98,6 +98,8 @@ enum PromptReply: String, CaseIterable, Sendable {
     case delivered
     /// Not a message: the bridge marks the owner's prompt with this reaction when the turn's answer posts.
     case answered
+    /// Not a message: the bridge marks the owner's prompt with this reaction when the turn ends in an error reply.
+    case errored
 
     /// The emoji a reaction reply puts on the owner's message. A text reply has none.
     var reaction: String? {
@@ -107,13 +109,14 @@ enum PromptReply: String, CaseIterable, Sendable {
         case .heldDraft, .heldCleared: "🕊"
         case .delivered: "👀"
         case .answered: "🎉"
+        case .errored: "🔥"
         default: nil
         }
     }
 
     var text: String? {
         switch self {
-        case .queued, .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldQuiet, .delivered, .answered: nil
+        case .queued, .heldDialog, .heldDraft, .heldCleared, .heldBusy, .heldQuiet, .delivered, .answered, .errored: nil
         case .ended: "This session has ended."
         case .readOnly: "This session has no terminal VibeJump can type into, so it is read-only from Telegram."
         case .refusedCommand: "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it."
@@ -185,8 +188,8 @@ struct QueuedPrompt: Equatable, Sendable {
 
 /// One session's prompts. A prompt goes out only while the gate says deliver, one per move into a deliverable
 /// state: after a delivery the next waits until the session has left that state and come back, or until
-/// `moveWait` has passed with no move seen. Each prompt gets at most one waiting text reply over its life, and only if
-/// no earlier reply told it; a reaction reply is sent whenever it changes the reaction already on the message.
+/// `moveWait` has passed with no move seen. Each prompt gets at most one waiting text reply over its life; a reaction
+/// reply is sent whenever it changes the reaction already on the message and never counts as that text reply.
 struct PromptQueue: Sendable {
     static let retry: TimeInterval = 10
     static let lagRetry: TimeInterval = 1
@@ -250,7 +253,6 @@ struct PromptQueue: Sendable {
         if !out.contains(where: { if case .dispatch(id, _) = $0 { true } else { false } }) {
             out.append(.reply(id, .queued))
             reactions[id] = PromptReply.queued.reaction
-            told.insert(id)
         }
         return out
     }
@@ -299,8 +301,8 @@ struct PromptQueue: Sendable {
                         }
                     } else if !told.contains(id) {
                         out = [.reply(id, held)]
+                        told.insert(id)
                     }
-                    told.insert(id)
                 }
             }
         }

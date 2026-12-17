@@ -557,6 +557,8 @@ class MessagePost:
     priority: Priority
     # The owner's Telegram prompt this message answers. Only the first part replies to it.
     reply_to: int | None = None
+    # An error reply: the prompt it answers gets a flame, not a party popper.
+    error: bool = False
 
 
 @dataclass(frozen=True)

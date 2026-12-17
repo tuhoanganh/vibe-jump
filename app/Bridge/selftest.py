@@ -3837,6 +3837,20 @@ def _check_core_answered_reaction(tmp: Path) -> None:
     core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="typed at the terminal")])], 1005.0)
     plain = _messages(_stop(core, "Plain.", 1006.0))
     _eq(_prompt_notes(core.handle([_accept(op) for op in plain], 1007.0)), [])
+    _typed(core, 52, "this one fails", 1008.0)
+    failed = core.handle([_batch([_hook("StopFailure", SID, pane="%1", error="rate_limit")])], 1009.0)
+    held = [m for m in _messages(failed) if m.post.reply_to == 52]
+    _eq([m.post.error for m in held], [True])
+    path = tmp / "error-state.json"
+    store.save_state(path, core.snapshot())
+    _eq([row[6:] for row in json.loads(path.read_text(encoding="utf-8"))["messages"] if row[6:][:1] == [52]],
+        [[52, True]])
+    again = core_module.Core.start(store.load_state(path))
+    revived = [op for op in again.handle([], 2000.0).ops if isinstance(op, model.PostMessage)
+               and op.post.reply_to == 52]
+    _eq([op.post.error for op in revived], [True])
+    flame = next(op for op in core.handle([_accept(op) for op in held], 1010.0).ops if isinstance(op, model.SendNote))
+    _eq((flame.html, flame.reply_to, flame.reaction, flame.priority), ("\U0001F525", 52, True, model.Priority.REPLY))
     # eyes and party popper are both REPLY-tier notes on one message: the outbox sends them in note order
     eyes = model.SendNote(SID, 42, 1, "\U0001F440", True, model.Priority.REPLY, 51, True)
     party = model.SendNote(SID, 42, 2, "\U0001F389", True, model.Priority.REPLY, 51, True)

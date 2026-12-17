@@ -91,6 +91,7 @@ class Reply(enum.Enum):
     # answer posts.
     DELIVERED = "delivered"
     ANSWERED = "answered"
+    ERRORED = "errored"
 
     @property
     def text(self) -> str | None:
@@ -124,6 +125,7 @@ _REPLY_REACTION = {
     Reply.HELD_DRAFT: "\U0001F54A", Reply.HELD_CLEARED: "\U0001F54A",
     Reply.DELIVERED: "\U0001F440",
     Reply.ANSWERED: "\U0001F389",
+    Reply.ERRORED: "\U0001F525",
 }
 
 
@@ -171,8 +173,8 @@ Action = Union[Respond, Dispatch]
 class PromptQueue:
     """One session's FIFO. move_deadline holds the next prompt after a delivery until the session leaves a
     deliverable state and comes back, or until MOVE_WAIT_S passes with no move seen, so each move into one sends
-    one prompt. Each prompt gets at most one waiting text reply over its life, and only if no earlier reply told it; a
-    reaction reply goes whenever it changes the reaction already on the message."""
+    one prompt. Each prompt gets at most one waiting text reply over its life; a reaction
+    reply goes whenever it changes the reaction already on the message and never counts as that text reply."""
     state: GateState = field(default_factory=GateState)
     items: list[Dispatch] = field(default_factory=list)
     inflight: Dispatch | None = None
@@ -251,7 +253,6 @@ class PromptQueue:
         if not any(isinstance(action, Dispatch) and action.message_id == message_id for action in out):
             out.append(Respond(message_id, Reply.QUEUED))
             self.reactions[message_id] = Reply.QUEUED.reaction
-            self.told.add(message_id)
         return out
 
     def settle(self, message_id: int, outcome: Outcome, now: float) -> list[Action]:
@@ -293,7 +294,7 @@ class PromptQueue:
                         self.reactions[message_id] = held.reaction
                 elif message_id not in self.told:
                     out.append(Respond(message_id, held))
-                self.told.add(message_id)
+                    self.told.add(message_id)
         return out + self.drain(now)
 
     def tick(self, now: float) -> list[Action]:

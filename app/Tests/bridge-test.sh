@@ -956,6 +956,14 @@ ck "and leaves no prompt, no key, and no buffer" \
   eval 'typed7 7 && [ "$(keys7)" = "$K7" ] && [ ! -e "$STUB7/$N7.draft" ] && [ -z "$(tmux list-buffers 2>/dev/null)" ]'
 rm -f "$T/fail-paste"
 
+sleep 2
+say 6113 "this turn ends in an error"
+ck "a prompt after a failed paste is typed and marked" eval 'wait_for "marked_last 6113 delivered" && wait_for "typed7 8 7 \"this turn ends in an error\""'
+hook7 UserPromptSubmit '{"prompt": "this turn ends in an error"}'
+hook7 StopFailure '{"error": "rate_limit"}'
+ck "an error reply replaces the eyes with a flame, not a party popper" \
+  eval 'wait_for "marked_last 6113 errored" && [ "$(Q reacted 7113 "$(reaction_of answered)")" = no ]'
+
 hook7 SessionEnd '{"reason": "exit"}'
 ck "the prompt topic closes" wait_long "[ \"\$(Q thread-op closeForumTopic $T7)\" = yes ]"
 say 6112 "too late"
