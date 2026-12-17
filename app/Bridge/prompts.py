@@ -307,6 +307,16 @@ _SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07]*\x07|.)")
 _POINTER = re.compile(r"^\s*❯\s*\d+\.")
 _MARK = ("❯ ", "❯ ")
+# A working turn's spinner line, `✢ Prestidigitating…`. A finished one, `✻ Brewed for 22s · done 1:19 PM`, has no
+# ellipsis after its word, and transcript lines start with ⏺ or ❯.
+_SPINNER = re.compile(r"^[^\w\s❯⏺] \S+…")
+
+
+def _spinning(plain: list[str], rule: int) -> bool:
+    """Whether the nearest line above the box's top rule that starts in column 0 is a working spinner. Indented
+    lines between, such as a `⎿  Tip:` line or a right-aligned notice, are skipped."""
+    above = next((line for line in reversed(plain[:rule]) if line[:1].strip()), "")
+    return bool(_SPINNER.match(above))
 
 
 def _cells(line: str) -> list[tuple[str, bool]]:
@@ -346,7 +356,9 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, b
     """Empty only when the cursor sits right after the marker and every box cell right of it is blank or dim:
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
     cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
-    `-- INSERT --` means normal mode. With busy_ok the busy footer sets busy and the box is still classified."""
+    `-- INSERT --` means normal mode. Claude is busy when the footer says `esc to interrupt`
+    or a spinner works above the box; the Mac's 2.1.351 footer never says it. With busy_ok busy is set and the box
+    is still classified."""
     rows = [_cells(line) for line in screen.split("\n")]
     plain = [_plain(cells) for cells in rows]
     if not 0 <= cursor_y < len(rows):
@@ -361,7 +373,7 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, b
         return Box(BoxKind.UNKNOWN)
     footer = [line for line in plain[bottom + 1:] if line.strip()]
     busy = False
-    if footer and "esc to interrupt" in footer[0]:
+    if footer and "esc to interrupt" in footer[0] or _spinning(plain, top - 1):
         if not busy_ok:
             return Box(BoxKind.BUSY)
         busy = True

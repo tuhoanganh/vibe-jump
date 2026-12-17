@@ -344,7 +344,7 @@ enum PromptBox {
         if let (marker, bottom) = box(in: lines) {
             let footer = lines[(bottom + 1)...].filter { !$0.allSatisfy(\.isWhitespace) }
             var busy = false
-            if footer.first?.contains("esc to interrupt") == true {
+            if footer.first?.contains("esc to interrupt") == true || spinning(lines, above: marker - 1) {
                 if !busyOK { return BoxRead(kind: .busy, busy: false) }
                 busy = true
             }
@@ -362,6 +362,15 @@ enum PromptBox {
             return BoxRead(kind: first.isEmpty || isPlaceholder(first) ? .empty : .draft, busy: busy)
         }
         return BoxRead(kind: lines.contains(where: isPointer) ? .dialog : .unknown, busy: false)
+    }
+
+    /// Whether the nearest line above the box's top rule that starts in column 0 is a working spinner, such as
+    /// `✢ Prestidigitating…`. Claude Code 2.1.351 in iTerm2 shows no `esc to interrupt` while it works. A finished
+    /// line, `✻ Brewed for 22s · done 1:19 PM`, has no ellipsis after its word, and transcript lines start with ⏺
+    /// or ❯. Indented lines between, such as a `⎿  Tip:` line or a right-aligned notice, are skipped.
+    static func spinning(_ lines: [String], above rule: Int) -> Bool {
+        guard let line = lines[..<rule].last(where: { $0.first.map { !$0.isWhitespace } ?? false }) else { return false }
+        return line.range(of: #"^[^\w\s❯⏺] \S+…"#, options: .regularExpression) != nil
     }
 
     static func box(in lines: [String]) -> (marker: Int, bottom: Int)? {
