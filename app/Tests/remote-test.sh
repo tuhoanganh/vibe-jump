@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Tests for remote-setup.sh (v8: hooks and statusLine steps) and the --tunnel Remote Machine-side script. Temp dirs only:
+# Tests for remote-setup.sh (v8: hooks and statusLine steps) and the --tunnel script that runs on the Remote Machine. Temp dirs only:
 # every run uses a fresh HOME, nothing touches the real home or any host.
 setopt noequals
 ROOT="${0:A:h:h:h}"
@@ -336,7 +336,7 @@ OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP
 assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=37 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
-# 10. tunnel Remote Machine-side command
+# 10. tunnel command run on the Remote Machine
 mkdir -p $T/tunhome/.config/vibe-jump
 print -r -- user@192.0.2.10 > $T/tunhome/.config/vibe-jump/hosts
 line="$(VIBE_JUMP_DRYRUN=1 VIBE_JUMP_LOG=$T/vj.log HOME=$T/tunhome "$ENGINE" --tunnel user@192.0.2.10 5001)"

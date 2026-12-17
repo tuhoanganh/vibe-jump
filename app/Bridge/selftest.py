@@ -1065,6 +1065,34 @@ def _check_api_timeout() -> None:
     _eq(_calls_logged(refused), [("getUpdates", "unreachable", "fresh")])
 
 
+def _check_poll_dead_link() -> None:
+    import queue
+    import threading
+
+    class DeadThenUpdate:
+        def __init__(self) -> None:
+            self.calls = []
+            self.replies = [(model.NetworkDown(), None),
+                            (model.Ok(), [{"update_id": 9, "message": {"message_id": 9, "chat": {"id": CHAT},
+                                                                       "from": {"id": 263847120}, "text": "hi"}}])]
+
+        def call(self, method: str, params: dict, timeout: float) -> tuple:
+            self.calls.append((method, params, timeout))
+            if self.replies:
+                return self.replies.pop(0)
+            threading.Event().wait()
+
+    api = DeadThenUpdate()
+    cfg = Config(api_base="http://127.0.0.1:1", chat_id=CHAT, allow=ALLOW, host_label="h", icon_color=ICON)
+    inbox = queue.Queue()
+    poller = telegram.Poller(api, cfg, 8, queue.Queue(), inbox)
+    threading.Thread(target=poller.run, daemon=True).start()
+    _eq((inbox.get(timeout=5).update_id, len(api.calls)), (9, 2))
+    _, params, read_timeout = api.calls[0]
+    # A long poll open across a link drop answers only at the read timeout, so that timeout bounds the delay.
+    _eq((params["offset"], params["timeout"] + 3 <= read_timeout <= 15), (9, True))
+
+
 def _check_core_create(tmp: Path) -> None:
     core = core_module.Core.start(store.Saved(), home="/home/jun")
     effects = core.handle([_batch([_hook("SessionStart", SID, pane="%1")])], 1000.0)
@@ -4828,6 +4856,8 @@ def main(argv: list[str]) -> int:
             ("one thread reuses one connection and redials an idle one", _check_api_keepalive),
             ("a connection the server closed is redialed once, with no repeat", _check_api_redial),
             ("a stalled call ends at its timeout and logs no token", _check_api_timeout),
+            ("a long poll on a dead link gives up within 15 s and the next poll gets the update",
+             _check_poll_dead_link),
             ("a topic's posts keep queue order across priorities", _check_outbox_topic_order),
             ("an ask passes its topic's progress but not its echo; opening and status keep topic order",
              _check_outbox_ask_order),

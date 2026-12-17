@@ -189,7 +189,7 @@ assert "B exits 1 when a Remote Machine failed" [ $RC -eq 1 ]
 assert "B reports the unreachable Remote Machine" row "Remote Machine dev@192.0.2.11" "failed(unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out)"
 assert "B keeps the engine and the host list to retry" [ -x $H2/.local/bin/vibe-jump -a -e $H2/.config/vibe-jump/hosts ]
 assert "B removes what the retry does not need" gone $H2/.local/share/vibe-jump $H2/Library/Caches/vibe-jump
-assert "B prints the per-Remote Machine command" has "$OUT" "ssh dev@192.0.2.11 'sh -s -- --uninstall' < $ROOT/remote-setup.sh"
+assert "B prints the command to run on each unreachable Remote Machine" has "$OUT" "ssh dev@192.0.2.11 'sh -s -- --uninstall' < $ROOT/remote-setup.sh"
 assert "B keeps an iterm2.json that is not ours" eval 'row "Vibe Island integration" "kept(not ours)" && [ "$(sha $H2/.vibe-island/integrations/iterm2.json)" = "$iterm_sum" ]'
 assert "B no app means no hooks to remove" eval 'row "Claude Code hooks" absent && row "VibeJump.app" absent'
 assert "B without the app, the Keychain item still goes" eval 'row "OmniRoute API key" "removed(1)"'

@@ -128,5 +128,5 @@ if [ -r "$LOG" ]; then tail -n +"$((before + 1))" "$LOG" | grep -E 'sync' || ech
 else echo "  check $LOG"; fi
 
 echo
-echo "Done. Remote hosts come from VibeJump's Remote Machines settings; no per-Remote Machine install is needed."
+echo "Done. Remote hosts come from VibeJump's Remote Machines settings; no install is needed on each Remote Machine."
 echo "Restart Vibe Island so it loads ~/.vibe-island/integrations/iterm2.json"
