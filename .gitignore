@@ -6,4 +6,5 @@ dev/in-progress/
 dev/backlog/
 dev/completed/
 .audit/
-.claude/
+.claude/*
+!.claude/skills/
