@@ -17,18 +17,27 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 REAL_HOME="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
 REAL_APP_BIN="$REAL_HOME/Applications/VibeJump.app/Contents/MacOS/VibeJump"
 SERVICE="VibeJump OmniRoute API key (test)"
-DOMAIN=local.vibejump.test
+DOMAIN=local.vibejump.test.uninstall
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/vj-uninstall-test.XXXXXX")" || exit 1
 typeset -i fails=0 passes=0
 typeset -a started homes
 cleanup() {
-  local p h
+  local p h i quiet=0 plist="$HOME/Library/Preferences/$DOMAIN.plist"
   for p in $started; do kill $p 2>/dev/null; done
   for h in $homes; do [[ -e $h/Applications/VibeJump.app ]] && "$LSREGISTER" -u $h/Applications/VibeJump.app 2>/dev/null; done
   while security delete-generic-password -s "$SERVICE" >/dev/null 2>&1; do :; done
   defaults delete $DOMAIN >/dev/null 2>&1
-  [[ -s $T/domain.plist ]] && defaults import $DOMAIN $T/domain.plist
+  for (( i=0; i<100 && quiet < 5; i++ )); do
+    if [[ -e $plist ]]; then
+      quiet=0
+      [[ $(stat -f %z $plist 2>/dev/null || print 0) -gt 42 ]] && { sleep 0.1; continue; }
+      rm -f $plist
+    else
+      quiet=$(( quiet + 1 ))
+    fi
+    sleep 0.05
+  done
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -92,13 +101,13 @@ chmod 755 $T/bin/ssh
 # uninstall.sh never builds into the repo's app/build, which holds $BUILT.
 run_uninstall() {
   OUT="$(env -u VIBE_JUMP_LOG -u VIBE_JUMP_ENGINE -u VIBE_JUMP_CACHE HOME=$1 PATH="$T/bin:$PATH" SSH_LOG=$T/ssh.log \
-    VIBE_JUMP_SUPPORT_DIR="$1/Library/Application Support/VibeJump" STUB_LOG=$T/stub.log STUB_FAIL=$T/stub-fail \
+    VIBE_JUMP_SUPPORT_DIR="$1/Library/Application Support/VibeJump" VIBE_JUMP_TEST_SUITE=$DOMAIN \
+    STUB_LOG=$T/stub.log STUB_FAIL=$T/stub-fail \
     VIBE_JUMP_FRESH_APP=$T/no-fresh-app "${@:2}" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
   print -r -- "$OUT" > $T/out-$(( ++runs )).txt
 }
 typeset -i runs=0
 
-defaults export $DOMAIN $T/domain.plist >/dev/null 2>&1
 defaults delete $DOMAIN >/dev/null 2>&1
 real_before="$(pgrep -f "$REAL_APP_BIN")"
 

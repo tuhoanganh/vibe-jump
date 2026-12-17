@@ -10,7 +10,8 @@ STUB="$ROOT/app/Tests/fake-botapi.py"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/vj-telegram-test.XXXXXX")" || exit 1
 typeset -i fails=0 passes=0
-DOMAIN=local.vibejump.test
+DOMAIN=local.vibejump.test.telegram
+export VIBE_JUMP_TEST_SUITE="$DOMAIN"
 SUPPORT="$T/support"
 LOG="$T/app.log"
 STUBLOG="$T/stub.log"
@@ -29,11 +30,21 @@ typeset -i PORT=0
 typeset -i CTL_OPEN=0
 
 cleanup() {
+  local p="$HOME/Library/Preferences/$DOMAIN.plist" i quiet=0
   (( SERVE_PID > 0 )) && kill $SERVE_PID 2>/dev/null
   (( CTL_OPEN > 0 )) && exec 8>&- 2>/dev/null
   (( STUB_PID > 0 )) && kill $STUB_PID 2>/dev/null
   defaults delete $DOMAIN >/dev/null 2>&1
-  [[ -s $T/domain.plist ]] && defaults import $DOMAIN $T/domain.plist >/dev/null 2>&1
+  for (( i=0; i<100 && quiet < 5; i++ )); do
+    if [[ -e $p ]]; then
+      quiet=0
+      [[ $(stat -f %z $p 2>/dev/null || print 0) -gt 42 ]] && { sleep 0.1; continue; }
+      rm -f $p
+    else
+      quiet=$(( quiet + 1 ))
+    fi
+    sleep 0.05
+  done
   [[ -n ${VJ_KEEP:-} ]] && { print "kept $T"; return; }
   rm -rf "$T"
 }
@@ -64,7 +75,7 @@ wait_count() {
   return 1
 }
 
-defaults export $DOMAIN "$T/domain.plist" >/dev/null 2>&1 || true
+defaults delete $DOMAIN >/dev/null 2>&1
 mkdir -p "$SUPPORT"
 defaults write $DOMAIN telegram.enabled -bool YES
 defaults write $DOMAIN telegram.chatId -string "-1005617049053"

@@ -18,7 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverClose: HoverClose?
     private var hoverTimer: Timer?
     private let defaults = AppDelegate.userDefaults
-    static let testDefaultsSuite = "local.vibejump.test"
+    static let testDefaultsSuite = ProcessInfo.processInfo.environment["VIBE_JUMP_TEST_SUITE"]
+        .flatMap { $0.isEmpty ? nil : $0 } ?? "local.vibejump.test"
     static var userDefaults: UserDefaults {
         supportDirOverride == nil ? .standard : UserDefaults(suiteName: testDefaultsSuite) ?? .standard
     }

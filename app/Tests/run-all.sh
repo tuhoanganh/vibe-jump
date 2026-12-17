@@ -1,8 +1,9 @@
 #!/bin/zsh
 # VibeJump parallel test runner. usage: zsh app/Tests/run-all.sh [ROOT]
 # ROOT defaults to the repo that holds this script; every suite path resolves inside it.
-# The whole run is one `lockf /tmp/vj-suites.lock`, so two agents never test at once.
-# Suites run together except telegram-test, which runs alone afterwards (see its start).
+# The whole run holds /tmp/vj-suites.lock, the global guard shared with older runners in other worktrees.
+# What is still shared across worktrees: the test Keychain service "VibeJump OmniRoute API key (test)" and
+# the per-suite test UserDefaults domains local.vibejump.test.* in ~/Library/Preferences.
 setopt noequals
 
 SELF="${0:A}"
@@ -43,7 +44,7 @@ FAKE_ENGINE="$ROOT/app/Tests/fake-engine.sh"
 # fake-engine.sh appends every invocation to FAKE_ENGINE_LOG, defaulting to a shared /tmp path.
 export FAKE_ENGINE_LOG="$OUT/fake-engine.log"
 
-typeset -A RC SEC P F
+typeset -A RC SEC P F PID
 typeset -a PIDS SKIPPED NAMES
 typeset -i ANY_FAIL=0
 
@@ -64,32 +65,27 @@ start() {  # <name> <check-path> <command...>
   fi
   NAMES+=("$name")
   run_one "$name" "$@" &
-  PIDS+=($!)
+  local pid=$!
+  PID[$name]=$pid
+  PIDS+=($pid)
 }
 
 if [[ -x $BUILT && -f $FAKE_ENGINE ]]; then
-  start swift "$BUILT" env VIBE_JUMP_ENGINE="$FAKE_ENGINE" "$BUILT" --selftest
+  start swift "$BUILT" env VIBE_JUMP_ENGINE="$FAKE_ENGINE" VIBE_JUMP_TEST_SUITE=local.vibejump.test.swift "$BUILT" --selftest
 else
   SKIPPED+=("swift (missing $BUILT or $FAKE_ENGINE)")
 fi
-start pyz       "$ROOT/app/Bridge/__main__.py"       /usr/bin/python3 -I "$ROOT/app/Bridge" selftest "$ROOT/app/Tests/bridge-golden"
 start engine    "$ROOT/app/Tests/engine-test.sh"     /bin/zsh "$ROOT/app/Tests/engine-test.sh"
 start remote    "$ROOT/app/Tests/remote-test.sh"     /bin/zsh "$ROOT/app/Tests/remote-test.sh"
 start uninstall "$ROOT/app/Tests/uninstall-test.sh"  /bin/zsh "$ROOT/app/Tests/uninstall-test.sh"
 start install   "$ROOT/app/Tests/install-test.sh"    /bin/bash "$ROOT/app/Tests/install-test.sh"
+start telegram  "$ROOT/app/Tests/telegram-test.sh"   /bin/zsh "$ROOT/app/Tests/telegram-test.sh"
+
+# pyz replays the goldens swift rewrites, so it starts only after swift exits.
+[[ -n ${PID[swift]:-} ]] && wait ${PID[swift]} 2>/dev/null
+start pyz       "$ROOT/app/Bridge/__main__.py"       /usr/bin/python3 -I "$ROOT/app/Bridge" selftest "$ROOT/app/Tests/bridge-golden"
 
 for p in $PIDS; do wait $p 2>/dev/null; done
-
-# Serial phase. telegram-test.sh runs headless VibeJump instances (--telegram-poll-once,
-# --telegram-serve) that create an NSApplication; beside the swift --selftest they flipped its
-# GUI focus checks (an inactive NSApp, a non-key panel). It also shares the
-# local.vibejump.test defaults domain with uninstall-test, which has already finished here.
-if [[ -e "$ROOT/app/Tests/telegram-test.sh" ]]; then
-  NAMES+=(telegram)
-  run_one telegram /bin/zsh "$ROOT/app/Tests/telegram-test.sh"
-else
-  SKIPPED+=("telegram (missing $ROOT/app/Tests/telegram-test.sh)")
-fi
 
 counts() {  # <log> -> "<pass>/<fail>" from the suite's own summary line, else PASS/FAIL line counts
   local log=$1 line p f
