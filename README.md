@@ -15,7 +15,7 @@ Vibe Island calls `vibejump://focus?...`; the `VibeJump.app` applet hands the UR
 It builds and registers the applet, installs `vibe-jump` and `remote-setup.sh`, copies the Vibe Island
 integration (`iterm2.json`), then runs `vibe-jump --sync --force` to set up every Remote Machine. Restart Vibe Island afterwards.
 
-## How hosts are found (no per-Remote Machine step)
+## How hosts are found (no step on each Remote Machine)
 
 In order, deduplicated by `user@host`:
 
