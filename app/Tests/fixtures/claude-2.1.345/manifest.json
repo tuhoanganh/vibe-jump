@@ -1,5 +1,5 @@
 {
-  "measured": "Claude Code 2.1.345, tmux 3.4, juniper VM, 2026-12-11, `capture-pane -p` (and -e for the .ansi.txt copies) after each key, hooks disabled. 240x60 except f* at 100x60.",
+  "measured": "Claude Code 2.1.345, tmux 3.4, juniper Remote Machine, 2026-12-11, `capture-pane -p` (and -e for the .ansi.txt copies) after each key, hooks disabled. 240x60 except f* at 100x60.",
   "sets": {
     "city": [{"question": "Which city for the trip?", "header": "City", "multiSelect": false, "options": ["Hanoi", "Hue", "Saigon"]}],
     "snacks": [{"question": "Which snacks to pack?", "header": "Snacks", "multiSelect": true, "options": ["Banh mi", "Pho", "Che", "Xoi"]}],

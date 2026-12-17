@@ -52,10 +52,10 @@ check() {   # <label> <command...>
 }
 
 # --uninstall-remote against fake ssh and defaults on PATH: "ssh" runs the remote command locally with
-# HOME=$T/vm/<host>, or fails like an unreachable host for down@...
+# HOME=$T/remote/<host>, or fails like an unreachable host for down@...
 T="$(mktemp -d "${TMPDIR:-/tmp}/vj-engine-test.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
-mkdir -p $T/bin $T/home/.config/vibe-jump $T/home/Library/Caches/vibe-jump $T/vm/user@192.0.2.10
+mkdir -p $T/bin $T/home/.config/vibe-jump $T/home/Library/Caches/vibe-jump $T/remote/user@192.0.2.10
 PYREAL="$(python3 -c 'import sys; print(sys.executable)')" && ln -s "$PYREAL" $T/bin/python3
 print '#!/bin/sh
 exit 1' > $T/bin/defaults
@@ -74,7 +74,7 @@ Host key verification failed." >&2; exit 255 ;;
   flaky@*) n=$(cat "$VJ_T/flaky.count" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$VJ_T/flaky.count"
            [ "$n" -le 1 ] && { echo "ssh: connection reset by peer" >&2; exit 255; } ;;
 esac
-HOME="$VJ_T/vm/$host" exec sh -c "$cmd"
+HOME="$VJ_T/remote/$host" exec sh -c "$cmd"
 FAKE_SSH
 chmod +x $T/bin/defaults $T/bin/ssh
 cat > $T/bin/systemctl <<'FAKE_SYSTEMCTL'
@@ -100,18 +100,18 @@ FAKE_CRONTAB
 chmod +x $T/bin/systemctl $T/bin/loginctl $T/bin/crontab
 print -l user@192.0.2.10 down@192.0.2.11 > $T/home/.config/vibe-jump/hosts
 print 'ok 8 1' > $T/home/Library/Caches/vibe-jump/sync-user@192.0.2.10
-VM=$T/vm/user@192.0.2.10
-print -rn -- 'export EDITOR=vi' > $VM/.bashrc
-cp $VM/.bashrc $T/bashrc.orig
-PATH="$T/bin:$PATH" HOME=$VM sh -s < "${ENGINE:h}/remote-setup.sh" >/dev/null
+REMOTE=$T/remote/user@192.0.2.10
+print -rn -- 'export EDITOR=vi' > $REMOTE/.bashrc
+cp $REMOTE/.bashrc $T/bashrc.orig
+PATH="$T/bin:$PATH" HOME=$REMOTE sh -s < "${ENGINE:h}/remote-setup.sh" >/dev/null
 unsync() { OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --uninstall-remote "$@" 2>&1)"; RC=$?; }
 
 unsync
 check "uninstall-remote cleans a reachable host" [ "${${(f)OUT}[1]}" = "user@192.0.2.10 ok hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed" ]
 check "uninstall-remote reports an unreachable host and goes on" [ "${${(f)OUT}[2]}" = "down@192.0.2.11 failed unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out" ]
 check "uninstall-remote exits 1 when a host failed" [ $RC -eq 1 ]
-check "uninstall-remote restores the VM .bashrc bytes" cmp -s $T/bashrc.orig $VM/.bashrc
-check "uninstall-remote removes the VM config dir" [ ! -e $VM/.config/vibe-jump ]
+check "uninstall-remote restores the Remote Machine .bashrc bytes" cmp -s $T/bashrc.orig $REMOTE/.bashrc
+check "uninstall-remote removes the Remote Machine config dir" [ ! -e $REMOTE/.config/vibe-jump ]
 check "uninstall-remote sends --uninstall in batch mode" grep -q -- "-o BatchMode=yes .*user@192.0.2.10 sh -s -- --uninstall" $T/ssh.log
 check "uninstall-remote starts no shared connection" grep -q -- "-o ControlMaster=no .*user@192.0.2.10 sh -s -- --uninstall" $T/ssh.log
 check "uninstall-remote logs one line per host" [ "$(grep -c -E 'unsync (user@192.0.2.10 ok|down@192.0.2.11 failed)' $T/vj.log)" = 2 ]
@@ -130,12 +130,12 @@ BT="123456789:$(printf 'b%.0s' {1..32})"
 BOUT="$(print -r -- "TG_TOKEN=$BT
 TG_CHAT_ID=-1001234567890
 TG_ALLOW=263847120" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-setup user@192.0.2.10 2>&1)"; BRC=$?
-BE=$VM/.config/vibe-jump/bridge/bridge.env
+BE=$REMOTE/.config/vibe-jump/bridge/bridge.env
 check "bridge-setup exits 0" [ $BRC -eq 0 ]
 check "bridge-setup prints VJ_SETUP_OK with bridge=systemd" eval '[[ "$BOUT" == *VJ_SETUP_OK* && "$BOUT" == *bridge=systemd* ]]'
 check "bridge.env is 0600" [ "$(stat -f %Lp "$BE" 2>/dev/null || stat -c %a "$BE")" = 600 ]
 check "bridge.env holds the token, chat, and allow" eval 'grep -qF "VJ_BRIDGE_TOKEN=$BT" "$BE" && grep -qF "VJ_BRIDGE_CHAT_ID=-1001234567890" "$BE" && grep -qF "VJ_BRIDGE_ALLOW=263847120" "$BE"'
-check "bridge-setup defaults the icon to the VM bot colour" grep -qF 'VJ_BRIDGE_ICON_COLOR=9367192' "$BE"
+check "bridge-setup defaults the icon to the Remote Machine bot colour" grep -qF 'VJ_BRIDGE_ICON_COLOR=9367192' "$BE"
 BT_B64="$(print -rn -- "$BT" | base64 | tr -d '\r\n')"
 check "token and its base64 stay out of vj.log and ssh.log" [ -z "$(grep -F -e "$BT" -e "$BT_B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
 : > $T/ssh.log
@@ -157,7 +157,7 @@ done
 
 # --bridge-notify: {sessionId, rename|archive|unarchive} on stdin, a result word on stdout
 NT_SID=41503308-0000-4000-8000-000000000001
-SP=$VM/.config/vibe-jump/bridge/spool.jsonl
+SP=$REMOTE/.config/vibe-jump/bridge/spool.jsonl
 notify() { OUT="$(print -rn -- "$2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_CACHE=$T/home/Library/Caches/vibe-jump "$ENGINE" --bridge-notify "$1" 2>&1)"; RC=$?; }
 ncount() { "$PYREAL" -I -c 'import json,sys
 print(sum(1 for l in open(sys.argv[1]) if l.strip() and json.loads(l)["kind"] == "notify"))' "$1" 2>/dev/null || print 0; }
@@ -187,10 +187,10 @@ check "bridge-notify rejects an unknown host" [ "$OUT" = "VJ_NOTIFY_FAIL bad-hos
 check "bridge-notify unknown host makes no ssh call" [ ! -s $T/ssh.log ]
 
 print -l flaky@192.0.2.12 nobridge@192.0.2.13 >> $T/home/.config/vibe-jump/hosts
-mkdir -p "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge" "$T/vm/nobridge@192.0.2.13"
-cp $VM/.config/vibe-jump/bridge/vj-bridge-ctl "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/"
-chmod 700 "$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/vj-bridge-ctl"
-FLSP="$T/vm/flaky@192.0.2.12/.config/vibe-jump/bridge/spool.jsonl"
+mkdir -p "$T/remote/flaky@192.0.2.12/.config/vibe-jump/bridge" "$T/remote/nobridge@192.0.2.13"
+cp $REMOTE/.config/vibe-jump/bridge/vj-bridge-ctl "$T/remote/flaky@192.0.2.12/.config/vibe-jump/bridge/"
+chmod 700 "$T/remote/flaky@192.0.2.12/.config/vibe-jump/bridge/vj-bridge-ctl"
+FLSP="$T/remote/flaky@192.0.2.12/.config/vibe-jump/bridge/spool.jsonl"
 : > $T/ssh.log; rm -f $T/flaky.count
 notify flaky@192.0.2.12 "{\"sessionId\":\"$NT_SID\",\"rename\":\"retry\"}"
 check "bridge-notify retries once and succeeds" [ "$OUT" = VJ_NOTIFY_OK -a $RC -eq 0 ]
@@ -206,7 +206,7 @@ notify down@192.0.2.11 "{\"sessionId\":\"$NT_SID\",\"rename\":\"x\"}"
 check "bridge-notify reports an unreachable host" [ "$OUT" = "VJ_NOTIFY_FAIL unreachable" -a $RC -eq 1 ]
 check "bridge-notify unreachable made two attempts" [ "$(grep -c . $T/ssh.log)" = 2 ]
 
-# --bridge-uninstall: one VM's bridge goes, the panel hooks stay, no retry
+# --bridge-uninstall: one Remote Machine's bridge goes, the panel hooks stay, no retry
 hookcount() {   # <settings.json> <marker>: hook commands carrying the marker
   "$PYREAL" -I -c 'import json,sys
 ev = json.load(open(sys.argv[1])).get("hooks", {})
@@ -216,10 +216,10 @@ unbridge() { OUT="$(VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj
 : > $T/ssh.log; : > $T/systemctl.log; : > $T/loginctl.log
 unbridge user@192.0.2.10
 check "bridge-uninstall prints VJ_BRIDGE_UNINSTALL_OK" eval '[[ "$OUT" == VJ_BRIDGE_UNINSTALL_OK* && $RC -eq 0 ]]'
-check "bridge-uninstall removes the VM bridge dir" [ ! -e $VM/.config/vibe-jump/bridge ]
-check "bridge-uninstall removes the 15 bridge hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/bridge/')" = 0 ]
-check "bridge-uninstall keeps the 15 panel hook groups" [ "$(hookcount $VM/.claude/settings.json 'vibe-jump/hook.curlrc')" = 15 ]
-check "bridge-uninstall removes the unit file" [ ! -e $VM/.config/systemd/user/vj-bridge.service ]
+check "bridge-uninstall removes the Remote Machine bridge dir" [ ! -e $REMOTE/.config/vibe-jump/bridge ]
+check "bridge-uninstall removes the 15 bridge hook groups" [ "$(hookcount $REMOTE/.claude/settings.json 'vibe-jump/bridge/')" = 0 ]
+check "bridge-uninstall keeps the 15 panel hook groups" [ "$(hookcount $REMOTE/.claude/settings.json 'vibe-jump/hook.curlrc')" = 15 ]
+check "bridge-uninstall removes the unit file" [ ! -e $REMOTE/.config/systemd/user/vj-bridge.service ]
 check "bridge-uninstall logs disable --now" grep -qF -- 'disable --now vj-bridge.service' $T/systemctl.log
 check "bridge-uninstall logs disable-linger" grep -qF 'disable-linger' $T/loginctl.log
 check "bridge-uninstall sends --uninstall-bridge in batch mode" grep -q -- "-o BatchMode=yes .*user@192.0.2.10 sh -s -- --uninstall-bridge" $T/ssh.log
@@ -251,8 +251,8 @@ cat > "$RH/.config/vibe-jump/remotes.json" <<'JSON'
  {"user":"off","host":"192.0.2.9","sshOptions":"","connect":false}
 ]}
 JSON
-mkdir -p "$T/vm/user@192.0.2.10/.config/vibe-jump"
-print 11 > "$T/vm/user@192.0.2.10/.config/vibe-jump/version"
+mkdir -p "$T/remote/user@192.0.2.10/.config/vibe-jump"
+print 11 > "$T/remote/user@192.0.2.10/.config/vibe-jump/version"
 hosts_out="$(HOME=$RH VIBE_JUMP_LOG=$T/vj.log VIBE_JUMP_SETUP=$T/setup11.sh "$ENGINE" --hosts)"
 check "--hosts resolves a remotes host with its ssh options" eval '[[ "$hosts_out" == *"user@192.0.2.10  opts: -p 2222 -i $RH/.ssh/id_ed25519  [remotes]"* ]]'
 check "--hosts marks a disconnected remotes host" eval '[[ "$hosts_out" == *"off@192.0.2.9  opts: (none)  [remotes]  connect=no"* ]]'
@@ -351,7 +351,7 @@ $RULE
 ❯
 $RULE"
 
-LK=$VM/.config/vibe-jump/locks/pane-3.lock
+LK=$REMOTE/.config/vibe-jump/locks/pane-3.lock
 answer() {   # <screen> <choice> <request text> [screen after the key]: an answer with no recent key to the pane
   [ -e $LK ] && : > $LK
   answer_now "$@"
@@ -361,11 +361,11 @@ answer_now() {
   OUT="$(print -r -- "$3" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$T/home VIBE_JUMP_LOG=$T/vj.log "$ENGINE" --answer user@192.0.2.10 %3 "$2" 2>&1)"; RC=$?
   KEYS="$(<$T/keys.log)"
 }
-direct() {   # <screen> <request text> <answer.py args...>: answer.py run on the VM as the bridge runs it
+direct() {   # <screen> <request text> <answer.py args...>: answer.py run on the Remote Machine as the bridge runs it
   local req="$2"
   print -r -- "$1" > $T/pane; print -r -- "$IDLE" > $T/after; : > $T/keys.log; [ -e $LK ] && : > $LK
   shift 2
-  OUT="$(print -r -- "$req" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$VM "$PYREAL" -I $VM/.config/vibe-jump/answer.py %3 "$@" 2>&1)"; RC=$?
+  OUT="$(print -r -- "$req" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$REMOTE "$PYREAL" -I $REMOTE/.config/vibe-jump/answer.py %3 "$@" 2>&1)"; RC=$?
   KEYS="$(<$T/keys.log)"
 }
 sent() { [ "$OUT" = "{\"ok\": true, \"option\": $1, \"cleared\": true}" -a "$KEYS" = "-t %3 $1" -a $RC -eq 0 ]; }
@@ -422,25 +422,25 @@ direct "${BASH_DIALOG/Print the number 4201 with Python/Print it again}" "$CMD" 
 check "answer.py sends nothing to a newer dialog for the same command" refused false "Claude's prompt changed, so nothing was sent."
 direct "$BASH_DIALOG" "$CMD" yes --by telegram --screen $SCR; check "answer.py answers the dialog its screen id names" sent 1
 direct "$BASH_DIALOG" "$CMD" yes --screen ZZ; check "answer.py rejects a malformed screen id" eval '[[ "$OUT" == "{\"ok\": false, \"error\": \"usage: "* && -z "$KEYS" ]]'
-direct "$BASH_DIALOG" "$CMD" yes --by vibejump; check "answer.py accepts the Mac's --by vibejump" sent 1
+direct "$BASH_DIALOG" "$CMD" yes --by vibejump; check "answer.py accepts the Local Machine's --by vibejump" sent 1
 direct "$BASH_DIALOG" "$CMD" yes --by mac; check "answer.py still accepts a legacy --by mac" sent 1
 check "answer keeps the request text out of the log and the ssh command line" [ -z "$(grep -F 'print(4201)' $T/vj.log $T/ssh.log)" ]
 B64="$(print -rn -- "$CMD" | base64 | tr -d '\r\n')"
 check "answer keeps the request text and its base64 out of the argument vector" [ -z "$(grep -F -e 'print(4201)' -e "$B64" $T/vj.log $T/ssh.log 2>/dev/null)" ]
-check "answer runs the answer.py remote-setup installed, for the Mac" grep -qF 'vibe-jump/answer.py' $T/ssh.log
-check "answer.py is installed 0600" [ "$(stat -f %Lp $VM/.config/vibe-jump/answer.py 2>/dev/null || stat -c %a $VM/.config/vibe-jump/answer.py)" = 600 ]
-check "answer.py takes the pane's lock under locks/" [ -e $VM/.config/vibe-jump/locks/pane-3.lock ]
+check "answer runs the answer.py remote-setup installed, for the Local Machine" grep -qF 'vibe-jump/answer.py' $T/ssh.log
+check "answer.py is installed 0600" [ "$(stat -f %Lp $REMOTE/.config/vibe-jump/answer.py 2>/dev/null || stat -c %a $REMOTE/.config/vibe-jump/answer.py)" = 600 ]
+check "answer.py takes the pane's lock under locks/" [ -e $REMOTE/.config/vibe-jump/locks/pane-3.lock ]
 
-mkdir -p $VM/.config/vibe-jump/bridge
-cp "${ENGINE:h}/app/Bridge/vj-bridge-ctl" $VM/.config/vibe-jump/bridge/vj-bridge-ctl
-chmod 700 $VM/.config/vibe-jump/bridge/vj-bridge-ctl
-ASP=$VM/.config/vibe-jump/bridge/spool.jsonl
+mkdir -p $REMOTE/.config/vibe-jump/bridge
+cp "${ENGINE:h}/app/Bridge/vj-bridge-ctl" $REMOTE/.config/vibe-jump/bridge/vj-bridge-ctl
+chmod 700 $REMOTE/.config/vibe-jump/bridge/vj-bridge-ctl
+ASP=$REMOTE/.config/vibe-jump/bridge/spool.jsonl
 abody() { "$PYREAL" -I -c 'import json,sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 print(len(rows), json.dumps(rows[-1]["body"], separators=(",", ":"), sort_keys=True) if rows else "")' "$ASP" 2>/dev/null || print 0; }
 FP="$("$PYREAL" -I -c 'import hashlib,re,sys; print(hashlib.sha256(re.sub(r"\s+", "", sys.argv[1])[:160].encode()).hexdigest()[:16])' "$CMD")"
 answer "$BASH_DIALOG" always "$CMD"; check "answer with a bridge still prints the pinned line" sent 2
-check "a cleared Mac answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"vibejump\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
+check "a cleared Local Machine answer appends one answer notice for the bridge" [ "$(abody)" = "1 {\"by\":\"vibejump\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
 answer "$BASH_DIALOG" yes 'python3 -c "print(9)"'
 check "a refused answer sends no notice" [ "$(abody)" = "1 {\"by\":\"vibejump\",\"choice\":\"always\",\"pane\":\"%3\",\"request\":\"$FP\"}" ]
 answer "$BASH_DIALOG" yes "$CMD" "$BASH_DIALOG"
@@ -473,7 +473,7 @@ print(hashlib.sha256(re.sub(r"\s+", "", key)[:160].encode()).hexdigest()[:16])')
 : > $T/ssh.log
 qanswer "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}'
 check "answer-question keys the option under the cursor and reports the dialog cleared" [ "$OUT" = '{"ok": true, "cleared": true}' -a "$KEYS" = "-t %3 Enter" -a $RC -eq 0 ]
-check "a cleared Mac question answer appends one question notice for the bridge" [ "$(abody)" = "2 {\"by\":\"vibejump\",\"choice\":\"question\",\"pane\":\"%3\",\"request\":\"$QFP\"}" ]
+check "a cleared Local Machine question answer appends one question notice for the bridge" [ "$(abody)" = "2 {\"by\":\"vibejump\",\"choice\":\"question\",\"pane\":\"%3\",\"request\":\"$QFP\"}" ]
 check "answer-question runs answer.py's key script with --by vibejump" grep -qF "'%3' question --by vibejump" $T/ssh.log
 qanswer "$IDLE" "$QS"',"answers":[{"options":[0]}]}'
 check "answer-question refuses when no question is on screen" qrefused false "Claude shows no question in that pane."
@@ -522,7 +522,7 @@ TAB2_TICKED="$RULE
   ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"
 QS2='{"questions":[{"question":"Which city?","header":"City","options":["Hanoi","Hue"],"multiSelect":false},{"question":"Which food?","header":"Food","options":["Pho","Bun"],"multiSelect":true}],"answers":[{"options":[0]},{"options":[0]}]}'
 print -r -- "$TAB1" > $T/pane; print -r -- "$TAB2_TICKED" > $T/after; : > $T/keys.log; : > $LK
-OUT="$(print -r -- "$QS2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$VM "$PYREAL" -I $VM/.config/vibe-jump/answer.py %3 question 2>&1)"
+OUT="$(print -r -- "$QS2" | VJ_T=$T PATH="$T/bin:$PATH" HOME=$REMOTE "$PYREAL" -I $REMOTE/.config/vibe-jump/answer.py %3 question 2>&1)"
 check "a later question someone already ticked in the terminal stops the script after the first question's key" \
   [ "$OUT" = '{"ok": false, "dialog": false, "error": "Claude'"'"'s question didn'"'"'t take the whole answer. Finish it in the terminal."}' -a "$(<$T/keys.log)" = "-t %3 Enter" ]
 direct "$Q_DIALOG" "$QS}" question --check
@@ -552,12 +552,12 @@ direct "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}' question --by telegram -
 check "answer.py sends nothing to a question dialog its screen id doesn't name" qrefused false "Claude's question changed, so nothing was sent."
 direct "$Q_DIALOG" "$QS"',"answers":[{"options":[0]}]}' question --by telegram --screen $QSCR
 check "answer.py answers the question dialog its screen id names" [ "$OUT" = '{"ok": true, "cleared": true}' -a "$KEYS" = "-t %3 Enter" ]
-rm -rf $VM/.config/vibe-jump/bridge
+rm -rf $REMOTE/.config/vibe-jump/bridge
 
-mv $VM/.config/vibe-jump/answer.py $T/answer.py.kept
+mv $REMOTE/.config/vibe-jump/answer.py $T/answer.py.kept
 answer "$BASH_DIALOG" yes "$CMD"
 check "answer on a host without answer.py asks to reconnect and sends no key" [ "$OUT" = '{"ok":false,"error":"VibeJump on that host is out of date. Reconnect it, then answer again."}' -a -z "$KEYS" -a $RC -eq 1 ]
-mv $T/answer.py.kept $VM/.config/vibe-jump/answer.py
+mv $T/answer.py.kept $REMOTE/.config/vibe-jump/answer.py
 
 # --test-host and --setup: one fake ssh per verb, the result lines the app parses.
 SETUP_V="$(grep -m1 '^VJ_VERSION=' "${ENGINE:h}/remote-setup.sh" | cut -d= -f2)"

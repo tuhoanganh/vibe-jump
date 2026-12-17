@@ -1,5 +1,5 @@
 {
-  "measured": "iTerm2 3.7.9 and Claude Code 2.1.346 on the Mac, 2026-12-15, in a new iTerm2 window made for the probe and closed after it, running claude --permission-mode default --settings {\"disableAllHooks\":true} in a mktemp dir. Each <name>.bin is the whole ServerOriginatedMessage iTerm2's API sent for one GetBufferRequest{session, screen_contents_only, include_styles}, read by ITermAPISocket. The owner's settings have editorMode vim, so the footer shows `-- INSERT --`.",
+  "measured": "iTerm2 3.7.9 and Claude Code 2.1.346 on the Local Machine, 2026-12-15, in a new iTerm2 window made for the probe and closed after it, running claude --permission-mode default --settings {\"disableAllHooks\":true} in a mktemp dir. Each <name>.bin is the whole ServerOriginatedMessage iTerm2's API sent for one GetBufferRequest{session, screen_contents_only, include_styles}, read by ITermAPISocket. The owner's settings have editorMode vim, so the footer shows `-- INSERT --`.",
   "notes": {
     "suggestion": "After a focus-in (ESC[I) and a turn, Claude drew its next-prompt suggestion in the box: faint cells, cursor at x=2 on the marker row.",
     "tab-accepted": "Tab on the suggestion: the same text, no longer faint, cursor at its end.",

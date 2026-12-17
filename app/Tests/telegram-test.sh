@@ -442,7 +442,7 @@ for line in open(sys.argv[1]):
         print(entry.get("thread","")); break' "$STUBLOG")"
 [[ -n "$THREAD" ]] && pass "the created topic has a thread id" || fail "the created topic has a thread id"
 has "the topic is named host, folder, and session" "$STUBLOG" "\"name\":\"Local · …/vj-s01-scratch · 33f2544e\""
-has "the topic uses the Mac bot's icon color" "$STUBLOG" '"icon_color":7322096'
+has "the topic uses the Local Machine bot's icon color" "$STUBLOG" '"icon_color":7322096'
 
 wait_for '"method":"pinChatMessage"' "$STUBLOG" && pass "a SessionStart pins the status message" || fail "a SessionStart pins the status message"
 OPENING_MSG="$(Q sends $THREAD | awk '{print $1}')"
@@ -844,7 +844,7 @@ kill $SERVE_PID 2>/dev/null
 wait $SERVE_PID 2>/dev/null
 SERVE_PID=0
 
-# The Mac bot sets its animated creature avatar once per bot and file.
+# The Local Machine bot sets its animated creature avatar once per bot and file.
 SUPPORT_AV="$T/support-avatar"
 LOG_AV="$T/avatar.log"
 SERVE_AV="$T/avatar.out"
@@ -1035,7 +1035,7 @@ print("yes" if n == 1 else "no")' "$STUBLOG" "$@"
 }
 SCREEN_FAILED_LEN="$(cmd_len terminal_failed)"
 KEY_USAGE_LEN="$(cmd_len key_usage)"
-KILL_MAC_LEN="$(cmd_len kill_mac)"
+KILL_LOCAL_LEN="$(cmd_len kill_local)"
 NOW_USAGE_LEN="$(cmd_len now_usage)"
 NOW_COMMAND_LEN="$(cmd_len now_command)"
 # The Stop's earlier status edit (before the iTerm2 place was known) can still be queued behind the
@@ -1051,7 +1051,7 @@ until_yes 'renamed_to S43 name' && pass "/rename makes one editForumTopic whose 
 cmd_update 910011 "$BUSY_THREAD" 35 "/status"
 until_reply 35 "$STATUS_LEN" && pass "/status replies with the pinned status text" || fail "/status replies with the pinned status text" "$(reply_len 35) vs $STATUS_LEN; $(status_debug "$BUSY_THREAD")"
 cmd_update 910012 "$BUSY_THREAD" 36 "/kill"
-until_reply 36 "$KILL_MAC_LEN" && pass "/kill on the Mac refuses with kill_mac" || fail "/kill on the Mac refuses with kill_mac" "$(reply_len 36) vs $KILL_MAC_LEN"
+until_reply 36 "$KILL_LOCAL_LEN" && pass "/kill on the Local Machine refuses with kill_local" || fail "/kill on the Local Machine refuses with kill_local" "$(reply_len 36) vs $KILL_LOCAL_LEN"
 cmd_update 910013 "$BUSY_THREAD" 37 "/screen"
 until_reply 37 "$SCREEN_FAILED_LEN" && pass "/screen with no reachable iTerm2 replies terminal_failed" || fail "/screen with no reachable iTerm2 replies terminal_failed" "$(reply_len 37) vs $SCREEN_FAILED_LEN"
 cmd_update 910014 "$BUSY_THREAD" 38 "/key bogus"

@@ -46,8 +46,8 @@ pass() { print "PASS $1"; passes+=1; }
 fail() { print "FAIL $1${2:+ ($2)}"; fails+=1; }
 assert() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
 has() { local o=$1; shift; local n; for n in "$@"; do [[ "$o" == *"$n"* ]] || return 1; done; }
-row() { [[ "$OUT" == *$'\n'"  ${(r:26:)1} $2"$'\n'* ]]; }
-rowp() { [[ "$OUT" == *$'\n'"  ${(r:26:)1} $2"* ]]; }
+row() { [[ "$OUT" == *$'\n'"  ${(r:34:)1} $2"$'\n'* ]]; }
+rowp() { [[ "$OUT" == *$'\n'"  ${(r:34:)1} $2"* ]]; }
 exited() { local s; s=$(ps -o stat= -p $1 2>/dev/null); [[ -z "$s" || "$s" == Z* ]]; }
 gone() { local p; for p in "$@"; do [[ -e $p || -L $p ]] && { print -u2 "  still there: $p"; return 1; }; done; return 0; }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -167,29 +167,29 @@ assert "A the engine was asked for --uninstall-remote with the repo's remote-set
 security find-generic-password -s "$SERVICE" >/dev/null 2>&1; krc=$?
 assert "A test Keychain items gone" [ $krc -eq 44 ]
 assert "A test preferences key gone" eval '! defaults read $DOMAIN uninstallProbe >/dev/null 2>&1'
-assert "A reports each step" eval 'row "running app" removed && row "VM user@192.0.2.10" "removed(hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed)" && row "VM dev@192.0.2.11" absent && rowp "Claude Code hooks" "removed(backup " && row "login item" "skipped(test)" && row "privacy permissions" "skipped(test)" && row "OmniRoute API key" "removed(2)" && row "app preferences" removed && row "Vibe Island integration" removed'
+assert "A reports each step" eval 'row "running app" removed && row "Remote Machine user@192.0.2.10" "removed(hooks=changed statusline=changed rc=.bashrc,.tmux.conf dir=removed)" && row "Remote Machine dev@192.0.2.11" absent && rowp "Claude Code hooks" "removed(backup " && row "login item" "skipped(test)" && row "privacy permissions" "skipped(test)" && row "OmniRoute API key" "removed(2)" && row "app preferences" removed && row "Vibe Island integration" removed'
 assert "A reminds to restart Vibe Island" has "$OUT" "Restart Vibe Island"
 sum_after=$(sha $S)
 
 run_uninstall $H
 assert "A second run exits 0" [ $RC -eq 0 ]
 assert "A second run removes nothing" eval '[[ "$OUT" != *removed* ]]'
-assert "A second run reports the VMs absent" row VMs "absent(no installed engine)"
+assert "A second run reports the Remote Machines absent" row "Remote Machines" "absent(no installed engine)"
 assert "A second run leaves settings.json alone" [ "$(sha $S)" = "$sum_after" ]
 assert "A second run has no restart reminder" eval '[[ "$OUT" != *"Restart Vibe Island"* ]]'
 
-# B. no app, one VM unreachable, a Vibe Island integration that is not ours
+# B. no app, one Remote Machine unreachable, a Vibe Island integration that is not ours
 newhome; H2=$REPLY
 print -r -- '{"displayName":"iTerm2 (custom)","bundleIdentifier":"com.googlecode.iterm2"}' > $H2/.vibe-island/integrations/iterm2.json
 iterm_sum=$(sha $H2/.vibe-island/integrations/iterm2.json)
 security add-generic-password -s "$SERVICE" -a uninstall-test-3 -w not-a-secret -A >/dev/null
 : > $T/stub-fail
 run_uninstall $H2
-assert "B exits 1 when a VM failed" [ $RC -eq 1 ]
-assert "B reports the unreachable VM" row "VM dev@192.0.2.11" "failed(unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out)"
+assert "B exits 1 when a Remote Machine failed" [ $RC -eq 1 ]
+assert "B reports the unreachable Remote Machine" row "Remote Machine dev@192.0.2.11" "failed(unreachable: ssh: connect to host 192.0.2.11 port 22: Operation timed out)"
 assert "B keeps the engine and the host list to retry" [ -x $H2/.local/bin/vibe-jump -a -e $H2/.config/vibe-jump/hosts ]
 assert "B removes what the retry does not need" gone $H2/.local/share/vibe-jump $H2/Library/Caches/vibe-jump
-assert "B prints the per-VM command" has "$OUT" "ssh dev@192.0.2.11 'sh -s -- --uninstall' < $ROOT/remote-setup.sh"
+assert "B prints the per-Remote Machine command" has "$OUT" "ssh dev@192.0.2.11 'sh -s -- --uninstall' < $ROOT/remote-setup.sh"
 assert "B keeps an iterm2.json that is not ours" eval 'row "Vibe Island integration" "kept(not ours)" && [ "$(sha $H2/.vibe-island/integrations/iterm2.json)" = "$iterm_sum" ]'
 assert "B no app means no hooks to remove" eval 'row "Claude Code hooks" absent && row "VibeJump.app" absent'
 assert "B without the app, the Keychain item still goes" eval 'row "OmniRoute API key" "removed(1)"'
@@ -272,7 +272,7 @@ if [[ -n "${VJ_EVIDENCE_DIR:-}" ]]; then
   diff -u $T/settings.orig $S > "$VJ_EVIDENCE_DIR/local-settings-after-uninstall.diff"
   cp $T/out-1.txt "$VJ_EVIDENCE_DIR/local-uninstall-run1.txt"
   cp $T/out-2.txt "$VJ_EVIDENCE_DIR/local-uninstall-run2.txt"
-  cp $T/out-3.txt "$VJ_EVIDENCE_DIR/local-uninstall-vm-unreachable.txt"
+  cp $T/out-3.txt "$VJ_EVIDENCE_DIR/local-uninstall-remote-unreachable.txt"
 fi
 
 print "$passes passed, $fails failed"

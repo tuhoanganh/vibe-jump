@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replays a live VM ask through a VM bridge's Sender against fake-botapi.py.
+"""Replays a live Remote Machine ask through a Remote Machine bridge's Sender against fake-botapi.py.
 
 usage: tg-latency-bench.py --bridge A_DIR [--bridge B_DIR] [--scenario press|burst] [--runs N] [--stall S]
                            [--latency L] [--handshake H]
@@ -18,7 +18,7 @@ rename and filled opening, three question posts, an echo and a reply, two status
 (each a keyboard edit and its callback answer), then Submit at 49 s, whose answer and "Answered in
 Telegram" edit find 20 calls in the 61 s window when callback answers spend the budget.
 
-Defaults model the VM's measured link: 0.24 s per request, 0.6 s more on a new connection.
+Defaults model the Remote Machine's measured link: 0.24 s per request, 0.6 s more on a new connection.
 """
 import argparse
 import json

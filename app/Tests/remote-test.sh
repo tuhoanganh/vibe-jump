@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Tests for remote-setup.sh (v8: hooks and statusLine steps) and the --tunnel VM-side script. Temp dirs only:
+# Tests for remote-setup.sh (v8: hooks and statusLine steps) and the --tunnel Remote Machine-side script. Temp dirs only:
 # every run uses a fresh HOME, nothing touches the real home or any host.
 setopt noequals
 ROOT="${0:A:h:h:h}"
@@ -336,7 +336,7 @@ OUT="$(PATH="$T/nopy" HOME="$h" TMUX_TMPDIR="$T/tmuxtmp" /bin/sh -s -- < "$SETUP
 assert "9 skipped-no-python3 and setup finishes" [ $RC -eq 0 -a "$OUT" = "VJ_SETUP_OK version=36 tmux=no curl=no hooks=skipped-no-python3 statusline=skipped-no-python3 bridge=skipped-no-python3" ]
 assert "9 version file written, no settings.json" [ -e $h/.config/vibe-jump/version -a ! -e $h/.claude/settings.json ]
 
-# 10. tunnel VM-side command
+# 10. tunnel Remote Machine-side command
 mkdir -p $T/tunhome/.config/vibe-jump
 print -r -- user@192.0.2.10 > $T/tunhome/.config/vibe-jump/hosts
 line="$(VIBE_JUMP_DRYRUN=1 VIBE_JUMP_LOG=$T/vj.log HOME=$T/tunhome "$ENGINE" --tunnel user@192.0.2.10 5001)"
@@ -366,7 +366,7 @@ start_inst $ha $T/fa; pa=$PID; exec {fa}> $T/fa
 print -u $fa -r -- "40111 $tok1"
 assert "10 config appears after the line" wait_for "[ -f $cfg ]"
 assert "10 config is 0600" [ "$(fmode $cfg)" = 600 ]
-assert "10 config url line has the VM port" [ "$(head -1 $cfg)" = 'url = "http://127.0.0.1:40111/hook"' ]
+assert "10 config url line has the Remote Machine port" [ "$(head -1 $cfg)" = 'url = "http://127.0.0.1:40111/hook"' ]
 assert "10 config carries the token" grep -qF "Bearer $tok1" $cfg
 exec {fa}>&-; reap $pa
 assert "10 exits 0 on EOF" [ $TRC -eq 0 ]
@@ -526,14 +526,14 @@ assert "18 next's exit code is ignored" [ "$got" = tail -a $wrc -eq 0 ]
 got="$(printf 'a\n\n' | HOME=$h sh $d/statusline.sh | od -An -c | tr -d ' ')"
 assert "18 trailing newlines reach next unchanged" [ "$got" = 'a\n\n' ]
 
-# 19. the tunnel vm_script re-wraps a rewritten statusLine
+# 19. the tunnel remote_script re-wraps a rewritten statusLine
 slhome; fx mk-sl $S
 start_inst $h $T/fe; pe=$PID; exec {fe}> $T/fe
 print -u $fe -r -- "40111 $tok1"
 assert "19 tunnel connect wraps the foreign command" wait_for "grep -q 'vibe-jump/statusline.sh' $S"
 assert "19 next holds the foreign command" [ "$(cat $N)" = "/opt/vi/bridge --flag" ]
 exec {fe}>&-; reap $pe
-assert "19 vm_script still exits 0" [ $TRC -eq 0 ]
+assert "19 remote_script still exits 0" [ $TRC -eq 0 ]
 fx set-cmd $S "/opt/vi/bridge3"
 start_inst $h $T/ff; pf=$PID; exec {ff}> $T/ff
 print -u $ff -r -- "40111 $tok1"
@@ -609,8 +609,8 @@ assert "21 ~/.config/vibe-jump is gone" [ ! -e $h/.config/vibe-jump ]
 assert "21 rc backups kept" [ -s $h/.bashrc.vibe-jump.bak -a -s $h/.zshrc.vibe-jump.bak -a -s $h/.tmux.conf.vibe-jump.bak ]
 backups $h; assert "21 settings backups kept, plus one per uninstall step" [ $REPLY -eq $(( nb21 + 2 )) ]
 for f in .bashrc .zshrc .tmux.conf .claude/settings.json; do
-  evidence vm-${${f:t}#.}-install $T/orig21/${f:t} $T/inst21/${f:t}
-  evidence vm-${${f:t}#.}-after-uninstall $T/orig21/${f:t} $h/$f
+  evidence remote-${${f:t}#.}-install $T/orig21/${f:t} $T/inst21/${f:t}
+  evidence remote-${${f:t}#.}-after-uninstall $T/orig21/${f:t} $h/$f
 done
 sum21=$(tree_sum $h)
 run_setup $h --uninstall

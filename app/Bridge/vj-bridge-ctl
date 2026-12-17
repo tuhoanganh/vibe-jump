@@ -3,7 +3,7 @@
 #
 #   vj-bridge-ctl hook     < hook payload      (Claude Code, one bridge group per event)
 #   vj-bridge-ctl answer   < {"pane","choice","by"}   (answer.py after a cleared answer)
-#   vj-bridge-ctl notify   < {"sessionId", "rename"|"archive"|"unarchive"}   (Mac --bridge-notify over ssh)
+#   vj-bridge-ctl notify   < {"sessionId", "rename"|"archive"|"unarchive"}   (Local Machine --bridge-notify over ssh)
 #
 # Invariants:
 #   * stdin is drained first, always, so the producer never sees EPIPE.

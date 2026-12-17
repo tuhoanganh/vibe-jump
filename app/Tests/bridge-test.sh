@@ -1,13 +1,13 @@
 #!/bin/bash
-# VM integration test for the bridge: fake Bot API + the real bridge + a real tmux server +
-# stub-claude.sh. It runs on a VM inside a temp HOME; the Mac has no tmux, so it is written to
+# Remote Machine integration test for the bridge: fake Bot API + the real bridge + a real tmux server +
+# stub-claude.sh. It runs on a Remote Machine inside a temp HOME; the Local Machine has no tmux, so it is written to
 # run there later. It drives hooks exactly as the hook group does and notifies exactly as
 # `vibe-jump --bridge-notify` does.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 for tool in tmux python3; do
   if ! command -v $tool >/dev/null 2>&1; then
-    printf '%s\n' "FAIL bridge-test needs $tool (run it on the VM, not the Mac)"
+    printf '%s\n' "FAIL bridge-test needs $tool (run it on the Remote Machine, not the Local Machine)"
     printf '%s\n' "1 FAILED, 0 passed"
     exit 1
   fi
@@ -264,7 +264,7 @@ sample_body() { python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["
 echo_len() { python3 -I -c 'import json,sys; sys.path.insert(0,sys.argv[2]); import conversation; b=json.load(open(sys.argv[1]))["body"]; print(len(conversation.echo_parts(b["prompt"])[0].encode()))' "$1" "$ROOT/app/Bridge"; }
 line_len() { python3 -I -c 'import sys; sys.stdout.write(str(len(sys.argv[1].encode())))' "$1"; }
 
-# The remote hook samples become the reply, the echo, and the one-liners a VM session posts.
+# The remote hook samples become the reply, the echo, and the one-liners a Remote Machine session posts.
 CONV_PROMPT="$ROOT/app/Tests/hook-samples/remote-006-UserPromptSubmit.json"
 CONV_STOP="$ROOT/app/Tests/hook-samples/remote-010-Stop.json"
 CONV_ECHO_LEN="$(echo_len "$CONV_PROMPT")"
@@ -457,7 +457,7 @@ ck "no held message is skipped" [ -z "$(grep -F 'tg message skipped' "$D/bridge.
 ck "General stays empty after the quick session" [ "$(Q general-left)" = 0 ]
 
 # A pane permission posts one message with the pane-route buttons, and answer.py, installed from
-# remote-setup.sh, answers it. A Telegram press and the Mac's `--by vibejump` answer take the same pane lock.
+# remote-setup.sh, answers it. A Telegram press and the Local Machine's `--by vibejump` answer take the same pane lock.
 awk '/^cat <<.VJ_ANSWER_PY.$/ { on = 1; next } /^VJ_ANSWER_PY$/ { on = 0 } on' "$ROOT/remote-setup.sh" \
   > "$H/.config/vibe-jump/answer.py"
 ck "remote-setup.sh carries a compilable answer.py" \
@@ -514,7 +514,7 @@ press() {   # <update id> <message id> <callback_data>
   printf '[{"update_id":%s,"callback_query":{"id":"cb%s","from":{"id":263847120,"username":"owner"},"message":{"message_id":%s,"chat":{"id":-1001234567890}},"data":"%s"}}]\n' \
     "$1" "$1" "$2" "$3" > "$T/updates.json"
 }
-mac_answer() {   # <choice> <command>: what `vibe-jump --answer` runs on the VM over ssh
+local_answer() {   # <choice> <command>: what `vibe-jump --answer` runs on the Remote Machine over ssh
   printf '%s' "$2" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" "$1" --by vibejump
 }
 legacy_answer() {   # <choice> <command>: an install that predates the rename sends --by mac
@@ -542,9 +542,9 @@ ck "and sends no second key" [ "$(cat "$KEYS6")" = 1 ]
 : > "$KEYS6"
 ck "a second permission posts its message" raise_ask 4202
 after_quiet
-MOUT="$(mac_answer no "$(ask_cmd 4202)")"
-ck "a Mac answer prints the pinned line" [ "$MOUT" = '{"ok": true, "option": 4, "cleared": true}' ]
-ck "the Mac answer edits the message to Answered in VibeJump: Deny" \
+MOUT="$(local_answer no "$(ask_cmd 4202)")"
+ck "a Local Machine answer prints the pinned line" [ "$MOUT" = '{"ok": true, "option": 4, "cleared": true}' ]
+ck "the Local Machine answer edits the message to Answered in VibeJump: Deny" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4202)" vibejump:no) ]"
 
 : > "$KEYS6"
@@ -553,7 +553,7 @@ after_quiet
 LOCK6="$H/.config/vibe-jump/locks/pane-${PANE6#%}.lock"
 BUSY='{"ok": false, "dialog": true, "error": "Another answer just ran, so nothing was sent."}'
 exec 8>>"$LOCK6"; flock 8
-ck "a Mac answer while another answer holds the pane's lock refuses at once" [ "$(mac_answer yes "$(ask_cmd 4203)")" = "$BUSY" ]
+ck "a Local Machine answer while another answer holds the pane's lock refuses at once" [ "$(local_answer yes "$(ask_cmd 4203)")" = "$BUSY" ]
 press 5003 "$AMID" "$ABTN1"
 ck "so does a Telegram press" wait_for "grep -q 'tg ask answer ask=3 answer=yes outcome=refused' $D/bridge.log"
 exec 8>&-
@@ -565,8 +565,8 @@ press 5004 "$AMID" "$ABTN1"
 ck "a press once the lock is free sends the key" wait_for "[ \"\$(cat $KEYS6 2>/dev/null)\" = 1 ]"
 wait_until "[ ! -e \"$DIALOG6\" ]" 50
 printf '%s\n' "$(ask_cmd 9999)" > "$DIALOG6"
-ck "a Mac answer within 2 s of that key refuses, since it may be meant for the dialog the key answered" \
-  [ "$(mac_answer yes "$(ask_cmd 9999)")" = "$BUSY" ]
+ck "a Local Machine answer within 2 s of that key refuses, since it may be meant for the dialog the key answered" \
+  [ "$(local_answer yes "$(ask_cmd 9999)")" = "$BUSY" ]
 ck "and the press's message names Telegram" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4203)" telegram:yes) ]"
 ck "the key went only to the dialog the press was for" [ "$(cat "$KEYS6")" = 1 ]
@@ -593,10 +593,10 @@ ck "and sends no key to the second dialog" [ "$(cat "$KEYS6")" = 1 ]
 ck "the first dialog's ask ends Answered in Terminal (Remote Machine)" \
   wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4205)" terminal) ]"
 OTHER='{"ok": false, "dialog": true, "error": "Claude'"'"'s prompt is for another request, so nothing was sent."}'
-ck "a Mac answer for a command that only starts the dialog's command sends nothing" \
-  [ "$(mac_answer yes 'python3 -c')" = "$OTHER" ]
+ck "a Local Machine answer for a command that only starts the dialog's command sends nothing" \
+  [ "$(local_answer yes 'python3 -c')" = "$OTHER" ]
 ck "nor does one whose command runs into the dialog's next line" \
-  [ "$(mac_answer yes "$(ask_cmd 4205) second")" = "$OTHER" ]
+  [ "$(local_answer yes "$(ask_cmd 4205) second")" = "$OTHER" ]
 ck "and the second dialog got no key" [ "$(cat "$KEYS6")" = 1 ]
 terminal_key
 
@@ -619,7 +619,7 @@ ck "a legacy --by mac answer prints the pinned line" [ "$(legacy_answer yes "$(a
 ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final $AMID)\" = $(ask_len "$(ask_cmd 4207)" vibejump:yes) ]"
 
 # A question set posts one message per question, and answer.py answers the stub's question dialog with a key
-# script: from Telegram presses, an Other… reply, or the Mac's `--answer-question`. The stub draws the dialog as
+# script: from Telegram presses, an Other… reply, or the Local Machine's `--answer-question`. The stub draws the dialog as
 # Claude 2.1.345 does, which stub-claude-check.sh holds to the real captures, and records any Enter on an empty
 # `Type something else` row.
 ck "stub-claude.sh draws each measured question screen as Claude 2.1.345 did" bash "$ROOT/app/Tests/stub-claude-check.sh"
@@ -639,7 +639,7 @@ show_question() {   # <AskUserQuestion input>: the stub draws its dialog
   wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'to navigate'"
 }
 dismiss() { tmux send-keys -t "$PANE6" Escape; wait_until "[ ! -e \"$QUESTION6\" ]" 50; }
-mac_question() {   # <request json>: what `vibe-jump --answer-question` runs on the VM over ssh
+local_question() {   # <request json>: what `vibe-jump --answer-question` runs on the Remote Machine over ssh
   printf '%s' "$1" | HOME="$H" TMUX_TMPDIR="$TMUX_TMPDIR" python3 -I "$H/.config/vibe-jump/answer.py" "$PANE6" question --by vibejump
 }
 answered_last() { tail -1 "$ANSWERED6" 2>/dev/null; }
@@ -649,36 +649,36 @@ PARTIAL='{"ok": false, "dialog": false, "error": "Claude'"'"'s question didn'"'"
 after_quiet
 show_question "$Q3"
 ck "answer.py answers three questions: a pick, two toggles, and typed text, then Submit answers" \
-  [ "$(mac_question "$(wire "$Q3" '[{"options":[1]},{"options":[0,2]},{"text":"VJP text here"}]')")" = "$OKQ" ]
+  [ "$(local_question "$(wire "$Q3" '[{"options":[1]},{"options":[0,2]},{"text":"VJP text here"}]')")" = "$OKQ" ]
 ck "and Claude's dialog took those answers" [ "$(answered_last)" = '{"answers": ["Blue", ["A", "C"], "VJP text here"]}' ]
 after_quiet
 show_question "$Q1"
-ck "answer.py types an Other answer into a single question" [ "$(mac_question "$(wire "$Q1" '[{"text":"Da Nang"}]')")" = "$OKQ" ]
+ck "answer.py types an Other answer into a single question" [ "$(local_question "$(wire "$Q1" '[{"text":"Da Nang"}]')")" = "$OKQ" ]
 ck "and the question is answered with the text" [ "$(answered_last)" = '{"answers": ["Da Nang"]}' ]
 after_quiet
 show_question "$QM"
-ck "answer.py types an Other answer into a multi select" [ "$(mac_question "$(wire "$QM" '[{"text":"Pineapple"}]')")" = "$OKQ" ]
+ck "answer.py types an Other answer into a multi select" [ "$(local_question "$(wire "$QM" '[{"text":"Pineapple"}]')")" = "$OKQ" ]
 ck "and ticks it before Next" [ "$(answered_last)" = '{"answers": [["Pineapple"]]}' ]
 after_quiet
 printf '%s\n' "$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["deaf"] = True; print(json.dumps(d))' "$Q1")" > "$QUESTION6"
 wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q 'to navigate'"
 : > "$QKEYS6"
-ck "a paste the row does not show stops the script before its Enter" [ "$(mac_question "$(wire "$Q1" '[{"text":"Hue town"}]')")" = "$PARTIAL" ]
+ck "a paste the row does not show stops the script before its Enter" [ "$(local_question "$(wire "$Q1" '[{"text":"Hue town"}]')")" = "$PARTIAL" ]
 ck "so no Enter reached the empty Type something else row and the question still waits" \
   eval '[ -z "$(grep -x Enter "$QKEYS6")" -a -e "$QUESTION6" ]'
 dismiss
 after_quiet
 show_question "$Q1"
 ck "answer.py refuses blank typed text without a key" \
-  eval '[ "$(mac_question "$(wire "$Q1" "[{\"text\":\" \"}]")")" = "{\"ok\": false, \"error\": \"missing or invalid answers\"}" -a -e "$QUESTION6" ]'
+  eval '[ "$(local_question "$(wire "$Q1" "[{\"text\":\" \"}]")")" = "{\"ok\": false, \"error\": \"missing or invalid answers\"}" -a -e "$QUESTION6" ]'
 exec 8>>"$LOCK6"; flock 8
 ck "a question answer while another answer holds the pane's lock refuses at once" \
-  [ "$(mac_question "$(wire "$Q1" '[{"options":[0]}]')")" = "$BUSY" ]
+  [ "$(local_question "$(wire "$Q1" '[{"options":[0]}]')")" = "$BUSY" ]
 exec 8>&-
 tmux send-keys -t "$PANE6" Down Down; tmux send-keys -t "$PANE6" -l x
 wait_for "tmux capture-pane -p -t \"$PANE6\" | grep -q '3. x'"
 ck "a question someone started answering in the terminal gets no keys" \
-  [ "$(mac_question "$(wire "$Q1" '[{"options":[0]}]')")" = '{"ok": false, "dialog": false, "error": "Claude'"'"'s question is already being answered in the terminal, so nothing was sent."}' ]
+  [ "$(local_question "$(wire "$Q1" '[{"options":[0]}]')")" = '{"ok": false, "dialog": false, "error": "Claude'"'"'s question is already being answered in the terminal, so nothing was sent."}' ]
 dismiss
 
 q_len() {   # <AskUserQuestion input> <question index> <vibejump | telegram | terminal> [pick]: bytes of its final text
@@ -752,9 +752,9 @@ ck "and the message ends Answered in Telegram: Da Nang" \
   wait_for "[ \"\$(Q ask-final ${QMIDS[0]})\" = $(q_len "$Q1" 0 telegram 'Da Nang') ]"
 
 after_quiet
-ck "a question set for the Mac panel posts its message" raise_question "$Q1" 1
+ck "a question set for the Local Machine panel posts its message" raise_question "$Q1" 1
 after_quiet
-ck "a Mac answer runs the key script" [ "$(mac_question "$(wire "$Q1" '[{"options":[1]}]')")" = "$OKQ" ]
+ck "a Local Machine answer runs the key script" [ "$(local_question "$(wire "$Q1" '[{"options":[1]}]')")" = "$OKQ" ]
 ck "and its message names VibeJump" wait_for "[ \"\$(Q ask-final ${QMIDS[0]})\" = $(q_len "$Q1" 0 vibejump) ]"
 press 5108 "${QMIDS[0]}" "$(button ${QMIDS[0]} 0)"
 ck "a later press on that message is expired" wait_for "has \"\$(Q answered)\" cb5108"
@@ -1052,9 +1052,9 @@ status_want="$(status_len8)"
 say8 8108 "$T8" "/status"
 ck "/status replies the status text" wait_for "replied8 8108 $status_want"
 
-kill_mac="$(cmdlen8 kill_mac)"
+kill_local="$(cmdlen8 kill_local)"
 say8 8109 "$T8" "/kill"
-ck "/kill on the VM bridge still refuses for a vjprobe pane after Confirm" wait_for "Q ask-post $T8 | grep -q kill:"
+ck "/kill on the Remote Machine bridge still refuses for a vjprobe pane after Confirm" wait_for "Q ask-post $T8 | grep -q kill:"
 read -r KILL_MID KILL_BTN <<< "$(Q ask-post $T8)"
 ck "the kill conflict message replies to the kill command" \
   eval 'python3 -I -c "import json,sys
@@ -1065,7 +1065,7 @@ ck "the Confirm press is answered" wait_until "[ \"\$(Q answered)\" != \"\" ] &&
 ck "a press for a vjprobe-* session is refused and leaves the pane alive" \
   wait_until "[ \"\$(Q replied $T8 $(mid8 8109) $(cmdlen8 kill_refused))\" = yes ] && tmux has-session -t =vjprobe-s43" 200
 
-kill_fail_mac="$(cmdlen8 kill_mac)"
+kill_fail_local="$(cmdlen8 kill_local)"
 say8 8111 "$T9" "/kill"
 ck "the claude-* session's /kill posts a Confirm keyboard" wait_for "Q ask-post $T9 | grep -q kill:"
 read -r KILL9_MID KILL9_BTN <<< "$(Q ask-post $T9)"
