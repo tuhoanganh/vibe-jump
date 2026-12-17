@@ -901,6 +901,10 @@ reaction_code() {
     "http://127.0.0.1:$PORT/bot$TOKEN/setMessageReaction"
 }
 same "the fake accepts a listed emoji reaction" "$(reaction_code '[{"type":"emoji","emoji":"👀"}]')" "200"
+for status_emoji in 🥱 🤔 🕊 🎉; do
+  same "the fake accepts the status reaction $status_emoji" "$(reaction_code "[{\"type\":\"emoji\",\"emoji\":\"$status_emoji\"}]")" "200"
+done
+same "the fake refuses the dove with a variation selector" "$(reaction_code '[{"type":"emoji","emoji":"🕊️"}]')" "400"
 same "the fake refuses an emoji outside the reaction list" "$(reaction_code '[{"type":"emoji","emoji":"👍️"}]')" "400"
 same "the fake refuses a reaction that is not a list" "$(reaction_code '{"type":"emoji","emoji":"👀"}')" "400"
 same "the fake refuses a reaction item without an emoji" "$(reaction_code '[{"type":"emoji"}]')" "400"
@@ -976,7 +980,15 @@ print(" ".join(str(e["text_len"]) for e in map(json.loads, open(sys.argv[1]))
 until_reply() {
   local i; for (( i=0; i<240; i++ )); do [[ "$(reply_len $1)" == "$2" ]] && return 0; sleep 0.05; done; return 1
 }
-QUEUED_TEXT="Claude is busy, so your prompt is queued."
+YAWN="🥱"
+reaction_log() {  # <message id>: every setMessageReaction that landed on the message, one emoji list per call
+  python3 -I -c 'import json,sys
+print(" ".join("".join(e.get("reaction") or []) for e in map(json.loads, open(sys.argv[1]))
+               if e.get("method") == "setMessageReaction" and e.get("ok") and e.get("message_id") == int(sys.argv[2])))' "$STUBLOG" "$1"
+}
+until_reactions() {  # <message id> <expected log>
+  local i; for (( i=0; i<240; i++ )); do [[ "$(reaction_log $1)" == "$2" ]] && return 0; sleep 0.05; done; return 1
+}
 READ_ONLY_TEXT="This session has no terminal VibeJump can type into, so it is read-only from Telegram."
 FAILED_TEXT="VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
 BUSY_THREAD="$(topic_of 33f2544e)"
@@ -984,12 +996,14 @@ IDLE_THREAD="$(topic_of 44f2544e)"
 post_iterm "$ROOT/app/Tests/hook-samples/local-006-UserPromptSubmit.json"
 sleep 0.3
 print -r -- "[{\"update_id\":910002,\"message\":{\"message_id\":32,\"is_topic_message\":true,\"message_thread_id\":${BUSY_THREAD:-0},\"chat\":{\"id\":-1005617049053},\"from\":{\"id\":263847120},\"text\":\"S41-QUEUED-SENTINEL\"}}]" > "$T/idle-updates.json"
-until_reply 32 "${#QUEUED_TEXT}" && pass "a prompt while Claude works is queued, in a reply to it" \
-  || fail "a prompt while Claude works is queued, in a reply to it" "$(reply_len 32)"
+until_reactions 32 "$YAWN" && pass "a prompt while Claude works is queued with a yawning reaction on it" \
+  || fail "a prompt while Claude works is queued with a yawning reaction on it" "$(reaction_log 32)"
+same "a queued prompt gets no text reply" "$(reply_len 32)" ""
 print -r -- '[]' > "$T/idle-updates.json"
 post_iterm "$ROOT/app/Tests/hook-samples/local-005-Stop.json"
-until_reply 32 "${#QUEUED_TEXT} ${#FAILED_TEXT}" && pass "the queued prompt goes out on the next done, and a failed delivery replies" \
+until_reply 32 "${#FAILED_TEXT}" && pass "the queued prompt goes out on the next done, and a failed delivery replies" \
   || fail "the queued prompt goes out on the next done, and a failed delivery replies" "$(reply_len 32)"
+same "a failed delivery leaves the one yawning reaction, set once" "$(reaction_log 32)" "$YAWN"
 print -r -- "[{\"update_id\":910003,\"message\":{\"message_id\":33,\"is_topic_message\":true,\"message_thread_id\":${IDLE_THREAD:-0},\"chat\":{\"id\":-1005617049053},\"from\":{\"id\":263847120},\"text\":\"S41-READONLY-SENTINEL\"}}]" > "$T/idle-updates.json"
 until_reply 33 "${#READ_ONLY_TEXT}" && pass "a session with no iTerm2 tab answers read-only" \
   || fail "a session with no iTerm2 tab answers read-only" "$(reply_len 33)"

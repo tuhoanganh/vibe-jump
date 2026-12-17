@@ -218,8 +218,18 @@ elif op == "replied":
                        and r.get("reply_to") == to and r.get("text_len") == n for r in rows) else "no")
 elif op == "reacted":
     mid = int(sys.argv[3])
+    emoji = sys.argv[4] if len(sys.argv) > 4 else "\U0001F440"
     print("yes" if any(r.get("method") == "setMessageReaction" and r.get("ok") and r.get("message_id") == mid
-                       and r.get("reaction") == ["\U0001F440"] for r in rows) else "no")
+                       and r.get("reaction") == [emoji] for r in rows) else "no")
+elif op == "reaction-count":
+    mid = int(sys.argv[3])
+    print(sum(1 for r in rows if r.get("method") == "setMessageReaction" and r.get("ok") and r.get("message_id") == mid
+              and r.get("reaction") == [sys.argv[4]]))
+elif op == "last-reaction":
+    mid = int(sys.argv[3])
+    marks = [r.get("reaction") for r in rows if r.get("method") == "setMessageReaction" and r.get("ok")
+             and r.get("message_id") == mid]
+    print(marks[-1][0] if marks and marks[-1] else "")
 elif op == "timeline":
     tid = int(sys.argv[3])
     print(" ".join(("send:%s" % r.get("text_len")) if r.get("method") == "sendMessage" else "close"
@@ -795,7 +805,10 @@ print(json.dumps([{"update_id": int(sys.argv[1]), "message": {"message_id": 1000
   "reply_to_message": {"message_id": int(sys.argv[2])}, "text": sys.argv[3]}}]))' "$1" "$T7" "$2" > "$T/updates.json"
 }
 reply_len() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import prompts; print(len(prompts.Reply(sys.argv[2]).text.encode()))' "$ROOT/app/Bridge" "$1"; }
-replied() { [ "$(Q replied $T7 $((1000 + $1)) $(reply_len $2))" = yes ]; }   # <update id> <reply key>
+replied() { [ "$(Q replied $T7 $((1000 + $1)) $(reply_len $2))" = yes ]; }   # <update id> <text reply key>
+reaction_of() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import prompts; print(prompts.Reply(sys.argv[2]).reaction)' "$ROOT/app/Bridge" "$1"; }
+marked() { [ "$(Q reacted $((1000 + $1)) "$(reaction_of $2)")" = yes ]; }   # <update id> <reaction reply key>
+marked_last() { [ "$(Q last-reaction $((1000 + $1)))" = "$(reaction_of $2)" ]; }   # <update id> <reaction reply key>
 reacted() { [ "$(Q reacted $((1000 + $1)))" = yes ]; }   # <update id>
 delivered_ids() { grep -o 'tg prompt deliver sid=91503308 msg=[0-9]*' "$D/bridge.log" | sed 's/.*msg=//' | tr '\n' ' '; }
 phases7() { grep -c 'spool phase sid=91503308' "$D/bridge.log"; }
@@ -831,9 +844,10 @@ ck "the prompt topic posts its opening and status" wait_thread $T7 2
 say 6101 "hello from the phone"
 ck "a prompt to a starting session is typed past the placeholder and marked with a reaction" \
   eval 'wait_for "reacted 6101" && typed7 1 0 "hello from the phone"'
-ck "the delivery is a reaction, not a reply message" [ "$(Q replied $T7 7101 $(reply_len delivered))" = no ]
+ck "the delivery is a reaction, not a reply message" [ "$(Q replied $T7 7101 4)" = no ]
 turn7 "hello from the phone"
 ck "the turn's answer replies to the prompt that started it" wait_for "[ \"\$(Q replied $T7 7101 4)\" = yes ]"
+ck "the posted answer replaces the eyes with a party popper on that prompt" wait_for "marked_last 6101 answered"
 
 THREE=$'three lines, one\nit\'s "quoted" and $(date) \\ here\nthree'
 ECHO_THREE="$(make_echo_len "$THREE")"
@@ -848,9 +862,12 @@ ck "the next prompt's answer replies to that prompt" wait_for "[ \"\$(Q replied 
 
 working7 "typed at the terminal"
 say 6103 "first queued"
-ck "a prompt while Claude works is queued with a reply to it" wait_for "replied 6103 queued"
+ck "a prompt while Claude works is queued with a yawning reaction, not a message" \
+  eval 'wait_for "marked_last 6103 queued" && [ "$(Q replied $T7 7103 1)" = no ]'
 say 6104 "second queued"
-ck "a second prompt queues behind it" wait_for "replied 6104 queued"
+ck "a second prompt queues behind it" wait_for "marked_last 6104 queued"
+ck "no queued prompt gets a text reply" \
+  [ "$(Q replied $T7 7103 41)" = no -a "$(Q replied $T7 7104 41)" = no ]
 printf 'python3 -c "print(7)"\n' > "$STUB7/$N7.dialog"
 hook7 PermissionRequest '{"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print(7)\""}, "permission_suggestions": []}'
 sleep 2
@@ -880,15 +897,18 @@ sleep 1
 K7="$(keys7)"
 say 6105 "the hooks say done but a dialog shows"
 ck "a dialog on screen with no hook holds the prompt with one reply and sends no key" \
-  eval 'wait_for "replied 6105 held_dialog" && [ "$(keys7)" = "$K7" ]'
+  eval 'wait_for "marked_last 6105 held_dialog" && [ "$(keys7)" = "$K7" ]'
 tmux send-keys -t "$PANE7" 1
 ck "the held prompt is checked again after 10 s and typed" wait_long "reacted 6105"
+ck "the dialog hold set its thinking face once, then the eyes replaced it" \
+  eval '[ "$(Q reaction-count 7105 "$(reaction_of held_dialog)")" = 1 ] && wait_for "marked_last 6105 delivered"' 
 turn7 "the hooks say done but a dialog shows"
 
 printf 'half typed' > "$STUB7/$N7.draft"
 sleep 1
 say 6106 "after the draft"
-ck "a stable draft is cleared with C-c and the owner hears it" wait_for "replied 6106 held_cleared"
+ck "a stable draft is cleared with C-c and the owner sees a dove, not a message" \
+  eval 'wait_for "marked_last 6106 held_cleared" && [ "$(Q replied $T7 7106 83)" = no ]'
 ck "the clear was one C-c and no Escape" \
   eval '[ "$(grep -c "^C-c$" "$STUB7/$N7.keys")" = 1 ] && [ -z "$(grep "^Escape$" "$STUB7/$N7.keys")" ]'
 draft_typed() { typed7 6 5 "after the draft"; }
@@ -898,7 +918,7 @@ turn7 "after the draft"
 touch "$STUB7/$N7.busy"
 sleep 1
 say 6107 "while the screen still works"
-ck "a busy footer holds the prompt even when the hooks say done" wait_for "replied 6107 held_busy"
+ck "a busy footer holds the prompt even when the hooks say done" wait_for "marked_last 6107 held_busy"
 rm -f "$STUB7/$N7.busy"
 ck "and it is typed once the footer clears" eval 'wait_long "reacted 6107" && wait_for "typed7 7"'
 turn7 "while the screen still works"
@@ -910,7 +930,7 @@ ck "a prompt that starts with ! is refused" wait_for "replied 6109 refused_comma
 
 working7 "a long turn"
 say 6110 "queued across a restart"
-ck "a prompt queues before the restart" wait_for "replied 6110 queued"
+ck "a prompt queues before the restart" wait_for "marked_last 6110 queued"
 ck "state.json holds its ref and not its text" \
   eval 'grep -q "\"prompts\":\[\[\"$SID7\",7110\]\]" "$D/state.json" && ! grep -q "queued across a restart" "$D/state.json"'
 kill $BR 2>/dev/null; wait $BR 2>/dev/null

@@ -1,7 +1,7 @@
 """Topic commands: the pure parse, decide, and screen render shared by the VM bridge and held equal to
 TopicCommand.swift by bridge-golden/commands/commands.json.
 
-No I/O. A command's reply text, the 👀 reaction, a key, and a rename are decided here; the host carries them out.
+No I/O. A command's reply text or reaction, a key, and a rename are decided here; the host carries them out.
 """
 from __future__ import annotations
 
@@ -88,8 +88,13 @@ class CommandReply(enum.Enum):
     NOW_PARTIAL = "now_partial"
 
     @property
-    def text(self) -> str:
-        return _REPLY_TEXT[self]
+    def text(self) -> str | None:
+        return _REPLY_TEXT.get(self)
+
+    @property
+    def reaction(self) -> str | None:
+        """The emoji a refusal puts on the owner's command message in place of a text reply."""
+        return _REPLY_REACTION.get(self)
 
     @property
     def silent(self) -> bool:
@@ -117,11 +122,15 @@ _REPLY_TEXT = {
     CommandReply.NOW_USAGE: "Usage: /now <prompt>",
     CommandReply.NOW_COMMAND: "/now can't send / or ! commands.",
     CommandReply.NOW_CONTROL: "/now can't send control characters.",
-    CommandReply.NOW_DIALOG: "Claude is showing a dialog, so it wasn't sent.",
-    CommandReply.NOW_DRAFT: "Unsent text in the box, so not sent.",
     CommandReply.NOW_UNKNOWN: "Couldn't read Claude's input box, so it wasn't sent.",
     CommandReply.NOW_NORMAL: "Claude's input box is in vim normal mode, so it wasn't sent.",
     CommandReply.NOW_PARTIAL: "Typing stopped partway. Check the terminal.",
+}
+
+# The same reactions a held prompt gets for the same box states (prompts.Reply.HELD_DIALOG and HELD_DRAFT).
+_REPLY_REACTION = {
+    CommandReply.NOW_DIALOG: prompts.Reply.HELD_DIALOG.reaction,
+    CommandReply.NOW_DRAFT: prompts.Reply.HELD_DRAFT.reaction,
 }
 
 

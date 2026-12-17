@@ -87,12 +87,19 @@ class Reply(enum.Enum):
     HELD_NORMAL = "held_normal"
     FAILED = "failed"
     DROPPED = "dropped"
-    # Not a message: the bridge marks the owner's prompt with this reaction once it is typed.
+    # Not messages: the bridge marks the owner's prompt with a reaction once it is typed, and again when the turn's
+    # answer posts.
     DELIVERED = "delivered"
+    ANSWERED = "answered"
 
     @property
-    def text(self) -> str:
-        return _REPLY_TEXT[self]
+    def text(self) -> str | None:
+        return _REPLY_TEXT.get(self)
+
+    @property
+    def reaction(self) -> str | None:
+        """The emoji a reaction reply puts on the owner's message. A text reply has none."""
+        return _REPLY_REACTION.get(self)
 
     @property
     def silent(self) -> bool:
@@ -100,21 +107,23 @@ class Reply(enum.Enum):
 
 
 _REPLY_TEXT = {
-    Reply.QUEUED: "Claude is busy, so your prompt is queued.",
     Reply.ENDED: "This session has ended.",
     Reply.READ_ONLY: "This session has no terminal VibeJump can type into, so it is read-only from Telegram.",
     Reply.REFUSED_COMMAND: "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it.",
     Reply.REFUSED_CONTROL: "This prompt has a control character VibeJump can't type, so it wasn't sent.",
-    Reply.HELD_DIALOG: "Claude is showing a dialog, so your prompt waits.",
-    Reply.HELD_DRAFT: "Claude's input box has unsent text, so your prompt waits.",
-    Reply.HELD_CLEARED: "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next.",
-    Reply.HELD_BUSY: "Claude is still working, so your prompt waits.",
     Reply.HELD_UNKNOWN: "VibeJump can't read Claude's input box, so your prompt waits.",
-    Reply.HELD_QUIET: "A key was just sent to Claude's terminal, so your prompt waits a few seconds.",
     Reply.HELD_NORMAL: "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode.",
     Reply.FAILED: "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent.",
     Reply.DROPPED: "Dropped: VibeJump restarted. Send it again.",
-    Reply.DELIVERED: "👀",
+}
+
+# Bot API ReactionTypeEmoji code points: a dove has no variation selector.
+_REPLY_REACTION = {
+    Reply.QUEUED: "\U0001F971", Reply.HELD_BUSY: "\U0001F971", Reply.HELD_QUIET: "\U0001F971",
+    Reply.HELD_DIALOG: "\U0001F914",
+    Reply.HELD_DRAFT: "\U0001F54A", Reply.HELD_CLEARED: "\U0001F54A",
+    Reply.DELIVERED: "\U0001F440",
+    Reply.ANSWERED: "\U0001F389",
 }
 
 
@@ -162,7 +171,8 @@ Action = Union[Respond, Dispatch]
 class PromptQueue:
     """One session's FIFO. move_deadline holds the next prompt after a delivery until the session leaves a
     deliverable state and comes back, or until MOVE_WAIT_S passes with no move seen, so each move into one sends
-    one prompt. Each prompt gets at most one waiting reply, queued or held, over its life."""
+    one prompt. Each prompt gets at most one waiting text reply over its life, and only if no earlier reply told it; a
+    reaction reply goes whenever it changes the reaction already on the message."""
     state: GateState = field(default_factory=GateState)
     items: list[Dispatch] = field(default_factory=list)
     inflight: Dispatch | None = None
@@ -174,6 +184,8 @@ class PromptQueue:
     # LAG_RETRY_S, up to RETRY_S.
     lags: int = 0
     told: set[int] = field(default_factory=set)
+    # The reaction last sent for each prompt message, so a repeated hold does not set it again.
+    reactions: dict[int, str] = field(default_factory=dict)
 
     def refs(self) -> list[int]:
         return ([self.inflight.message_id] if self.inflight else []) + [item.message_id for item in self.items]
@@ -199,6 +211,8 @@ class PromptQueue:
             reply = Reply(decision.value)
             out: list[Action] = [Respond(item.message_id, reply) for item in self.items]
             self.told -= {item.message_id for item in self.items}
+            for item in self.items:
+                self.reactions.pop(item.message_id, None)
             self.items = []
             self.retry_at = None
             self.move_deadline = None
@@ -236,6 +250,7 @@ class PromptQueue:
         out = self.drain(now)
         if not any(isinstance(action, Dispatch) and action.message_id == message_id for action in out):
             out.append(Respond(message_id, Reply.QUEUED))
+            self.reactions[message_id] = Reply.QUEUED.reaction
             self.told.add(message_id)
         return out
 
@@ -251,14 +266,17 @@ class PromptQueue:
             moved = self.moved_in_flight or decide(self.state) is not Decision.DELIVER
             self.move_deadline = None if moved else now + MOVE_WAIT_S
             self.told.discard(message_id)
+            self.reactions.pop(message_id, None)
             out.append(Respond(message_id, Reply.DELIVERED))
         elif outcome is Outcome.FAILED:
             self.told.discard(message_id)
+            self.reactions.pop(message_id, None)
             out.append(Respond(message_id, Reply.FAILED))
         else:
             decision = decide(self.state)
             if decision in (Decision.ENDED, Decision.READ_ONLY):
                 self.told.discard(message_id)
+                self.reactions.pop(message_id, None)
                 out.append(Respond(message_id, Reply(decision.value)))
             else:
                 self.items.insert(0, item)
@@ -268,8 +286,13 @@ class PromptQueue:
                     self.lags = lags + 1 if wait < RETRY_S else lags
                 else:
                     self.retry_at = now + RETRY_S
-                if message_id not in self.told:
-                    out.append(Respond(message_id, Reply(outcome.value)))
+                held = Reply(outcome.value)
+                if held.reaction is not None:
+                    if self.reactions.get(message_id) != held.reaction:
+                        out.append(Respond(message_id, held))
+                        self.reactions[message_id] = held.reaction
+                elif message_id not in self.told:
+                    out.append(Respond(message_id, held))
                 self.told.add(message_id)
         return out + self.drain(now)
 

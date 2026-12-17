@@ -488,7 +488,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              201,
+              "held_dialog"
+            ]
           ],
           "id" : 201,
           "now" : 4,
@@ -1769,6 +1773,369 @@
       ]
     },
     {
+      "name" : "reaction-changes",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1901,
+              "queued"
+            ]
+          ],
+          "id" : 1901,
+          "now" : 1,
+          "refs" : [
+            1901
+          ],
+          "text" : "behind a turn"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 2,
+          "phase" : "done",
+          "refs" : [
+            1901
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 2,
+          "outcome" : "held_busy",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 3,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 3,
+          "outcome" : "held_quiet",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 5,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1901,
+              "held_dialog"
+            ]
+          ],
+          "id" : 1901,
+          "now" : 5,
+          "outcome" : "held_dialog",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 15,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 15,
+          "outcome" : "held_dialog",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 25,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1901,
+              "held_draft"
+            ]
+          ],
+          "id" : 1901,
+          "now" : 25,
+          "outcome" : "held_draft",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 35,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 35,
+          "outcome" : "held_cleared",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 45,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 45,
+          "outcome" : "held_normal",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 55,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 55,
+          "outcome" : "held_normal",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 65,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+
+          ],
+          "id" : 1901,
+          "now" : 65,
+          "outcome" : "held_unknown",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 75,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1901,
+              "held_busy"
+            ]
+          ],
+          "id" : 1901,
+          "now" : 75,
+          "outcome" : "held_busy",
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "tick",
+          "expect" : [
+            [
+              "dispatch",
+              1901,
+              [
+                "behind a turn"
+              ]
+            ]
+          ],
+          "now" : 76,
+          "refs" : [
+            1901
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1901,
+              "delivered"
+            ]
+          ],
+          "id" : 1901,
+          "now" : 76,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
       "name" : "wait-move",
       "steps" : [
         {
@@ -2526,7 +2893,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1501,
+              "held_draft"
+            ]
           ],
           "id" : 1501,
           "now" : 25,
@@ -2564,7 +2935,11 @@
         {
           "do" : "settle",
           "expect" : [
-
+            [
+              "reply",
+              1501,
+              "held_busy"
+            ]
           ],
           "id" : 1501,
           "now" : 35,
@@ -3427,63 +3802,83 @@
     }
   ],
   "replies" : {
-    "delivered" : {
+    "answered" : {
+      "reaction" : "🎉",
       "silent" : true,
-      "text" : "👀"
+      "text" : null
+    },
+    "delivered" : {
+      "reaction" : "👀",
+      "silent" : true,
+      "text" : null
     },
     "dropped" : {
+      "reaction" : null,
       "silent" : false,
       "text" : "Dropped: VibeJump restarted. Send it again."
     },
     "ended" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "This session has ended."
     },
     "failed" : {
+      "reaction" : null,
       "silent" : false,
       "text" : "VibeJump couldn't reach Claude's terminal, so your prompt wasn't sent."
     },
     "held_busy" : {
+      "reaction" : "🥱",
       "silent" : true,
-      "text" : "Claude is still working, so your prompt waits."
+      "text" : null
     },
     "held_cleared" : {
+      "reaction" : "🕊",
       "silent" : true,
-      "text" : "Claude's input box had unsent text. VibeJump cleared it, and your prompt goes next."
+      "text" : null
     },
     "held_dialog" : {
+      "reaction" : "🤔",
       "silent" : true,
-      "text" : "Claude is showing a dialog, so your prompt waits."
+      "text" : null
     },
     "held_draft" : {
+      "reaction" : "🕊",
       "silent" : true,
-      "text" : "Claude's input box has unsent text, so your prompt waits."
+      "text" : null
     },
     "held_normal" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "Claude's input box is in vim normal mode, so your prompt waits until it is back in insert mode."
     },
     "held_quiet" : {
+      "reaction" : "🥱",
       "silent" : true,
-      "text" : "A key was just sent to Claude's terminal, so your prompt waits a few seconds."
+      "text" : null
     },
     "held_unknown" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "VibeJump can't read Claude's input box, so your prompt waits."
     },
     "queued" : {
+      "reaction" : "🥱",
       "silent" : true,
-      "text" : "Claude is busy, so your prompt is queued."
+      "text" : null
     },
     "read_only" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "This session has no terminal VibeJump can type into, so it is read-only from Telegram."
     },
     "refused_command" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "A prompt that starts with / or ! runs a command in Claude, so VibeJump didn't send it."
     },
     "refused_control" : {
+      "reaction" : null,
       "silent" : true,
       "text" : "This prompt has a control character VibeJump can't type, so it wasn't sent."
     }

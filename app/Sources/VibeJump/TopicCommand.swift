@@ -124,8 +124,21 @@ enum CommandReply: String, CaseIterable, Sendable {
     case nowNormal = "now_normal"
     case nowPartial = "now_partial"
 
-    var text: String {
+    /// A refusal that marks the owner's command message with a reaction instead of replying: the one a held prompt
+    /// gets for the same box state.
+    var promptReaction: PromptReply? {
         switch self {
+        case .nowDialog: .heldDialog
+        case .nowDraft: .heldDraft
+        default: nil
+        }
+    }
+
+    var reaction: String? { promptReaction?.reaction }
+
+    var text: String? {
+        switch self {
+        case .nowDialog, .nowDraft: nil
         case .ended: "This session has ended."
         case .readOnly: "This session is read-only from Telegram."
         case .killMac: "VibeJump can't end Mac sessions."
@@ -145,8 +158,6 @@ enum CommandReply: String, CaseIterable, Sendable {
         case .nowUsage: "Usage: /now <prompt>"
         case .nowCommand: "/now can't send / or ! commands."
         case .nowControl: "/now can't send control characters."
-        case .nowDialog: "Claude is showing a dialog, so it wasn't sent."
-        case .nowDraft: "Unsent text in the box, so not sent."
         case .nowUnknown: "Couldn't read Claude's input box, so it wasn't sent."
         case .nowNormal: "Claude's input box is in vim normal mode, so it wasn't sent."
         case .nowPartial: "Typing stopped partway. Check the terminal."

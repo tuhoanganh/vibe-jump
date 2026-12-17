@@ -654,7 +654,7 @@ extension SelfTest {
         let post = MessagePost(parts: ["a"], silent: true, html: true, priority: .reply, sequence: 1)
         let ops: [TopicOp] = [.postMessage(key, threadId: 5, post: post), .editStatus(key, threadId: 5, messageId: 9, text: "s"),
                               .postStatus(key, threadId: 5, text: "s"), .pinStatus(key, messageId: 9),
-                              .notice(key, threadId: 5, replyTo: 3, reply: .queued, id: 1)]
+                              .notice(key, threadId: 5, replyTo: 3, reply: .ended, id: 1)]
         let seen = ops.flatMap { $0.calls(chatId: -100) }.map { call -> String in
             let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any]
             let off = (fields?["link_preview_options"] as? [String: Any])?["is_disabled"] as? Bool

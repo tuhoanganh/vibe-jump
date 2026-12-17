@@ -6599,30 +6599,102 @@
     }
   ],
   "replies" : {
-    "answer_busy" : "An answer is being typed. Try again.",
-    "ended" : "This session has ended.",
-    "expired" : "Expired. Send /kill again.",
-    "key_usage" : "Usage: /key enter, esc, tab, shift-tab, up, down, left, right, space, ctrl-u, or 1 to 9.",
-    "kill_confirm" : "Kill this session?",
-    "kill_failed" : "Couldn't kill the pane.",
-    "kill_mac" : "VibeJump can't end Mac sessions.",
-    "kill_refused" : "Not a Claude pane, so it wasn't killed.",
-    "killing" : "Killing.",
-    "not_yet" : "Not yet",
-    "now_command" : "/now can't send / or ! commands.",
-    "now_control" : "/now can't send control characters.",
-    "now_dialog" : "Claude is showing a dialog, so it wasn't sent.",
-    "now_draft" : "Unsent text in the box, so not sent.",
-    "now_normal" : "Claude's input box is in vim normal mode, so it wasn't sent.",
-    "now_partial" : "Typing stopped partway. Check the terminal.",
-    "now_unknown" : "Couldn't read Claude's input box, so it wasn't sent.",
-    "now_usage" : "Usage: /now <prompt>",
-    "read_only" : "This session is read-only from Telegram.",
-    "rename_control" : "A name can't have control characters.",
-    "rename_long" : "A name is at most 64 characters.",
-    "rename_usage" : "Usage: /rename <name>",
-    "stale" : "Sent too long ago, so not run. Send it again.",
-    "terminal_failed" : "Couldn't reach the terminal."
+    "answer_busy" : {
+      "reaction" : null,
+      "text" : "An answer is being typed. Try again."
+    },
+    "ended" : {
+      "reaction" : null,
+      "text" : "This session has ended."
+    },
+    "expired" : {
+      "reaction" : null,
+      "text" : "Expired. Send /kill again."
+    },
+    "key_usage" : {
+      "reaction" : null,
+      "text" : "Usage: /key enter, esc, tab, shift-tab, up, down, left, right, space, ctrl-u, or 1 to 9."
+    },
+    "kill_confirm" : {
+      "reaction" : null,
+      "text" : "Kill this session?"
+    },
+    "kill_failed" : {
+      "reaction" : null,
+      "text" : "Couldn't kill the pane."
+    },
+    "kill_mac" : {
+      "reaction" : null,
+      "text" : "VibeJump can't end Mac sessions."
+    },
+    "kill_refused" : {
+      "reaction" : null,
+      "text" : "Not a Claude pane, so it wasn't killed."
+    },
+    "killing" : {
+      "reaction" : null,
+      "text" : "Killing."
+    },
+    "not_yet" : {
+      "reaction" : null,
+      "text" : "Not yet"
+    },
+    "now_command" : {
+      "reaction" : null,
+      "text" : "/now can't send / or ! commands."
+    },
+    "now_control" : {
+      "reaction" : null,
+      "text" : "/now can't send control characters."
+    },
+    "now_dialog" : {
+      "reaction" : "🤔",
+      "text" : null
+    },
+    "now_draft" : {
+      "reaction" : "🕊",
+      "text" : null
+    },
+    "now_normal" : {
+      "reaction" : null,
+      "text" : "Claude's input box is in vim normal mode, so it wasn't sent."
+    },
+    "now_partial" : {
+      "reaction" : null,
+      "text" : "Typing stopped partway. Check the terminal."
+    },
+    "now_unknown" : {
+      "reaction" : null,
+      "text" : "Couldn't read Claude's input box, so it wasn't sent."
+    },
+    "now_usage" : {
+      "reaction" : null,
+      "text" : "Usage: /now <prompt>"
+    },
+    "read_only" : {
+      "reaction" : null,
+      "text" : "This session is read-only from Telegram."
+    },
+    "rename_control" : {
+      "reaction" : null,
+      "text" : "A name can't have control characters."
+    },
+    "rename_long" : {
+      "reaction" : null,
+      "text" : "A name is at most 64 characters."
+    },
+    "rename_usage" : {
+      "reaction" : null,
+      "text" : "Usage: /rename <name>"
+    },
+    "stale" : {
+      "reaction" : null,
+      "text" : "Sent too long ago, so not run. Send it again."
+    },
+    "terminal_failed" : {
+      "reaction" : null,
+      "text" : "Couldn't reach the terminal."
+    }
   },
   "screens" : [
     {

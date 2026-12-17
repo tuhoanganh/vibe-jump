@@ -913,10 +913,14 @@ class Core:
         self._command_reply(job.session_id, job.message_id, reply)
 
     def _command_reply(self, session_id: SessionId, message_id: int, reply: commands.CommandReply) -> None:
+        if reply.reaction is not None:
+            self._command_react(session_id, message_id, reply.reaction)
+            return
         self._add_note(str(session_id), asks.escape(reply.text), reply.silent, Priority.NOTICE, message_id)
 
-    def _command_react(self, session_id: SessionId, message_id: int) -> None:
-        self._add_note(str(session_id), "\U0001F440", True, Priority.REPLY, message_id, reaction=True)
+    def _command_react(self, session_id: SessionId, message_id: int,
+                       emoji: str = prompts.Reply.DELIVERED.reaction) -> None:
+        self._add_note(str(session_id), emoji, True, Priority.REPLY, message_id, reaction=True)
 
     def _on_screen_done(self, done: ScreenDone) -> None:
         job = done.job
@@ -1002,10 +1006,10 @@ class Core:
             self._prompt_actions(job.session_id, queue.settle(job.message_id, done.outcome, now), now)
 
     def _respond(self, session_id: SessionId, message_id: int, reply: prompts.Reply) -> None:
-        reaction = reply is prompts.Reply.DELIVERED
-        # The 👀 acknowledges the owner's own message, so it waits behind no answer queued after it.
-        self._add_note(str(session_id), reply.text, reply.silent, Priority.REPLY if reaction else Priority.NOTICE,
-                       message_id, reaction=reaction)
+        emoji = reply.reaction
+        # A reaction marks the owner's own message, so it waits behind no answer queued after it.
+        self._add_note(str(session_id), reply.text if emoji is None else emoji, reply.silent,
+                       Priority.NOTICE if emoji is None else Priority.REPLY, message_id, reaction=emoji is not None)
         self._log("tg prompt reply", sid=_sid8(session_id), msg=message_id, reply=reply)
 
     def _prompt_refs(self) -> list[list]:
@@ -1202,7 +1206,10 @@ class Core:
                 self._log(f"tg message failed {_sid8(op.session_id)}")
                 return True
             self._progress_sent(op.session_id, op.message, reply)
-            return self.messages.pop(op.message, None) is not None
+            sent = self.messages.pop(op.message, None) is not None
+            if sent and op.post.reply_to is not None:
+                self._respond(op.session_id, op.post.reply_to, prompts.Reply.ANSWERED)
+            return sent
         return False
 
     def _apply_agent_post(self, op: PostAgentList, reply, refused: bool) -> bool:
