@@ -347,6 +347,8 @@ def _check_parse() -> None:
         Command(None, 10, CommandName.KEY, "up", 1700000000))
     _eq(_item(_message(text="/rename two\nlines", date=1700000000), cfg),
         Command(None, 10, CommandName.RENAME, "two\nlines", 1700000000))
+    _eq(_item(_message(text="/now\ttwo\nlines", date=1700000000), cfg),
+        Command(None, 10, CommandName.NOW, "two\nlines", 1700000000))
     _eq(_item(_message(text="/status", date=True), cfg), Command(None, 10, CommandName.STATUS, "", None))
     _eq(_item(_message(text="/word now"), cfg), Text(None, 10, None, "/word now"))
     ok_cb = {"update_id": 1, "callback_query": {
@@ -4243,6 +4245,194 @@ def _check_hands_commands(tmp: Path) -> None:
     _eq(kill_outcome("claude x ", None)[0], "failed")
 
 
+def _check_core_now(tmp: Path) -> None:
+    log = _CaptureLog()
+    core = _command_core(log)
+    sid = model.SessionId(SID)
+    core.handle([_batch([_hook("PreToolUse", SID, pane="%1", tool_name="Bash",
+                              tool_input={"command": "true"})])], 1000.0)
+    core.handle([model.Update(core.last_update_id + 1, model.Text(42, 30, 1, "queued prompt"))], 1001.0)
+    refs = core.snapshot().prompts
+    _eq(refs, [[SID, 30]])
+    eff = _send_command(core, "now", "steer", message_id=41, now=1002.0)
+    job = next(j for j in eff.jobs if isinstance(j, model.NowJob))
+    _eq((job.session_id, job.pane, job.message_id, job.lines),
+        (sid, model.PaneId("%1"), 41, ("steer",)))
+    _eq(core.snapshot().prompts, refs)
+    _eq(core.echoes.take("steer", sid, 1002.5), 41)
+    core.echoes.remember("steer", sid, 1002.5, 41)
+    done = core.handle([model.NowDone(job, commands.NowOutcome.DELIVERED_BUSY)], 1002.6)
+    _eq(core.turn_prompts.get(sid), 41)
+    _eq(_has_reaction([op for op in done.ops if isinstance(op, model.SendNote)], 41), True)
+    echo = core.handle([_batch([_hook("UserPromptSubmit", SID, pane="%1", prompt="steer")])], 1002.7)
+    _eq(_messages(echo), [])
+    _eq(core.turn_prompts.get(sid), 41)
+
+    idle = _command_core()
+    idle.handle([_batch([_hook("Stop", SID, pane="%1", last_assistant_message="done")])], 1000.0)
+    eff2 = _send_command(idle, "now", "hello", message_id=42, now=1001.0)
+    job2 = next(j for j in eff2.jobs if isinstance(j, model.NowJob))
+    idle.handle([model.NowDone(job2, commands.NowOutcome.DELIVERED_IDLE)], 1001.0)
+    after = idle.handle([model.Update(idle.last_update_id + 1, model.Text(42, 50, 1, "after now"))], 1002.0)
+    _eq(idle.snapshot().prompts, [[SID, 50]])
+    _eq([op.html for op in after.ops if isinstance(op, model.SendNote) and op.reply_to == 50],
+        [asks.escape(prompts.Reply.QUEUED.text)])
+
+    for outcome, reply in [(commands.NowOutcome.DIALOG, commands.CommandReply.NOW_DIALOG),
+                           (commands.NowOutcome.DRAFT, commands.CommandReply.NOW_DRAFT),
+                           (commands.NowOutcome.UNKNOWN, commands.CommandReply.NOW_UNKNOWN),
+                           (commands.NowOutcome.NORMAL, commands.CommandReply.NOW_NORMAL),
+                           (commands.NowOutcome.ANSWER_BUSY, commands.CommandReply.ANSWER_BUSY),
+                           (commands.NowOutcome.FAILED, commands.CommandReply.TERMINAL_FAILED),
+                           (commands.NowOutcome.PARTIAL, commands.CommandReply.NOW_PARTIAL)]:
+        other = _command_core()
+        sent = _send_command(other, "now", "x", message_id=60)
+        sent_job = next(j for j in sent.jobs if isinstance(j, model.NowJob))
+        result = other.handle([model.NowDone(sent_job, outcome)], 1000.5)
+        note = next(op for op in result.ops if isinstance(op, model.SendNote))
+        _eq((note.html, note.silent, note.reply_to), (asks.escape(reply.text), reply.silent, 60))
+        _eq(other.echoes.take("x", sid, 1000.5), None)
+
+    for args, reply in (("", commands.CommandReply.NOW_USAGE),
+                        ("/compact", commands.CommandReply.NOW_COMMAND),
+                        ("a\x07", commands.CommandReply.NOW_CONTROL)):
+        bad = _send_command(core, "now", args, message_id=43)
+        _eq(([j for j in bad.jobs if isinstance(j, model.NowJob)], _command_notes(bad)),
+            ([], [(asks.escape(reply.text), 43)]))
+    stale = _send_command(core, "now", "x", message_id=45, sent_at=879, now=1000.0)
+    _eq((stale.jobs, _command_notes(stale)), ((), [(asks.escape(commands.CommandReply.STALE.text), 45)]))
+    ended_core = _command_core()
+    ended_core.handle([_batch([_hook("SessionEnd", SID, pane="%1", reason="other")])], 1000.0)
+    ended = _send_command(ended_core, "now", "x", message_id=46)
+    _eq((ended.jobs, _command_notes(ended)), ((), [(asks.escape(commands.CommandReply.ENDED.text), 46)]))
+    ro_core = _command_core(pane=None)
+    ro = _send_command(ro_core, "now", "x", message_id=47)
+    _eq((ro.jobs, _command_notes(ro)), ((), [(asks.escape(commands.CommandReply.READ_ONLY.text), 47)]))
+    ask = _command_core()
+    ask.handle([_batch([_hook("PermissionRequest", SID, pane="%1", tool_name="Bash",
+                              tool_input=BASH_ASK)])], 1000.0)
+    blocked = _send_command(ask, "now", "x", message_id=48)
+    _eq(([j for j in blocked.jobs if isinstance(j, model.NowJob)], _command_notes(blocked)),
+        ([], [(asks.escape(commands.CommandReply.NOW_DIALOG.text), 48)]))
+    texts = [fields for name, fields in log.events if name in ("tg command", "tg command done", "tg command now")]
+    _eq(any("steer" in repr(fields) for fields in texts), False)
+
+
+def _check_hands_now(tmp: Path) -> None:
+    locks = tmp / "now-locks"
+    locks.mkdir(exist_ok=True)
+    pane = model.PaneId("%7")
+    lock_file = locks / "pane-7.lock"
+    settings = tmp / "now-settings.json"
+    rule = "─" * 10
+
+    class Fake:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+            self.stdins: list[str | None] = []
+            self.reply = ""
+            self.pastes = 0
+            self.fail_after: int | None = None
+
+        def __call__(self, *args: str, stdin: str | None = None) -> str | None:
+            self.calls.append(args)
+            if args and args[0] == "display-message":
+                return self.reply
+            if args and args[0] == "load-buffer":
+                self.stdins.append(stdin)
+            if args and args[0] == "paste-buffer":
+                self.pastes += 1
+                if self.fail_after is not None and self.pastes > self.fail_after:
+                    return None
+            return ""
+
+    hands = tmux.Hands(queue.Queue(), queue.Queue(), locks=locks, settings=settings)
+    fake = Fake()
+    hands._tmux = fake
+
+    def job(lines: tuple[str, ...] = ("steer",), message_id: int = 1) -> model.NowJob:
+        return model.NowJob(model.SessionId(SID), pane, message_id, lines)
+
+    def run(screen: str, cursor: tuple[int, int] = (2, 1), lines: tuple[str, ...] = ("steer",)):
+        fake.calls.clear()
+        fake.stdins.clear()
+        fake.pastes = 0
+        fake.fail_after = None
+        lock_file.write_text("0")
+        fake.reply = f"{cursor[0]} {cursor[1]}\n{screen}"
+        return hands.do(job(lines))
+
+    def actions() -> list[tuple]:
+        out = []
+        for call in fake.calls:
+            if call[0] == "display-message":
+                continue
+            out.append(tuple("B" if part.startswith("vj-prompt-") else part for part in call))
+        return out
+
+    busy = "\n".join([rule, "❯ ", rule, "  esc to interrupt"])
+    done = run(busy)
+    _eq(done.outcome, commands.NowOutcome.DELIVERED_BUSY)
+    _eq(actions(), [("load-buffer", "-b", "B", "-"), ("paste-buffer", "-d", "-b", "B", "-t", "%7"),
+                    ("send-keys", "-t", "%7", "C-x"), ("send-keys", "-t", "%7", "C-s")])
+    _eq(fake.stdins, ["steer"])
+    _eq(any("Enter" in call or "C-c" in call for call in actions()), False)
+
+    idle_screen = "\n".join([rule, "❯ ", rule, " ? for shortcuts"])
+    _eq(run(idle_screen).outcome, commands.NowOutcome.DELIVERED_IDLE)
+    _eq(actions()[-1], ("send-keys", "-t", "%7", "Enter"))
+
+    draft = "\n".join([rule, "❯ hello", rule])
+    _eq(run(draft, cursor=(7, 1)).outcome, commands.NowOutcome.DRAFT)
+    _eq(actions(), [])
+    draft_multi = "\n".join([rule, "❯ one", "  two", rule])
+    _eq(run(draft_multi, cursor=(3, 1)).outcome, commands.NowOutcome.DRAFT)
+    _eq(actions(), [])
+
+    dialog = "\n".join(["❯ 1. Yes", "  2. No"])
+    _eq(run(dialog, cursor=(0, 0)).outcome, commands.NowOutcome.DIALOG)
+    _eq(actions(), [])
+    settings.write_text('{"editorMode": "vim"}')
+    normal = "\n".join([rule, "❯ ", rule, "  -- NORMAL --"])
+    _eq(run(normal).outcome, commands.NowOutcome.NORMAL)
+    _eq(actions(), [])
+    settings.unlink()
+    _eq(run("no box here", cursor=(0, 0)).outcome, commands.NowOutcome.UNKNOWN)
+    _eq(actions(), [])
+
+    lock_file.write_text("%.3f" % (time.time() - 0.5))
+    fake.reply = f"2 1\n{busy}"
+    fake.calls.clear()
+    _eq(hands.do(job()).outcome, commands.NowOutcome.DELIVERED_BUSY)
+    held = os.open(lock_file, os.O_RDWR)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        fake.calls.clear()
+        _eq(hands.do(job()).outcome, commands.NowOutcome.ANSWER_BUSY)
+        _eq(actions(), [])
+    finally:
+        os.close(held)
+
+    failed = run(busy, lines=("one", "two"))
+    _eq(failed.outcome, commands.NowOutcome.DELIVERED_BUSY)
+    fake.reply = f"2 1\n{busy}"
+    fake.calls.clear()
+    fake.stdins.clear()
+    fake.pastes = 0
+    fake.fail_after = 1
+    lock_file.write_text("0")
+    partial = hands.do(job(("one", "two")))
+    _eq(partial.outcome, commands.NowOutcome.PARTIAL)
+    _eq(any("C-c" in call for call in actions()), False)
+
+    try:
+        tmux.NOW_SEND_NOW = False
+        _eq(run(busy).outcome, commands.NowOutcome.DELIVERED_BUSY)
+        _eq(actions()[-1], ("send-keys", "-t", "%7", "Enter"))
+    finally:
+        tmux.NOW_SEND_NOW = True
+
+
 def _check_golden_commands(root: Path) -> tuple[int, int]:
     path = root / "commands" / "commands.json"
     if not path.exists():
@@ -4273,7 +4463,7 @@ def _check_golden_commands(root: Path) -> tuple[int, int]:
             command = commands.TopicCommand.parse(row["name"], row["args"])
             got = {"kind": command.kind}
             if command.value is not None:
-                got["value"] = command.value
+                got["value"] = list(command.value) if isinstance(command.value, tuple) else command.value
             want = {key: value for key, value in row.items() if key not in ("name", "args")}
             _eq([row["name"], row["args"], got], [row["name"], row["args"], want])
 
@@ -4305,8 +4495,32 @@ def _check_golden_commands(root: Path) -> tuple[int, int]:
             _eq([case["name"], commands.render_screen(rows, case["columns"], case["height"])],
                 [case["name"], case["html"]])
 
+    def now_boxes() -> None:
+        for case in document["now_boxes"]:
+            lines = []
+            for row in case["rows"]:
+                faint = set(row["faint"])
+                lines.append("".join(f"\x1b[2m{ch}\x1b[0m" if index in faint else ch
+                                     for index, ch in enumerate(row["text"])))
+            screen = "\n".join(lines)
+            cursor = case["cursor"]
+            box = prompts.classify_box(screen, cursor["x"], cursor["row"], vim=case["vim"], busy_ok=True)
+            plain = prompts.classify_box(screen, cursor["x"], cursor["row"], vim=case["vim"], busy_ok=False)
+            _eq([case["name"], box.kind.value, box.busy, plain.kind.value],
+                [case["name"], case["kind"], case["busy"], case["kind_without_busy"]])
+
+    def now_keys() -> None:
+        want = {
+            "submit_busy": {"bytes": commands.NowKey.SUBMIT_BUSY_BYTES,
+                            "tmux": list(commands.NowKey.submit(True))},
+            "submit_idle": {"bytes": commands.NowKey.SUBMIT_IDLE_BYTES,
+                            "tmux": list(commands.NowKey.submit(False))},
+        }
+        _eq(want, document["now_keys"])
+
     for name, check in [("texts", texts), ("parses", parses), ("decisions", decisions), ("keys", keys),
-                        ("replies", replies), ("screens", screens)]:
+                        ("replies", replies), ("screens", screens), ("now_boxes", now_boxes),
+                        ("now_keys", now_keys)]:
         try:
             check()
         except Exception as err:
@@ -4365,8 +4579,14 @@ def _check_box_fixtures(root: Path) -> tuple[int, int]:
         try:
             want = manifest["screens"][name]["vm"]
             x, y = (int(part) for part in (folder / f"{name}.cursor").read_text().split()[:2])
-            got = prompts.classify_box((folder / f"{name}.ansi.txt").read_text(encoding="utf-8"), x, y)
+            ansi = (folder / f"{name}.ansi.txt").read_text(encoding="utf-8")
+            got = prompts.classify_box(ansi, x, y)
             _eq(got.kind.value, want)
+            busy_ok = prompts.classify_box(ansi, x, y, busy_ok=True)
+            if name in ("busy-early", "busy-mid"):
+                _eq((busy_ok.kind.value, busy_ok.busy), ("empty", True))
+            else:
+                _eq((busy_ok.kind.value, busy_ok.busy), (want, False))
         except Exception as err:
             failed += 1
             print(f"FAIL box fixture {name} ({err!r})")
@@ -4390,6 +4610,8 @@ def _replay_prompt_steps(steps: list) -> int:
             out = fifo.settle(step["id"], prompts.Outcome(step["outcome"]), now)
         elif do == "tick":
             out = fifo.tick(now)
+        elif do == "now":
+            out = fifo.typed_now(now)
         else:
             raise AssertionError(f"step {index} does {do!r}")
         got = [["reply", action.message_id, action.reply.value] if isinstance(action, prompts.Respond)
@@ -4614,6 +4836,10 @@ def main(argv: list[str]) -> int:
              "the topic KILLED", lambda: _check_core_kill_confirm(tmp)),
             ("Hands keys and kills through the pane lock and renders a screen with no lock",
              lambda: _check_hands_commands(tmp)),
+            ("a /now jumps ahead of queued prompts, threads the turn's reply, and maps every refusal",
+             lambda: _check_core_now(tmp)),
+            ("Hands types /now into a busy box with C-x C-s, an idle box with Enter, and refuses a draft or lock",
+             lambda: _check_hands_now(tmp)),
         ]
         for name, check in checks:
             try:

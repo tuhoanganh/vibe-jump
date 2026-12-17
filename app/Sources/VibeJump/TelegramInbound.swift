@@ -22,7 +22,7 @@ struct TelegramParse: Equatable, Sendable {
 }
 
 enum TelegramCommandName: String, Sendable {
-    case screen, esc, interrupt, key, kill, rename, status, list, new
+    case screen, esc, interrupt, key, kill, rename, status, now, list, new
 }
 
 struct TelegramChat: Decodable, Equatable, Sendable { let id: Int64? }

@@ -283,6 +283,14 @@ struct PromptQueue: Sendable {
 
     mutating func tick(now: TimeInterval) -> [PromptAction] { drain(now: now) }
 
+    mutating func typedNow(now: TimeInterval) -> [PromptAction] {
+        if inflight == nil, GateDecision.decide(state) == .deliver {
+            moveDeadline = now + Self.moveWait
+            movedInFlight = false
+        }
+        return []
+    }
+
     private mutating func drain(now: TimeInterval) -> [PromptAction] {
         if let moveDeadline, now >= moveDeadline { self.moveDeadline = nil }
         guard inflight == nil, moveDeadline == nil, !items.isEmpty else { return [] }
@@ -294,6 +302,11 @@ struct PromptQueue: Sendable {
         retryAt = nil
         return [.dispatch(head.id, lines: head.lines)]
     }
+}
+
+struct BoxRead: Equatable, Sendable {
+    let kind: BoxKind
+    let busy: Bool
 }
 
 enum BoxKind: String, Sendable {
@@ -309,39 +322,57 @@ enum PromptBox {
     /// text, a Tab-accepted suggestion included, is not. The box is empty only when it is blank once faint cells are
     /// blanked, so text the owner typed that looks like the placeholder is a draft, and only with the cursor right
     /// after the marker, where every measured empty box put it.
-    static func classify(_ screen: StyledScreen, vim: Bool = false) -> BoxKind {
+    static func classify(_ screen: StyledScreen, vim: Bool = false, busyOK: Bool = false) -> BoxRead {
         var lines = screen.lines
-        guard let (marker, bottom) = box(in: lines) else { return classifyPlain(lines.joined(separator: "\n"), vim: vim) }
+        guard let (marker, bottom) = box(in: lines) else {
+            return classifyPlain(lines.joined(separator: "\n"), vim: vim, busyOK: busyOK)
+        }
         for row in marker..<bottom {
             lines[row] = screen.rows[row].enumerated().map { column, cell in
                 cell.faint && (row > marker || column >= 2) ? " " : cell.text
             }.joined()
         }
-        let kind = classifyPlain(lines.joined(separator: "\n"), vim: vim)
-        guard kind == .empty else { return kind }
+        let read = classifyPlain(lines.joined(separator: "\n"), vim: vim, busyOK: busyOK)
+        guard read.kind == .empty else { return read }
         let blank = lines[marker].dropFirst(2).allSatisfy(\.isWhitespace)
-        return blank && screen.cursor == StyledScreen.Cursor(x: 2, row: marker) ? .empty : .draft
+        return BoxRead(kind: blank && screen.cursor == StyledScreen.Cursor(x: 2, row: marker) ? .empty : .draft,
+                       busy: read.busy)
     }
 
-    static func classifyPlain(_ screen: String, vim: Bool = false) -> BoxKind {
+    static func classifyPlain(_ screen: String, vim: Bool = false, busyOK: Bool = false) -> BoxRead {
         let lines = screen.components(separatedBy: "\n")
         if let (marker, bottom) = box(in: lines) {
             let footer = lines[(bottom + 1)...].filter { !$0.allSatisfy(\.isWhitespace) }
-            if footer.first?.contains("esc to interrupt") == true { return .busy }
-            if footer.first?.lowercased().contains("again to exit") == true { return .unknown }
-            if vim && !footer.contains(where: { $0.contains("-- INSERT --") }) { return .normal }
+            var busy = false
+            if footer.first?.contains("esc to interrupt") == true {
+                if !busyOK { return BoxRead(kind: .busy, busy: false) }
+                busy = true
+            }
+            if footer.first?.lowercased().contains("again to exit") == true {
+                return BoxRead(kind: .unknown, busy: false)
+            }
+            if vim && !footer.contains(where: { $0.contains("-- INSERT --") }) {
+                return BoxRead(kind: .normal, busy: busy)
+            }
             let first = String(lines[marker].dropFirst(2)).trimmingCharacters(in: .whitespaces)
             let rest = lines[(marker + 1)..<bottom]
-            guard rest.allSatisfy({ $0.allSatisfy(\.isWhitespace) }) else { return .draft }
-            return first.isEmpty || isPlaceholder(first) ? .empty : .draft
+            guard rest.allSatisfy({ $0.allSatisfy(\.isWhitespace) }) else {
+                return BoxRead(kind: .draft, busy: busy)
+            }
+            return BoxRead(kind: first.isEmpty || isPlaceholder(first) ? .empty : .draft, busy: busy)
         }
-        return lines.contains(where: isPointer) ? .dialog : .unknown
+        return BoxRead(kind: lines.contains(where: isPointer) ? .dialog : .unknown, busy: false)
     }
 
     static func box(in lines: [String]) -> (marker: Int, bottom: Int)? {
         guard let marker = lines.indices.last(where: { $0 > 0 && isMarker(lines[$0]) && isRule(lines[$0 - 1]) }),
               let bottom = lines.indices.first(where: { $0 > marker && isRule(lines[$0]) }) else { return nil }
         return (marker, bottom)
+    }
+
+    static func boxText(in lines: [String]) -> String? {
+        guard let (marker, bottom) = box(in: lines) else { return nil }
+        return lines[marker...bottom].joined(separator: "\n")
     }
 
     /// Claude Code's startup hint, `Try "<example>"`, measured on 2.1.337 and 2.1.346 (fixtures/claude-2.1.346-mac).

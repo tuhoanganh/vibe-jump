@@ -23,8 +23,10 @@ private final class CommandLog: @unchecked Sendable {
 @MainActor private final class FakeCommandTerminal: MacCommandTerminalProtocol {
     var screenHTML: String? = "80x24\n<pre>screen</pre>"
     var keyResult = true
+    var nowOutcomes: [NowOutcome] = [.deliveredBusy]
     private(set) var screens: [SessionPlace?] = []
     private(set) var keys: [(SessionPlace?, CommandKey)] = []
+    private(set) var nowCalls: [(SessionPlace?, [String], String)] = []
 
     func screen(place: SessionPlace?) -> String? {
         screens.append(place)
@@ -34,6 +36,11 @@ private final class CommandLog: @unchecked Sendable {
     func key(place: SessionPlace?, key: CommandKey) -> Bool {
         keys.append((place, key))
         return keyResult
+    }
+
+    func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome {
+        nowCalls.append((place, lines, sid8))
+        return nowOutcomes.isEmpty ? .failed : nowOutcomes.removeFirst()
     }
 }
 
@@ -91,6 +98,78 @@ private final class CommandLog: @unchecked Sendable {
             return to
         }
     }
+
+    func notices() -> [(Int, PromptReply)] {
+        recorder.take().compactMap { op in
+            guard case .notice(_, _, let to, let reply, _) = op else { return nil }
+            return (to, reply)
+        }
+    }
+
+    func answers() -> [String] {
+        recorder.take().compactMap { op -> String? in
+            guard case .postMessage(_, _, let post) = op, !post.silent else { return nil }
+            return op.calls(chatId: -100).map { call -> String in
+                let fields = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
+                guard let reply = fields["reply_parameters"] as? [String: Any] else { return "-" }
+                let lenient = reply["allow_sending_without_reply"] as? Bool == true
+                return "\(reply["message_id"] as? Int ?? 0)" + (lenient ? "" : " strict")
+            }.joined(separator: ",")
+        }
+    }
+
+    func echoes() -> Int {
+        recorder.take().filter {
+            if case .postMessage(_, _, let post) = $0 {
+                post.parts.first?.hasPrefix(PromptEchoes.echoHeader) == true
+            } else {
+                false
+            }
+        }.count
+    }
+
+    var pendingFile: String {
+        (try? String(contentsOf: dir.appendingPathComponent(PendingPersistence.fileName), encoding: .utf8)) ?? ""
+    }
+}
+
+@MainActor private final class NowScript: ITermScripting {
+    struct Typed: Equatable {
+        let expectedBox: String
+        let text: String
+        let submit: String
+    }
+
+    var styled: Result<StyledScreen, ITermAPIFailure>
+    var typing: [ITermTyping]
+    private(set) var typed: [Typed] = []
+    private(set) var reads = 0
+
+    init(rows: [String], cursor: (Int, Int) = (2, 1), typing: [ITermTyping] = [.sent]) {
+        styled = .success(StyledScreen(
+            rows: rows.map { Array($0).map { StyledScreen.Cell(text: String($0), faint: false) } },
+            cursor: StyledScreen.Cursor(x: cursor.0, row: cursor.1)))
+        self.typing = typing
+    }
+
+    func screen(session: String) -> ITermScreen {
+        reads += 1
+        return .text(styledLines)
+    }
+
+    var styledLines: String {
+        if case .success(let screen) = styled { return screen.lines.joined(separator: "\n") }
+        return ""
+    }
+
+    func styledScreen(session: String) -> Result<StyledScreen, ITermAPIFailure> { styled }
+
+    func type(session: String, expected: String, text: String) -> ITermTyping { .failed(0) }
+
+    func typeNow(session: String, expectedBox: String, text: String, submit: String) -> ITermTyping {
+        typed.append(Typed(expectedBox: expectedBox, text: text, submit: submit))
+        return typing.isEmpty ? .failed(0) : typing.removeFirst()
+    }
 }
 
 private final class CommandBox: @unchecked Sendable {
@@ -137,7 +216,7 @@ extension SelfTest {
 
     private static let commandTexts: [String] = [
         "/screen", "/key enter", "/key\tup", "/rename two\nlines", "/key@vjbot esc", "/key@other esc",
-        "/compact", "/list", "/new host ~/x",
+        "/compact", "/list", "/new host ~/x", "/now hi", "/now\ttwo\nlines", "/now@vjbot hi", "/now",
     ]
 
     private static let parseCases: [(String, String)] = {
@@ -148,6 +227,8 @@ extension SelfTest {
             ("rename", String(repeating: "a", count: 65)),
             ("rename", "émoji 👨‍👩‍👧"),
             ("list", ""), ("new", ""),
+            ("now", ""), ("now", "   "), ("now", "\n\nhi"), ("now", "a\nb"), ("now", "/compact"),
+            ("now", "  !ls"), ("now", "a\u{0007}"), ("now", "ends\\"), ("now", "émoji 👨‍👩‍👧"),
         ]
         for key in CommandKey.allCases { cases.append(("key", key.rawValue)) }
         for word in ["return", "escape", "btab", "s-tab", "c-u", "ctrl-c", "c-c", "Enter", "ENTER", "0", "10",
@@ -159,7 +240,7 @@ extension SelfTest {
 
     private static let topicCommandCases: [(String, TopicCommand)] = [
         ("screen", .screen), ("esc", .esc), ("interrupt", .interrupt), ("key", .key(.up)),
-        ("rename", .rename("name")), ("kill", .kill), ("status", .status),
+        ("rename", .rename("name")), ("kill", .kill), ("status", .status), ("now", .now(["hi"])),
     ]
 
     private static func commandJSON(_ command: TopicCommand) -> [String: Any] {
@@ -171,6 +252,7 @@ extension SelfTest {
         case .rename(let name): ["kind": "rename", "value": name]
         case .kill: ["kind": "kill"]
         case .status: ["kind": "status"]
+        case .now(let lines): ["kind": "now", "value": lines]
         case .general(let name): ["kind": "general", "value": name]
         case .usage(let reply): ["kind": "usage", "value": reply.rawValue]
         }
@@ -182,6 +264,7 @@ extension SelfTest {
         case .reply(let reply): object["value"] = reply.rawValue
         case .key(let key): object["value"] = key.rawValue
         case .rename(let name): object["value"] = name
+        case .now(let lines): object["value"] = lines
         default: break
         }
         return object
@@ -212,7 +295,7 @@ extension SelfTest {
                 }
             }
         }
-        for (_, command) in [topicCommandCases[1], topicCommandCases[6]] {
+        for (_, command) in [topicCommandCases[1], topicCommandCases[6], topicCommandCases[7]] {
             for host in [CommandHost.mac, .vm] {
                 rows.append(decisionRow(command, CommandState(gate: GateState(phase: .done, topicOpen: false),
                                                               host: host)))
@@ -225,6 +308,66 @@ extension SelfTest {
             }
         }
         return rows
+    }
+
+    private struct NowBoxCase {
+        let name: String
+        let rows: [(String, [Int])]
+        let cursor: (x: Int, row: Int)
+        let vim: Bool
+
+        var styled: StyledScreen {
+            StyledScreen(rows: rows.map { text, faint in
+                let mark = Set(faint)
+                return Array(text).enumerated().map { index, char in
+                    StyledScreen.Cell(text: String(char), faint: mark.contains(index))
+                }
+            }, cursor: StyledScreen.Cursor(x: cursor.x, row: cursor.row))
+        }
+    }
+
+    private static let nowBoxCases: [NowBoxCase] = {
+        let rule = String(repeating: "─", count: 10)
+        let busy = "  esc to interrupt"
+        let suggestion = "Try \"fix\""
+        return [
+            NowBoxCase(name: "busy-empty", rows: [(rule, []), ("❯ ", []), (rule, []), (busy, [])],
+                       cursor: (2, 1), vim: false),
+            NowBoxCase(name: "busy-draft", rows: [(rule, []), ("❯ hello", []), (rule, []), (busy, [])],
+                       cursor: (7, 1), vim: false),
+            NowBoxCase(name: "busy-suggestion", rows: [
+                (rule, []), ("❯ " + suggestion, Array(2..<(2 + suggestion.count))), (rule, []), (busy, []),
+            ], cursor: (2, 1), vim: false),
+            NowBoxCase(name: "idle-empty", rows: [(rule, []), ("❯ ", []), (rule, []), (" ? for shortcuts", [])],
+                       cursor: (2, 1), vim: false),
+            NowBoxCase(name: "placeholder", rows: [(rule, []), ("❯ Try \"npm test\"", []), (rule, [])],
+                       cursor: (2, 1), vim: false),
+            NowBoxCase(name: "dialog", rows: [("❯ 1. Yes", []), ("  2. No", [])], cursor: (0, 0), vim: false),
+            NowBoxCase(name: "again-to-exit", rows: [
+                (rule, []), ("❯ ", []), (rule, []), ("  Press again to exit", []),
+            ], cursor: (2, 1), vim: false),
+            NowBoxCase(name: "vim-normal", rows: [(rule, []), ("❯ ", []), (rule, []), ("  -- NORMAL --", [])],
+                       cursor: (2, 1), vim: true),
+        ]
+    }()
+
+    private static func nowBoxes() -> [[String: Any]] {
+        nowBoxCases.map { item in
+            let read = PromptBox.classify(item.styled, vim: item.vim, busyOK: true)
+            let plain = PromptBox.classify(item.styled, vim: item.vim, busyOK: false)
+            return ["name": item.name,
+                    "rows": item.rows.map { ["text": $0.0, "faint": $0.1] },
+                    "cursor": ["x": item.cursor.x, "row": item.cursor.row],
+                    "vim": item.vim,
+                    "kind": read.kind.rawValue, "busy": read.busy, "kind_without_busy": plain.kind.rawValue]
+        }
+    }
+
+    private static func nowKeys() -> [String: [String: Any]] {
+        let busy = NowKey.submit(busy: true)
+        let idle = NowKey.submit(busy: false)
+        return ["submit_busy": ["bytes": busy.bytes, "tmux": busy.tmux],
+                "submit_idle": ["bytes": idle.bytes, "tmux": idle.tmux]]
     }
 
     private struct ScreenCase {
@@ -301,6 +444,7 @@ extension SelfTest {
         let document: [String: Any] = [
             "case": "commands", "texts": texts, "parses": parses, "decisions": decisionGrid(),
             "replies": replies, "keys": keys, "screens": screens,
+            "now_boxes": nowBoxes(), "now_keys": nowKeys(),
         ]
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
@@ -339,6 +483,69 @@ extension SelfTest {
         checkCommandPure()
         await checkCommandBridge()
         await checkCommandPoller()
+        await checkNowDelivery()
+    }
+
+    private static func checkNowDelivery() async {
+        let rule = String(repeating: "─", count: 10)
+        let place = SessionPlace.iterm("w0t1p0:637FAEA7-70E8-4C79-B9BD-68BFD7719091")
+        let busy = [rule, "❯ ", rule, "  esc to interrupt"]
+        let busyScript = NowScript(rows: busy)
+        let busyDelivery = MacNowDelivery(script: busyScript, vim: { false }, log: { _ in })
+        let busyOutcome = await busyDelivery.now(place: place, lines: ["steer"], sid8: "b6f2544e")
+        check("now delivery: a busy box types then sends Ctrl+X Ctrl+S",
+              busyOutcome == .deliveredBusy && busyScript.typed.count == 1
+                  && busyScript.typed.first?.text == "steer"
+                  && busyScript.typed.first?.submit == "\u{18}\u{13}"
+                  && busyScript.typed.first?.expectedBox == ["❯ ", rule].joined(separator: "\n"),
+              "\(busyOutcome) \(busyScript.typed)")
+
+        let idle = [rule, "❯ ", rule, " ? for shortcuts"]
+        let idleScript = NowScript(rows: idle)
+        let idleOutcome = await MacNowDelivery(script: idleScript, vim: { false }, log: { _ in })
+            .now(place: place, lines: ["hi"], sid8: "b6f2544e")
+        check("now delivery: an idle box sends Enter",
+              idleOutcome == .deliveredIdle && idleScript.typed.first?.submit == "\r",
+              "\(idleOutcome) \(idleScript.typed)")
+
+        for (name, rows, cursor, want) in [
+            ("draft", [rule, "❯ hello", rule], (7, 1), NowOutcome.draft),
+            ("dialog", ["❯ 1. Yes", "  2. No"], (0, 0), NowOutcome.dialog),
+            ("unknown", ["no box"], (0, 0), NowOutcome.unknown),
+        ] as [(String, [String], (Int, Int), NowOutcome)] {
+            let script = NowScript(rows: rows, cursor: cursor)
+            let outcome = await MacNowDelivery(script: script, vim: { false }, log: { _ in })
+                .now(place: place, lines: ["x"], sid8: "b6f2544e")
+            check("now delivery: \(name) refuses with nothing typed",
+                  outcome == want && script.typed.isEmpty, "\(outcome)")
+        }
+        let normal = NowScript(rows: [rule, "❯ ", rule, "  -- NORMAL --"])
+        let normalOutcome = await MacNowDelivery(script: normal, vim: { true }, log: { _ in })
+            .now(place: place, lines: ["x"], sid8: "b6f2544e")
+        check("now delivery: vim normal mode refuses with nothing typed",
+              normalOutcome == .normal && normal.typed.isEmpty, "\(normalOutcome)")
+
+        let changed = NowScript(rows: busy, typing: [.changed, .sent])
+        let changedOutcome = await MacNowDelivery(script: changed, vim: { false }, log: { _ in })
+            .now(place: place, lines: ["steer"], sid8: "b6f2544e")
+        check("now delivery: one changed read retries once",
+              changedOutcome == .deliveredBusy && changed.typed.count == 2, "\(changedOutcome)")
+        let twice = NowScript(rows: busy, typing: [.changed, .changed])
+        let twiceOutcome = await MacNowDelivery(script: twice, vim: { false }, log: { _ in })
+            .now(place: place, lines: ["steer"], sid8: "b6f2544e")
+        check("now delivery: changed twice is unknown",
+              twiceOutcome == .unknown && twice.typed.count == 2, "\(twiceOutcome)")
+
+        let partial = NowScript(rows: busy, typing: [.partial(1)])
+        let partialOutcome = await MacNowDelivery(script: partial, vim: { false }, log: { _ in })
+            .now(place: place, lines: ["steer"], sid8: "b6f2544e")
+        check("now delivery: a partial write reports partial",
+              partialOutcome == .partial, "\(partialOutcome)")
+        let none = NowScript(rows: busy)
+        let noneOutcome = await MacNowDelivery(script: none, vim: { false }, log: { _ in })
+            .now(place: nil, lines: ["x"], sid8: "b6f2544e")
+        check("now delivery: no iTerm2 place fails before reading",
+              noneOutcome == .failed && none.reads == 0 && none.typed.isEmpty, "\(noneOutcome)")
     }
 
     private static func checkCommandParser() async {
@@ -373,6 +580,13 @@ extension SelfTest {
             case "/list": .command(threadId: 60, messageId: 11, name: "list", args: "", sentAt: 1_800_000_000)
             case "/new host ~/x": .command(threadId: 60, messageId: 11, name: "new", args: "host ~/x",
                                            sentAt: 1_800_000_000)
+            case "/now hi": .command(threadId: 60, messageId: 11, name: "now", args: "hi",
+                                     sentAt: 1_800_000_000)
+            case "/now\ttwo\nlines": .command(threadId: 60, messageId: 11, name: "now", args: "two\nlines",
+                                               sentAt: 1_800_000_000)
+            case "/now@vjbot hi": .command(threadId: 60, messageId: 11, name: "now", args: "hi",
+                                           sentAt: 1_800_000_000)
+            case "/now": .command(threadId: 60, messageId: 11, name: "now", args: "", sentAt: 1_800_000_000)
             default: .drop(.kind)
             }
             check("parser: \(text.debugDescription)", parsed.inbound == want, "\(parsed.inbound)")
@@ -392,6 +606,11 @@ extension SelfTest {
             ("rename", String(repeating: "a", count: 64), .rename(String(repeating: "a", count: 64))),
             ("rename", String(repeating: "a", count: 65), .usage(.renameLong)),
             ("rename", "émoji 👨‍👩‍👧", .rename("émoji 👨‍👩‍👧")),
+            ("now", "", .usage(.nowUsage)), ("now", "   ", .usage(.nowUsage)),
+            ("now", "\n\nhi", .now(["hi"])), ("now", "a\nb", .now(["a", "b"])),
+            ("now", "/compact", .usage(.nowCommand)), ("now", "  !ls", .usage(.nowCommand)),
+            ("now", "a\u{0007}", .usage(.nowControl)), ("now", "ends\\", .now(["ends\\ "])),
+            ("now", "émoji 👨‍👩‍👧", .now(["émoji 👨‍👩‍👧"])),
         ]
         check("commands parse table has 15 or more rows", expects.count >= 15, "\(expects.count)")
         for (name, args, want) in expects {
@@ -446,6 +665,13 @@ extension SelfTest {
             (.rename("n"), CommandState(gate: GateState(phase: .working)), .rename("n")),
             (.status, CommandState(gate: GateState(phase: .ended)), .reply(.ended)),
             (.status, CommandState(gate: GateState(phase: .done)), .status),
+            (.now(["hi"]), CommandState(gate: GateState(phase: .working)), .now(["hi"])),
+            (.now(["hi"]), CommandState(gate: GateState(phase: .done)), .now(["hi"])),
+            (.now(["hi"]), CommandState(gate: GateState(phase: .permission)), .reply(.nowDialog)),
+            (.now(["hi"]), CommandState(gate: GateState(phase: .done, ask: true)), .reply(.nowDialog)),
+            (.now(["hi"]), CommandState(gate: GateState(phase: .working, terminal: false)), .reply(.readOnly)),
+            (.now(["hi"]), CommandState(host: .mac, age: 121), .reply(.stale)),
+            (.now(["hi"]), CommandState(host: .vm, age: 120), .now(["hi"])),
         ]
         check("decision table has 20 or more rows", decisions.count >= 20, "\(decisions.count)")
         for (command, state, want) in decisions {
@@ -601,6 +827,99 @@ extension SelfTest {
         check("bridge: a queued prompt stays queued after /esc",
               before.contains("\"messageId\":70") && before == after && rig2.terminal.keys.last?.1 == .esc,
               "\(before) | \(after)")
+
+        let nowRig = CommandRig(dir: commandDir("now-busy"))
+        defer { try? FileManager.default.removeItem(at: nowRig.dir) }
+        nowRig.apply(.preToolUse(SelfTest.tool("Bash")))
+        nowRig.bridge.prompt(thread: 55, messageId: 80, text: "PROMPT-SENTINEL waiting")
+        _ = nowRig.notices()
+        let refsBefore = nowRig.pendingFile
+        nowRig.terminal.nowOutcomes = [.deliveredBusy]
+        await nowRig.command("now", "steer", messageId: 81)
+        check("bridge: a busy /now types through and reacts",
+              nowRig.terminal.nowCalls.count == 1 && nowRig.terminal.nowCalls.first?.1 == ["steer"]
+                  && nowRig.reactions() == [81], "\(nowRig.terminal.nowCalls)")
+        check("bridge: a busy /now leaves the queued prompt refs alone", nowRig.pendingFile == refsBefore)
+        nowRig.apply(.userPromptSubmit(prompt: "steer"))
+        check("bridge: the steered prompt's echo posts nothing", nowRig.echoes() == 0)
+        nowRig.apply(.stop(lastAssistantMessage: "Done."))
+        check("bridge: the steered turn's reply answers the /now message", nowRig.answers() == ["81"],
+              "\(nowRig.answers())")
+
+        let nowIdle = CommandRig(dir: commandDir("now-idle"))
+        defer { try? FileManager.default.removeItem(at: nowIdle.dir) }
+        nowIdle.apply(.stop(lastAssistantMessage: "Ready."))
+        nowIdle.terminal.nowOutcomes = [.deliveredIdle]
+        await nowIdle.command("now", "hello", messageId: 82)
+        check("bridge: an idle /now types and reacts",
+              nowIdle.terminal.nowCalls.first?.1 == ["hello"] && nowIdle.reactions() == [82])
+        nowIdle.bridge.prompt(thread: 55, messageId: 83, text: "PROMPT-SENTINEL right after")
+        check("bridge: a prompt right after an idle /now is queued",
+              nowIdle.notices().map { "\($0.0) \($0.1.rawValue)" } == ["83 queued"],
+              "\(nowIdle.notices())")
+
+        let nowDraft = CommandRig(dir: commandDir("now-draft"))
+        defer { try? FileManager.default.removeItem(at: nowDraft.dir) }
+        nowDraft.apply(.stop(lastAssistantMessage: "Ready."))
+        nowDraft.terminal.nowOutcomes = [.draft]
+        await nowDraft.command("now", "x", messageId: 84)
+        check("bridge: /now on a draft refuses now_draft",
+              nowDraft.replies().map(\.text) == [CommandReply.nowDraft.text]
+                  && nowDraft.terminal.nowCalls.count == 1)
+        nowDraft.terminal.nowOutcomes = [.partial]
+        await nowDraft.command("now", "x", messageId: 85)
+        let partial = nowDraft.replies()
+        check("bridge: /now partial is not silent",
+              partial.map(\.text) == [CommandReply.nowPartial.text] && partial.first?.silent == false)
+
+        let nowAsk = CommandRig(dir: commandDir("now-ask"))
+        defer { try? FileManager.default.removeItem(at: nowAsk.dir) }
+        nowAsk.apply(.stop(lastAssistantMessage: "Ready."))
+        nowAsk.store.apply(SelfTest.hook(.permissionRequest(SelfTest.tool("Bash"), suggestions: []),
+                                         session: nowAsk.sid, host: nil, pane: nil, iterm: nowAsk.hookIterm))
+        _ = nowAsk.replies()
+        await nowAsk.command("now", "x", messageId: 86)
+        check("bridge: /now with an ask pending replies now_dialog and reads no box",
+              nowAsk.replies().map(\.text) == [CommandReply.nowDialog.text]
+                  && nowAsk.terminal.nowCalls.isEmpty)
+
+        let nowEnded = CommandRig(dir: commandDir("now-ended"))
+        defer { try? FileManager.default.removeItem(at: nowEnded.dir) }
+        nowEnded.apply(.sessionEnd(reason: "other"))
+        await nowEnded.command("now", "x", messageId: 87)
+        check("bridge: /now in an ended session replies ended and types nothing",
+              nowEnded.replies().map(\.text) == [CommandReply.ended.text]
+                  && nowEnded.terminal.nowCalls.isEmpty)
+        let nowReadOnly = CommandRig(dir: commandDir("now-ro"), iterm: nil)
+        defer { try? FileManager.default.removeItem(at: nowReadOnly.dir) }
+        nowReadOnly.apply(.stop(lastAssistantMessage: "Ready."))
+        await nowReadOnly.command("now", "x", messageId: 88)
+        check("bridge: /now with no iTerm2 place replies read_only",
+              nowReadOnly.replies().map(\.text) == [CommandReply.readOnly.text]
+                  && nowReadOnly.terminal.nowCalls.isEmpty)
+        nowIdle.terminal.nowOutcomes = [.failed]
+        let idleCalls = nowIdle.terminal.nowCalls.count
+        await nowIdle.command("now", "x", messageId: 89, sentAt: Int(nowIdle.now.timeIntervalSince1970) - 121)
+        check("bridge: a stale /now replies stale and types nothing",
+              nowIdle.replies().map(\.text) == [CommandReply.stale.text]
+                  && nowIdle.terminal.nowCalls.count == idleCalls)
+        await nowIdle.command("now", "/compact", messageId: 90)
+        check("bridge: /now /compact replies now_command and types nothing",
+              nowIdle.replies().map(\.text) == [CommandReply.nowCommand.text]
+                  && nowIdle.terminal.nowCalls.count == idleCalls)
+        await nowIdle.command("now", "", messageId: 91)
+        check("bridge: /now alone replies now_usage and types nothing",
+              nowIdle.replies().map(\.text) == [CommandReply.nowUsage.text]
+                  && nowIdle.terminal.nowCalls.count == idleCalls)
+        nowIdle.terminal.nowOutcomes = [.failed]
+        await nowIdle.command("now", "x", messageId: 92)
+        check("bridge: a failed /now read replies terminal_failed once",
+              nowIdle.replies().map(\.text) == [CommandReply.terminalFailed.text]
+                  && nowIdle.terminal.nowCalls.count == idleCalls + 1)
+        check("bridge: no /now text reaches the log",
+              !nowRig.log.all.contains { $0.contains("steer") }
+                  && !nowIdle.log.all.contains { $0.contains("PROMPT-SENTINEL") }
+                  && !nowIdle.log.all.contains { $0.contains("compact") })
         check("bridge: no command args reach the log", !rig.log.all.contains { $0.contains("S43 name") }
                   && !rig.log.all.contains { $0.contains("bogus") } && !rig.log.all.contains { $0.contains("queued prompt") },
               rig.log.all.joined(separator: "|"))

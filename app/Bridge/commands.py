@@ -163,6 +163,16 @@ class TopicCommand:
         lowered = name.lower()
         if lowered in ("screen", "esc", "interrupt", "kill", "status"):
             return cls(lowered)
+        if lowered == "now":
+            rest = args.lstrip(" \t\n")
+            kind, lines = prompts.verdict(rest)
+            if kind is prompts.Verdict.BLANK:
+                return cls("usage", CommandReply.NOW_USAGE.value)
+            if kind is prompts.Verdict.COMMAND:
+                return cls("usage", CommandReply.NOW_COMMAND.value)
+            if kind is prompts.Verdict.CONTROL:
+                return cls("usage", CommandReply.NOW_CONTROL.value)
+            return cls("now", lines)
         if lowered == "key":
             word = args.strip()
             if not word or any(ch.isspace() for ch in word):
@@ -213,12 +223,15 @@ class CommandPlan:
             return CommandAction("reply", command.value)
         if prompts.decide(state.gate()).value == "ended":
             return CommandAction("reply", CommandReply.ENDED.value)
-        if command.kind in ("esc", "interrupt", "key", "kill") and state.age is not None and state.age > 120:
+        if command.kind in ("esc", "interrupt", "key", "kill", "now") \
+                and state.age is not None and state.age > 120:
             return CommandAction("reply", CommandReply.STALE.value)
         if command.kind == "kill" and state.host == "mac":
             return CommandAction("reply", CommandReply.KILL_MAC.value)
-        if not state.terminal and command.kind in ("screen", "esc", "interrupt", "key", "kill"):
+        if not state.terminal and command.kind in ("screen", "esc", "interrupt", "key", "kill", "now"):
             return CommandAction("reply", CommandReply.READ_ONLY.value)
+        if command.kind == "now" and (state.ask or state.phase in ("permission", "question")):
+            return CommandAction("reply", CommandReply.NOW_DIALOG.value)
         if command.kind == "screen":
             return CommandAction("screen")
         if command.kind == "esc":
@@ -234,7 +247,31 @@ class CommandPlan:
             return CommandAction("confirm_kill")
         if command.kind == "status":
             return CommandAction("status")
+        if command.kind == "now":
+            return CommandAction("now", command.value)
         return CommandAction("not_yet")
+
+
+class NowOutcome(enum.Enum):
+    DELIVERED_BUSY = "delivered_busy"
+    DELIVERED_IDLE = "delivered_idle"
+    DIALOG = "dialog"
+    DRAFT = "draft"
+    UNKNOWN = "unknown"
+    NORMAL = "normal"
+    ANSWER_BUSY = "answer_busy"
+    FAILED = "failed"
+    PARTIAL = "partial"
+
+
+class NowKey:
+    """Ctrl+X Ctrl+S is Claude Code's send-now chord, bound to chat:sendNow, while busy; Enter while idle."""
+    SUBMIT_BUSY_BYTES = "\x18\x13"
+    SUBMIT_IDLE_BYTES = "\r"
+
+    @staticmethod
+    def submit(busy: bool, send_now: bool = True) -> tuple[str, ...]:
+        return ("C-x", "C-s") if busy and send_now else ("Enter",)
 
 
 def _swift_ws(ch: str) -> bool:

@@ -276,6 +276,14 @@ class PromptQueue:
     def tick(self, now: float) -> list[Action]:
         return self.drain(now)
 
+    def typed_now(self, now: float) -> list[Action]:
+        """An idle /now took the session's turn. The queued head waits for that turn as it would after a
+        delivery, instead of meeting a busy box."""
+        if self.inflight is None and decide(self.state) is Decision.DELIVER:
+            self.move_deadline = now + MOVE_WAIT_S
+            self.moved_in_flight = False
+        return []
+
 
 class BoxKind(enum.Enum):
     EMPTY = "empty"
@@ -292,6 +300,7 @@ class Box:
     """A draft's digest covers its text and the cursor, so a box someone is still editing never reads as stable."""
     kind: BoxKind
     digest: str | None = None
+    busy: bool = False
 
 
 _SGR = re.compile(r"\x1b\[([0-9;:]*)m")
@@ -333,11 +342,11 @@ def _rule(text: str) -> bool:
     return bool(stripped) and all(ch == "─" for ch in stripped)
 
 
-def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False) -> Box:
+def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False, busy_ok: bool = False) -> Box:
     """Empty only when the cursor sits right after the marker and every box cell right of it is blank or dim:
     a dim cell is Claude's placeholder or suggestion, never the owner's text. A screen without the box at the
     cursor is a dialog when a numbered pointer shows, else unreadable. With vim mode on, a footer without
-    `-- INSERT --` means normal mode."""
+    `-- INSERT --` means normal mode. With busy_ok the busy footer sets busy and the box is still classified."""
     rows = [_cells(line) for line in screen.split("\n")]
     plain = [_plain(cells) for cells in rows]
     if not 0 <= cursor_y < len(rows):
@@ -351,16 +360,19 @@ def classify_box(screen: str, cursor_x: int, cursor_y: int, vim: bool = False) -
     if bottom is None or cursor_y >= bottom:
         return Box(BoxKind.UNKNOWN)
     footer = [line for line in plain[bottom + 1:] if line.strip()]
+    busy = False
     if footer and "esc to interrupt" in footer[0]:
-        return Box(BoxKind.BUSY)
+        if not busy_ok:
+            return Box(BoxKind.BUSY)
+        busy = True
     if footer and "again to exit" in footer[0].lower():
         return Box(BoxKind.UNKNOWN)
     if vim and not any("-- INSERT --" in line for line in footer):
-        return Box(BoxKind.NORMAL)
+        return Box(BoxKind.NORMAL, busy=busy)
     first = rows[top][2:]
     rest = rows[top + 1:bottom]
     if cursor_y == top and cursor_x == 2 and all(ch.isspace() or dim for cells in [first, *rest] for ch, dim in cells):
-        return Box(BoxKind.EMPTY)
+        return Box(BoxKind.EMPTY, busy=busy)
     text = "\n".join(line.rstrip() for line in plain[top:bottom])
     digest = hashlib.sha256(f"{cursor_x},{cursor_y}\n{text}".encode()).hexdigest()
-    return Box(BoxKind.DRAFT, digest)
+    return Box(BoxKind.DRAFT, digest, busy=busy)

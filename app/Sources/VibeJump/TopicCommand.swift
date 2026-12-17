@@ -159,11 +159,20 @@ enum TopicCommand: Equatable, Sendable {
     case key(CommandKey)
     case rename(String)
     case kill, status
+    case now([String])
     case general(String)
     case usage(CommandReply)
 
     static func parse(name: String, args: String) -> TopicCommand {
         switch name.lowercased() {
+        case "now":
+            let rest = String(args.drop { $0 == " " || $0 == "\t" || $0 == "\n" })
+            switch PromptVerdict.of(rest) {
+            case .blank: return .usage(.nowUsage)
+            case .command: return .usage(.nowCommand)
+            case .control: return .usage(.nowControl)
+            case .prompt(let lines): return .now(lines)
+            }
         case "screen": return .screen
         case "esc": return .esc
         case "interrupt": return .interrupt
@@ -204,6 +213,7 @@ enum CommandAction: Equatable, Sendable {
     case confirmKill
     case status
     case notYet
+    case now([String])
 
     var word: String {
         switch self {
@@ -215,6 +225,7 @@ enum CommandAction: Equatable, Sendable {
         case .confirmKill: "confirm_kill"
         case .status: "status"
         case .notYet: "not_yet"
+        case .now: "now"
         }
     }
 }
@@ -231,10 +242,12 @@ enum CommandPlan {
         if command == .kill, state.host == .mac { return .reply(.killMac) }
         if !state.gate.terminal {
             switch command {
-            case .screen, .esc, .interrupt, .key, .kill: return .reply(.readOnly)
+            case .screen, .esc, .interrupt, .key, .kill, .now: return .reply(.readOnly)
             default: break
             }
         }
+        if case .now = command,
+           state.gate.ask || [.permission, .question].contains(state.gate.phase) { return .reply(.nowDialog) }
         switch command {
         case .screen: return .screen
         case .esc: return .key(.esc)
@@ -244,16 +257,36 @@ enum CommandPlan {
         case .rename(let name): return .rename(name)
         case .kill: return .confirmKill
         case .status: return .status
+        case .now(let lines): return .now(lines)
         case .general, .usage: return .notYet
         }
     }
 
     private static func isKeystroke(_ command: TopicCommand) -> Bool {
         switch command {
-        case .esc, .interrupt, .key, .kill: true
+        case .esc, .interrupt, .key, .kill, .now: true
         default: false
         }
     }
+}
+
+/// The /now submit keys. Ctrl+X Ctrl+S is Claude Code's send-now chord, bound to chat:sendNow; false makes a busy
+/// /now submit with plain Enter, read at the next tool boundary.
+enum NowKey {
+    static let sendNow = true
+
+    static func submit(busy: Bool) -> (bytes: String, tmux: [String]) {
+        if busy && sendNow { return ("\u{18}\u{13}", ["C-x", "C-s"]) }
+        return ("\r", ["Enter"])
+    }
+}
+
+enum NowOutcome: String, Equatable, Sendable {
+    case deliveredBusy = "delivered_busy"
+    case deliveredIdle = "delivered_idle"
+    case dialog, draft, unknown, normal
+    case answerBusy = "answer_busy"
+    case failed, partial
 }
 
 /// The visible terminal screen for a topic: the last 60 lines, HTML-escaped, with Claude's faint input-box

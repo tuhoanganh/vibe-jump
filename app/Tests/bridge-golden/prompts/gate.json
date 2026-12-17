@@ -3119,6 +3119,311 @@
           "text" : "first after a resume"
         }
       ]
+    },
+    {
+      "name" : "now-idle",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "now",
+          "expect" : [
+
+          ],
+          "now" : 1,
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1801,
+              "queued"
+            ]
+          ],
+          "id" : 1801,
+          "now" : 2,
+          "refs" : [
+            1801
+          ],
+          "text" : "after the now"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 3,
+          "phase" : "working",
+          "refs" : [
+            1801
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1801,
+              [
+                "after the now"
+              ]
+            ]
+          ],
+          "now" : 4,
+          "phase" : "done",
+          "refs" : [
+            1801
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1801,
+              "delivered"
+            ]
+          ],
+          "id" : 1801,
+          "now" : 4,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "now-busy",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1802,
+              "queued"
+            ]
+          ],
+          "id" : 1802,
+          "now" : 1,
+          "refs" : [
+            1802
+          ],
+          "text" : "waiting behind the turn"
+        },
+        {
+          "do" : "now",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "refs" : [
+            1802
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1802,
+              [
+                "waiting behind the turn"
+              ]
+            ]
+          ],
+          "now" : 3,
+          "phase" : "done",
+          "refs" : [
+            1802
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1802,
+              "delivered"
+            ]
+          ],
+          "id" : 1802,
+          "now" : 3,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "now-inflight",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "done",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "dispatch",
+              1803,
+              [
+                "already typing"
+              ]
+            ]
+          ],
+          "id" : 1803,
+          "now" : 1,
+          "refs" : [
+            1803
+          ],
+          "text" : "already typing"
+        },
+        {
+          "do" : "now",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "refs" : [
+            1803
+          ]
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1803,
+              "delivered"
+            ]
+          ],
+          "id" : 1803,
+          "now" : 2,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              1804,
+              "queued"
+            ]
+          ],
+          "id" : 1804,
+          "now" : 3,
+          "refs" : [
+            1804
+          ],
+          "text" : "after a delivery"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 4,
+          "phase" : "working",
+          "refs" : [
+            1804
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              1804,
+              [
+                "after a delivery"
+              ]
+            ]
+          ],
+          "now" : 5,
+          "phase" : "done",
+          "refs" : [
+            1804
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              1804,
+              "delivered"
+            ]
+          ],
+          "id" : 1804,
+          "now" : 5,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
     }
   ],
   "replies" : {

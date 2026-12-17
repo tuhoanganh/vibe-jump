@@ -3,6 +3,11 @@ import Foundation
 @MainActor protocol MacCommandTerminalProtocol {
     func screen(place: SessionPlace?) -> String?
     func key(place: SessionPlace?, key: CommandKey) -> Bool
+    func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome
+}
+
+extension MacCommandTerminalProtocol {
+    func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome { .failed }
 }
 
 /// The default bridge drives no terminal, so every command fails as unreachable.
@@ -15,9 +20,11 @@ import Foundation
 /// /interrupt, and /key type one key.
 @MainActor final class MacCommandTerminal: MacCommandTerminalProtocol {
     private let script: ITermScripting
+    private let nowDelivery: MacNowDelivery
 
     init(script: ITermScripting) {
         self.script = script
+        nowDelivery = MacNowDelivery(script: script)
     }
 
     private func session(_ place: SessionPlace?) -> String? {
@@ -46,5 +53,82 @@ import Foundation
         guard let session = session(place) else { return false }
         if case .sent = script.key(session: session, bytes: key.bytes) { return true }
         return false
+    }
+
+    func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome {
+        await nowDelivery.now(place: place, lines: lines, sid8: sid8)
+    }
+}
+
+/// One /now attempt in a Mac session's iTerm2 tab: read the box, refuse a dialog, draft, vim normal mode, or
+/// unreadable box, then type the lines and submit with Enter or Ctrl+X Ctrl+S. One attempt only; nothing is retried
+/// and no cleanup key is sent, since C-c would end a running turn.
+@MainActor final class MacNowDelivery {
+    let script: ITermScripting
+    let vim: () -> Bool
+    let log: (String) -> Void
+
+    init(script: ITermScripting, vim: @escaping () -> Bool = { ClaudeSettings.vimMode() },
+         log: @escaping (String) -> Void = { AppLog.write($0) }) {
+        self.script = script
+        self.vim = vim
+        self.log = log
+    }
+
+    func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome {
+        guard case .iterm(let value)? = place, case .iterm(let session) = CardTarget.iterm(hookValue: value) else {
+            log("tg now \(sid8) no-session")
+            return .failed
+        }
+        for attempt in 0..<2 {
+            let screen: String
+            switch script.screen(session: session) {
+            case .text(let text): screen = text
+            case .gone:
+                log("tg now \(sid8) gone")
+                return .failed
+            case .failed(let code):
+                log("tg now \(sid8) read-failed code=\(code)")
+                return .failed
+            }
+            let read: BoxRead
+            switch script.styledScreen(session: session) {
+            case .success(let styled):
+                read = PromptBox.classify(styled, vim: vim(), busyOK: true)
+            case .failure(let failure):
+                log("tg now \(sid8) api=\(failure.word)")
+                read = PromptBox.classifyPlain(screen, vim: vim(), busyOK: true)
+            }
+            switch read.kind {
+            case .draft: return .draft
+            case .dialog: return .dialog
+            case .unknown, .busy: return .unknown
+            case .normal: return .normal
+            case .empty: break
+            }
+            let expected = PromptBox.boxText(in: screen.components(separatedBy: "\n")) ?? screen
+            let submit = NowKey.submit(busy: read.busy).bytes
+            let typing = script.typeNow(session: session, expectedBox: expected,
+                                        text: lines.joined(separator: "\n"), submit: submit)
+            switch typing {
+            case .sent:
+                return read.busy ? .deliveredBusy : .deliveredIdle
+            case .changed:
+                if attempt == 1 {
+                    log("tg now \(sid8) changed twice")
+                    return .unknown
+                }
+            case .gone:
+                log("tg now \(sid8) gone")
+                return .failed
+            case .failed(let code):
+                log("tg now \(sid8) type-failed code=\(code)")
+                return .failed
+            case .partial(let code):
+                log("tg now \(sid8) partial code=\(code)")
+                return .partial
+            }
+        }
+        return .unknown
     }
 }

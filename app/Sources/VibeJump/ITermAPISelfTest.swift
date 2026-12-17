@@ -122,7 +122,7 @@ extension SelfTest {
                       [screen.cursor.x, screen.cursor.row] == cursor && screen.rows.count == 59,
                       "\(screen.cursor) \(screen.rows.count)")
                 for vim in [true, false] {
-                    let got = PromptBox.classify(screen, vim: vim).rawValue
+                    let got = PromptBox.classify(screen, vim: vim).kind.rawValue
                     check("iterm api: \(name) reads as \(want["box"] as? String ?? "?") with vim \(vim)",
                           got == want["box"] as? String, got)
                 }
@@ -132,11 +132,11 @@ extension SelfTest {
 
         guard let suggestion = try? ITermBuffer.screen(apiFixture(samplesDir, "suggestion")).get() else { return }
         check("iterm api: the suggestion's plain text alone reads as a draft",
-              PromptBox.classifyPlain(suggestion.lines.joined(separator: "\n"), vim: true) == .draft)
+              PromptBox.classifyPlain(suggestion.lines.joined(separator: "\n"), vim: true).kind == .draft)
         var moved = suggestion
         moved.cursor.x = 5
         check("iterm api: a blank box with the cursor away from the marker is not empty",
-              PromptBox.classify(moved) == .draft)
+              PromptBox.classify(moved).kind == .draft)
         func marked(_ text: String, faint: Bool) -> StyledScreen {
             var screen = suggestion
             screen.rows[56] = Array(suggestion.rows[56].prefix(2))
@@ -144,9 +144,9 @@ extension SelfTest {
             return screen
         }
         check("iterm api: the owner's own Try \"…\" text with the cursor moved home is a draft",
-              PromptBox.classify(marked("Try \"npm test\"", faint: false)) == .draft)
+              PromptBox.classify(marked("Try \"npm test\"", faint: false)).kind == .draft)
         check("iterm api: a faint Try \"…\" placeholder is empty",
-              PromptBox.classify(marked("Try \"npm test\"", faint: true)) == .empty)
+              PromptBox.classify(marked("Try \"npm test\"", faint: true)).kind == .empty)
         if let wide = try? ITermBuffer.screen(apiFixture(samplesDir, "draft-wide")).get() {
             check("iterm api: wide characters and a 2-unit emoji keep one cell per column",
                   wide.rows[56].map(\.text) == ["❯", "\u{a0}", "日", "", "本", "", " ", "👍", "", " ", "é", " ", "o", "k"]

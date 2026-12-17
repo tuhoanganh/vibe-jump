@@ -41,11 +41,15 @@ enum ITermTyping: Equatable, Sendable {
     func type(session: String, expected: String, text: String) -> ITermTyping
     func grab(session: String) -> ITermGrab
     func key(session: String, bytes: String) -> ITermTyping
+    func typeNow(session: String, expectedBox: String, text: String, submit: String) -> ITermTyping
 }
 
 extension ITermScripting {
     func grab(session: String) -> ITermGrab { .failed(0) }
     func key(session: String, bytes: String) -> ITermTyping { .failed(0) }
+    func typeNow(session: String, expectedBox: String, text: String, submit: String) -> ITermTyping {
+        .failed(0)
+    }
 }
 
 /// For a test instance and the self-test: no iTerm2 is ever addressed.
@@ -55,6 +59,9 @@ struct ITermUnavailable: ITermScripting {
     func type(session: String, expected: String, text: String) -> ITermTyping { .failed(0) }
     func grab(session: String) -> ITermGrab { .failed(0) }
     func key(session: String, bytes: String) -> ITermTyping { .failed(0) }
+    func typeNow(session: String, expectedBox: String, text: String, submit: String) -> ITermTyping {
+        .failed(0)
+    }
 }
 
 /// Types a Telegram prompt into a Mac session's iTerm2 tab (S0.3): one `write text` with the lines joined by
@@ -119,10 +126,10 @@ struct ITermUnavailable: ITermScripting {
         }
         let box: BoxKind
         switch script.styledScreen(session: session) {
-        case .success(let styled): box = PromptBox.classify(styled, vim: vim())
+        case .success(let styled): box = PromptBox.classify(styled, vim: vim()).kind
         case .failure(let failure):
             log("tg prompt iterm \(sid8) api=\(failure.word)")
-            box = PromptBox.classifyPlain(screen, vim: vim())
+            box = PromptBox.classifyPlain(screen, vim: vim()).kind
         }
         if let held = PromptOutcome(holding: box) { return .settled(held) }
         switch script.type(session: session, expected: screen, text: lines.joined(separator: "\n")) {
@@ -251,6 +258,35 @@ enum ClaudeSettings {
       return "sent"
     end vjkey
 
+    on vjtypenow(sessionId, expectedBox, body, submit)
+      if application "iTerm2" is not running then return "gone"
+      set s to my vjsession(sessionId)
+      if s is missing value then return "gone"
+      tell application "iTerm2"
+        with timeout of 1 second
+          if (contents of s) does not contain expectedBox then return "changed"
+        end timeout
+        with timeout of 2 seconds
+          try
+            tell s to write text body newline NO
+          on error number code
+            return {"text-failed", code}
+          end try
+          tell current application to delay 0.2
+          try
+            if submit is "send-now" then
+              tell s to write text ((character id 24) & (character id 19)) newline NO
+            else
+              tell s to write text (character id 13) newline NO
+            end if
+          on error number code
+            return {"submit-failed", code}
+          end try
+        end timeout
+      end tell
+      return "sent"
+    end vjtypenow
+
     on vjcookie(appName)
       if application "iTerm2" is not running then return ""
       tell application "iTerm2"
@@ -322,6 +358,24 @@ enum ClaudeSettings {
             }
             switch reply.stringValue {
             case "sent": return .sent
+            default: return .gone
+            }
+        case .failure(let error):
+            return .failed(error.code)
+        }
+    }
+
+    func typeNow(session: String, expectedBox: String, text: String, submit: String) -> ITermTyping {
+        let marker = submit == "\u{18}\u{13}" ? "send-now" : "enter"
+        switch call("vjtypenow", [session, expectedBox, text, marker]) {
+        case .success(let reply):
+            if reply.numberOfItems == 2, let write = reply.atIndex(1)?.stringValue {
+                let code = Int(reply.atIndex(2)?.int32Value ?? 0)
+                return write == "text-failed" ? ITermTyping(textWriteError: code) : .partial(code)
+            }
+            switch reply.stringValue {
+            case "sent": return .sent
+            case "changed": return .changed
             default: return .gone
             }
         case .failure(let error):

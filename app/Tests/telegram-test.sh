@@ -1004,6 +1004,14 @@ mid=sends[1].get("message_id") if len(sends)>1 else 0
 edits=[r.get("text_len") for r in rows if r.get("method")=="editMessageText" and r.get("ok") and r.get("message_id")==mid]
 print(edits[-1] if edits else next((s.get("text_len") for s in sends if s.get("message_id")==mid), 0))' "$STUBLOG" "$1"
 }
+status_debug() {
+  python3 -I -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+tid=int(sys.argv[2])
+sends=[r for r in rows if r.get("method")=="sendMessage" and r.get("ok") and r.get("thread")==tid]
+print("sends", [(s.get("message_id"), s.get("text_len")) for s in sends[:4]],
+      "edits", [(r.get("message_id"), r.get("text_len")) for r in rows if r.get("method")=="editMessageText" and r.get("ok")][-6:])' "$STUBLOG" "$1"
+}
 until_yes() { local i; for (( i=0; i<240; i++ )); do [[ "$(eval "$1")" == yes ]] && return 0; sleep 0.05; done; return 1; }
 reacted_on() {
   python3 -I -c 'import json,sys
@@ -1011,28 +1019,37 @@ print("yes" if any(r.get("method")=="setMessageReaction" and r.get("ok") and r.g
 }
 renamed_to() {
   python3 -I -c 'import json,sys
-n=sum(1 for r in map(json.loads, open(sys.argv[1])) if r.get("method")=="editForumTopic" and r.get("ok") and str(r.get("name","")).endswith(sys.argv[2]))
-print("yes" if n == 1 else "no")' "$STUBLOG" "$1"
+n=sum(1 for r in map(json.loads, open(sys.argv[1])) if r.get("method")=="editForumTopic" and r.get("ok") and str(r.get("name","")).endswith(" ".join(sys.argv[2:])))
+print("yes" if n == 1 else "no")' "$STUBLOG" "$@"
 }
 SCREEN_FAILED_LEN="$(cmd_len terminal_failed)"
 KEY_USAGE_LEN="$(cmd_len key_usage)"
 KILL_MAC_LEN="$(cmd_len kill_mac)"
+NOW_USAGE_LEN="$(cmd_len now_usage)"
+NOW_COMMAND_LEN="$(cmd_len now_command)"
 sleep 1
 STATUS_LEN="$(status_len "$BUSY_THREAD")"
 cmd_update 910010 "$BUSY_THREAD" 34 "/rename S43 name"
 until_yes 'reacted_on 34' && pass "/rename reacts with eyes on the command" || fail "/rename reacts with eyes on the command"
 until_yes 'renamed_to S43 name' && pass "/rename makes one editForumTopic whose name ends with the new name" || fail "/rename makes one editForumTopic whose name ends with the new name"
 cmd_update 910011 "$BUSY_THREAD" 35 "/status"
-until_reply 35 "$STATUS_LEN" && pass "/status replies with the pinned status text" || fail "/status replies with the pinned status text" "$(reply_len 35) vs $STATUS_LEN"
+until_reply 35 "$STATUS_LEN" && pass "/status replies with the pinned status text" || fail "/status replies with the pinned status text" "$(reply_len 35) vs $STATUS_LEN; $(status_debug "$BUSY_THREAD")"
 cmd_update 910012 "$BUSY_THREAD" 36 "/kill"
 until_reply 36 "$KILL_MAC_LEN" && pass "/kill on the Mac refuses with kill_mac" || fail "/kill on the Mac refuses with kill_mac" "$(reply_len 36) vs $KILL_MAC_LEN"
 cmd_update 910013 "$BUSY_THREAD" 37 "/screen"
 until_reply 37 "$SCREEN_FAILED_LEN" && pass "/screen with no reachable iTerm2 replies terminal_failed" || fail "/screen with no reachable iTerm2 replies terminal_failed" "$(reply_len 37) vs $SCREEN_FAILED_LEN"
 cmd_update 910014 "$BUSY_THREAD" 38 "/key bogus"
 until_reply 38 "$KEY_USAGE_LEN" && pass "/key bogus replies the usage" || fail "/key bogus replies the usage" "$(reply_len 38) vs $KEY_USAGE_LEN"
+cmd_update 910015 "$BUSY_THREAD" 39 "/now SENTINELNOW"
+until_reply 39 "$SCREEN_FAILED_LEN" && pass "/now with no reachable iTerm2 replies terminal_failed" || fail "/now with no reachable iTerm2 replies terminal_failed" "$(reply_len 39) vs $SCREEN_FAILED_LEN"
+cmd_update 910016 "$BUSY_THREAD" 40 "/now"
+until_reply 40 "$NOW_USAGE_LEN" && pass "/now alone replies the usage" || fail "/now alone replies the usage" "$(reply_len 40) vs $NOW_USAGE_LEN"
+cmd_update 910017 "$BUSY_THREAD" 41 "/now /x"
+until_reply 41 "$NOW_COMMAND_LEN" && pass "/now /x refuses a command" || fail "/now /x refuses a command" "$(reply_len 41) vs $NOW_COMMAND_LEN"
 print -r -- '[]' > "$T/idle-updates.json"
 hasnt "no command argument reaches the log" "$LOG3" "S43 name"
 hasnt "no key argument reaches the log" "$LOG3" "bogus"
+hasnt "no /now text reaches the log" "$LOG3" "SENTINELNOW"
 
 exec 8>&-
 CTL_OPEN=0

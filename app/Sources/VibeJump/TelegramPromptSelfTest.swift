@@ -138,6 +138,7 @@ private enum PromptStep {
     case prompt(TimeInterval, Int, String)
     case settle(TimeInterval, Int, PromptOutcome)
     case tick(TimeInterval)
+    case now(TimeInterval)
 }
 
 private struct PromptScenario {
@@ -394,6 +395,31 @@ extension SelfTest {
             .state(3, .starting),
             .prompt(4, 912, "first after a resume"),
         ]),
+        PromptScenario(name: "now-idle", steps: [
+            .state(0, .done),
+            .now(1),
+            .prompt(2, 1801, "after the now"),
+            .state(3, .working),
+            .state(4, .done),
+            .settle(4, 1801, .delivered),
+        ]),
+        PromptScenario(name: "now-busy", steps: [
+            .state(0, .working),
+            .prompt(1, 1802, "waiting behind the turn"),
+            .now(2),
+            .state(3, .done),
+            .settle(3, 1802, .delivered),
+        ]),
+        PromptScenario(name: "now-inflight", steps: [
+            .state(0, .done),
+            .prompt(1, 1803, "already typing"),
+            .now(2),
+            .settle(2, 1803, .delivered),
+            .prompt(3, 1804, "after a delivery"),
+            .state(4, .working),
+            .state(5, .done),
+            .settle(5, 1804, .delivered),
+        ]),
     ]
 
     private static func actionJSON(_ action: PromptAction) -> [Any] {
@@ -425,6 +451,9 @@ extension SelfTest {
             case .tick(let now):
                 actions = queue.tick(now: now)
                 object = ["do": "tick", "now": now]
+            case .now(let now):
+                actions = queue.typedNow(now: now)
+                object = ["do": "now", "now": now]
             }
             object["expect"] = actions.map(actionJSON)
             object["refs"] = queue.refs
@@ -509,7 +538,7 @@ extension SelfTest {
         for name in screens.keys.sorted() {
             let screen = macFixture(samplesDir, name)
             for (mode, vim) in [("vim", true), ("plain", false)] {
-                let got = PromptBox.classifyPlain(screen, vim: vim).rawValue
+                let got = PromptBox.classifyPlain(screen, vim: vim).kind.rawValue
                 check("mac box: \(name) reads as \(screens[name]?[mode] ?? "?") with \(mode) settings",
                       !screen.isEmpty && got == screens[name]?[mode], got)
             }
@@ -807,7 +836,7 @@ extension SelfTest {
                 check("box: \(name) has a capture and a mac expectation", false)
                 continue
             }
-            let got = PromptBox.classifyPlain(screen)
+            let got = PromptBox.classifyPlain(screen).kind
             check("box: \(name) reads as \(want) from plain text", got.rawValue == want, got.rawValue)
         }
         check("box: every screen in the manifest was read", screens.count >= 15, "\(screens.count)")

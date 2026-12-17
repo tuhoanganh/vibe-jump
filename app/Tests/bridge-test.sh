@@ -1077,7 +1077,36 @@ say8 8113 "$T8" "/esc" 200
 ck "a 200 s old /esc replies stale and logs no key" \
   eval 'wait_until "[ \"\$(Q replied $T8 $(mid8 8113) $stale)\" = yes ]" 200 && [ "$(kc8 Escape)" = "$esc_stale_before" ]'
 
-ck "no command argument reaches the bridge log" [ -z "$(grep -F -e 'S43 name' -e 'bogus' "$D/bridge.log")" ]
+enter_before="$(kc8 Enter)"
+touch "$T8STUB/$N8.busy"
+hook8 UserPromptSubmit '{"hook_event_name":"UserPromptSubmit","session_id":"'"$SID8"'","transcript_path":"'"$T/t8.jsonl"'","cwd":"'"$SCRATCH8"'","prompt":"working again"}'
+sleep 1
+cx_before="$(kc8 C-x)"
+cs_before="$(kc8 C-s)"
+say8 8114 "$T8" "/now steer SENTINELNOW"
+ck "/now while busy logs C-x and C-s" \
+  wait_until "[ \"\$(kc8 C-x)\" -gt $cx_before ] && [ \"\$(kc8 C-s)\" -gt $cs_before ]" 150
+ck "/now while busy reacts with eyes" wait_for "Q reacted $(mid8 8114) | grep -q yes"
+ck "/now while busy logs no Enter" [ "$(kc8 Enter)" = "$enter_before" ]
+sleep 0.5
+rm -f "$T8STUB/$N8.busy" "$T8STUB/$N8.draft"
+hook8 Stop '{"hook_event_name":"Stop","session_id":"'"$SID8"'","transcript_path":"'"$T/t8.jsonl"'","cwd":"'"$SCRATCH8"'","last_assistant_message":"done"}'
+sleep 2
+say8 8115 "$T8" "/now hi"
+ck "/now while idle logs Enter" wait_until "[ \"\$(kc8 Enter)\" -eq $((enter_before + 1)) ]" 150
+ck "/now while idle reacts with eyes" wait_for "Q reacted $(mid8 8115) | grep -q yes"
+python3 -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+time.sleep(4)' "$D/locks/pane-$N8.lock" &
+LOCK8=$!
+sleep 0.4
+answer_busy8="$(cmdlen8 answer_busy)"
+say8 8116 "$T8" "/now locked SENTINELNOW"
+ck "/now with the pane lock held replies answer_busy" replied8 8116 "$answer_busy8"
+wait $LOCK8 2>/dev/null
+
+ck "no command argument reaches the bridge log" [ -z "$(grep -F -e 'S43 name' -e 'bogus' -e 'SENTINELNOW' "$D/bridge.log")" ]
 tmux kill-session -t '=vjprobe-s43' 2>/dev/null
 tmux kill-session -t '=claude-s43kill' 2>/dev/null
 

@@ -108,6 +108,7 @@ class CommandName(enum.Enum):
     KILL = "kill"
     RENAME = "rename"
     STATUS = "status"
+    NOW = "now"
     LIST = "list"
     NEW = "new"
 
@@ -760,7 +761,17 @@ class KillJob:
     message_id: int
 
 
-HandsJob = Union[AnswerJob, QuestionJob, ProbeJob, PromptJob, ScreenJob, KeyJob, KillJob]
+@dataclass(frozen=True)
+class NowJob:
+    """Type a /now prompt straight into a session's pane, busy box included. message_id is the /now message;
+    lines never reach a log or an argument vector."""
+    session_id: SessionId
+    pane: PaneId
+    message_id: int
+    lines: tuple[str, ...]
+
+
+HandsJob = Union[AnswerJob, QuestionJob, ProbeJob, PromptJob, ScreenJob, KeyJob, KillJob, NowJob]
 
 
 @dataclass(frozen=True)
@@ -821,6 +832,12 @@ class KillDone:
     """killed, refused (not a Claude pane), or failed."""
     job: KillJob
     outcome: str
+
+
+@dataclass(frozen=True)
+class NowDone:
+    job: NowJob
+    outcome: commands.NowOutcome
 
 
 @dataclass(frozen=True)

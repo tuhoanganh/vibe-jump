@@ -928,6 +928,40 @@ final class TelegramBridge {
                 text = CommandReply.ended.text
             }
             commandReply(key, threadId: threadId, replyTo: messageId, text: text, html: false, silent: true)
+        case .now(let lines):
+            echoes.remember(lines.joined(separator: "\n"), message: messageId, for: key, at: clock())
+            let outcome = await terminal.now(place: place, lines: lines, sid8: sid8(key))
+            log("tg command done \(sid8(key)) message=\(messageId) now \(outcome.rawValue)")
+            switch outcome {
+            case .deliveredBusy:
+                turnPrompts[key] = messageId
+                notice(key, replyTo: messageId, .delivered)
+            case .deliveredIdle:
+                notice(key, replyTo: messageId, .delivered)
+                let stamp = clock().timeIntervalSince1970
+                step(key) { $0.typedNow(now: stamp) }
+            case .dialog:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .nowDialog)
+            case .draft:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .nowDraft)
+            case .unknown:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .nowUnknown)
+            case .normal:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .nowNormal)
+            case .answerBusy:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .answerBusy)
+            case .failed:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .terminalFailed)
+            case .partial:
+                echoes.forget(message: messageId, for: key)
+                commandReply(key, threadId: threadId, replyTo: messageId, reply: .nowPartial)
+            }
         }
     }
 

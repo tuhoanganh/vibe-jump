@@ -29,8 +29,8 @@ from pathlib import Path
 import commands
 import store
 from model import (AnswerDone, AnswerJob, AnswerOutcome, AnswerRefused, AnswerSent, AnswerUnknown, KeyDone, KeyJob,
-                   KillDone, KillJob, PaneId, ProbeDone, ProbeJob, PromptDone, PromptJob, QuestionJob, ScreenDone,
-                   ScreenJob)
+                   KillDone, KillJob, NowDone, NowJob, PaneId, ProbeDone, ProbeJob, PromptDone, PromptJob,
+                   QuestionJob, ScreenDone, ScreenJob)
 from prompts import Box, BoxKind, Outcome, _cells, classify_box
 
 ANSWER_PY = store.BRIDGE_DIR.parent / "answer.py"
@@ -46,6 +46,8 @@ LOCKS = store.BRIDGE_DIR.parent / "locks"
 QUIET_S = 2.0
 DRAFT_GAP_S = 1.0
 CLEAR_EVERY_S = 10.0
+# The busy /now submit. False falls back to plain Enter, read at Claude's next tool boundary.
+NOW_SEND_NOW = True
 TMUX_TIMEOUT_S = 5
 SETTINGS = Path.home() / ".claude" / "settings.json"
 _HELD = {BoxKind.DRAFT: Outcome.HELD_DRAFT, BoxKind.DIALOG: Outcome.HELD_DIALOG, BoxKind.BUSY: Outcome.HELD_BUSY,
@@ -138,7 +140,7 @@ class Hands:
         while True:
             self._inbox.put(self.do(self._jobs.get()))
 
-    def do(self, job: AnswerJob | QuestionJob | ProbeJob | PromptJob | ScreenJob | KeyJob | KillJob):
+    def do(self, job: AnswerJob | QuestionJob | ProbeJob | PromptJob | ScreenJob | KeyJob | KillJob | NowJob):
         """Every job gets its result, so no ask waits on a press forever and no prompt waits on a delivery."""
         try:
             if isinstance(job, AnswerJob):
@@ -147,6 +149,8 @@ class Hands:
                 return AnswerDone(job, self.question(job))
             if isinstance(job, PromptJob):
                 return PromptDone(job, self.prompt(job))
+            if isinstance(job, NowJob):
+                return NowDone(job, self.now(job))
             if isinstance(job, ScreenJob):
                 return ScreenDone(job, self.screen(job))
             if isinstance(job, KeyJob):
@@ -159,6 +163,8 @@ class Hands:
             # The prompt may already be typed, and a retry would type it twice.
             if isinstance(job, PromptJob):
                 return PromptDone(job, Outcome.FAILED)
+            if isinstance(job, NowJob):
+                return NowDone(job, commands.NowOutcome.PARTIAL)
             if isinstance(job, ScreenJob):
                 return ScreenDone(job, None)
             if isinstance(job, KeyJob):
@@ -228,16 +234,43 @@ class Hands:
                 box = again
             if box.kind is not BoxKind.EMPTY:
                 return _HELD[box.kind]
-            typed = self._type(job.pane, job.lines)
+            typed = self._type(job.pane, job.lines) == "sent"
             _stamp(fd)
             return Outcome.DELIVERED if typed else Outcome.FAILED
         finally:
             os.close(fd)
 
-    def _type(self, pane: PaneId, lines: tuple[str, ...]) -> bool:
-        """S0.4b: each line through its own buffer, a backslash then Enter between lines, one Enter at the end. A
-        failure after the first key clears what went in with C-c, since the box was empty before. Each Enter waits
-        for a read that shows no dialog and no working turn, because Enter on a dialog picks its first option."""
+    def now(self, job: NowJob) -> commands.NowOutcome:
+        """One /now attempt: busy box included, no quiet window, no draft clear, one submit key set by box.busy."""
+        fd = pane_lock(job.pane, self._locks, quiet=False)
+        if fd is Locked.HELD:
+            return commands.NowOutcome.ANSWER_BUSY
+        try:
+            box = self._box(job.pane, busy_ok=True)
+            if box.kind is BoxKind.DRAFT:
+                return commands.NowOutcome.DRAFT
+            if box.kind is BoxKind.DIALOG:
+                return commands.NowOutcome.DIALOG
+            if box.kind is BoxKind.NORMAL:
+                return commands.NowOutcome.NORMAL
+            if box.kind is not BoxKind.EMPTY:
+                return commands.NowOutcome.UNKNOWN
+            submit = commands.NowKey.submit(box.busy, NOW_SEND_NOW)
+            result = self._type(job.pane, job.lines, submit=submit, now=True)
+            _stamp(fd)
+            if result == "sent":
+                return commands.NowOutcome.DELIVERED_BUSY if box.busy else commands.NowOutcome.DELIVERED_IDLE
+            return commands.NowOutcome.PARTIAL if result == "partial" else commands.NowOutcome.FAILED
+        finally:
+            os.close(fd)
+
+    def _type(self, pane: PaneId, lines: tuple[str, ...], submit: tuple[str, ...] = ("Enter",),
+              now: bool = False) -> str:
+        """S0.4b: each line through its own buffer, a backslash then Enter between lines, the submit keys at the
+        end. A failure after the first key clears what went in with C-c, since the box was empty before, unless
+        now: C-c would end the running turn, so the outcome is partial instead. Each Enter waits for a read that
+        shows no dialog and no working turn, because Enter on a dialog picks its first option; a /now skips the
+        busy check."""
         reached = False
         for index, line in enumerate(lines):
             if line:
@@ -249,17 +282,26 @@ class Hands:
                 if self._tmux("send-keys", "-t", pane.value, "-l", "\\") is None:
                     break
                 reached = True
-            if self._box(pane).kind in (BoxKind.DIALOG, BoxKind.BUSY):
+            kind = self._box(pane, busy_ok=now).kind
+            if kind is BoxKind.DIALOG or (kind is BoxKind.BUSY and not now):
                 self._event("hands prompt stopped before enter")
-                return False
+                return "partial" if now and reached else "failed"
+            if last:
+                for key in submit:
+                    if self._tmux("send-keys", "-t", pane.value, key) is None:
+                        self._event("hands prompt failed")
+                        return "partial" if now and reached else "failed"
+                    reached = True
+                return "sent"
             if self._tmux("send-keys", "-t", pane.value, "Enter") is None:
                 break
-            if last:
-                return True
         if reached:
+            if now:
+                self._event("hands prompt partial")
+                return "partial"
             self._tmux("send-keys", "-t", pane.value, "C-c")
         self._event("hands prompt failed")
-        return False
+        return "partial" if now and reached else "failed"
 
     def _paste(self, pane: PaneId, line: str) -> bool:
         """The line reaches tmux on stdin and lives in a buffer only this paste uses, which -d deletes."""
@@ -271,7 +313,7 @@ class Hands:
             return False
         return True
 
-    def _box(self, pane: PaneId) -> Box:
+    def _box(self, pane: PaneId, busy_ok: bool = False) -> Box:
         """One tmux call reads the cursor and the screen together, so the two cannot come from different draws."""
         out = self._tmux("display-message", "-p", "-t", pane.value, "#{cursor_x} #{cursor_y}", ";",
                          "capture-pane", "-p", "-e", "-t", pane.value)
@@ -280,7 +322,7 @@ class Hands:
             x, y = (int(part) for part in head.split())
         except ValueError:
             return Box(BoxKind.UNKNOWN)
-        return classify_box(screen, x, y, vim=vim_mode(self._settings))
+        return classify_box(screen, x, y, vim=vim_mode(self._settings), busy_ok=busy_ok)
 
     def _tmux(self, *args: str, stdin: str | None = None) -> str | None:
         try:

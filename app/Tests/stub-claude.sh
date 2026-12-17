@@ -271,18 +271,18 @@ SEQS = {"\x1b[A": "Up", "\x1bOA": "Up", "\x1b[B": "Down", "\x1bOB": "Down", "\x1
         "\x1bOC": "Right", "\x1b[D": "Left", "\x1bOD": "Left", "\x1b[Z": "BTab"}
 
 
-def key(name):
+def key(name, raw=None):
     global shown, drawn
     with open(p + ".keys", "a", encoding="utf-8") as f:
         f.write(name + "\n")
+    ch = name if raw is None else raw
     if shown:
-        if name in "123456789":
+        if ch in "123456789":
             remove(".dialog")
             shown, drawn = False, None
         return
-    if len(name) != 1:
+    if len(ch) != 1:
         return
-    ch = name
     draft = read(".draft") or ""
     if ch == "\x03" or ch == "\x15":
         remove(".draft")
@@ -310,26 +310,26 @@ def handle(pending):
                 if at >= len(pending):
                     return pending
                 seq, pending = pending[:at + 1], pending[at + 1:]
-                key(SEQS.get(seq, seq))
+                key(SEQS.get(seq, seq), "")
                 continue
             pending = pending[1:]
-            key(NAMES["\x1b"])
+            key(NAMES["\x1b"], "\x1b")
             continue
         pending = pending[1:]
         if ch in "\r\n":
-            key("Enter")
+            key("Enter", ch)
         elif ch == "\x03":
-            key("C-c")
+            key("C-c", ch)
         elif ch == "\x15":
-            key("C-u")
+            key("C-u", ch)
         elif ch == "\x18":
-            key("C-x")
+            key("C-x", ch)
         elif ch == "\x13":
-            key("C-s")
+            key("C-s", ch)
         elif ch == "\t":
-            key("Tab")
+            key("Tab", ch)
         elif ord(ch) >= 32:
-            key(ch)
+            key(ch, ch)
     return pending
 
 
@@ -358,7 +358,7 @@ while True:
         pending = handle(pending + decoder.decode(data))
     elif pending == "\x1b":
         pending = ""
-        key("Escape")
+        key("Escape", "\x1b")
 '
 box
 dir="${1:-}"

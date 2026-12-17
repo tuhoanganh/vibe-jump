@@ -3632,6 +3632,674 @@
       "value" : "ended"
     },
     {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "starting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "working",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "thinking",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "waiting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "compacting",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "failed",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "permission",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "question",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "now",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "now_dialog"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : true,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "ended",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "ended"
+    },
+    {
       "action" : "reply",
       "age" : null,
       "ask" : false,
@@ -3832,6 +4500,138 @@
       "phase" : "done",
       "terminal" : true,
       "topic_open" : true
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true,
+      "value" : "read_only"
+    },
+    {
+      "action" : "now",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "mac",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : false,
+      "value" : "ended"
+    },
+    {
+      "action" : "reply",
+      "age" : null,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : false,
+      "topic_open" : true,
+      "value" : "read_only"
+    },
+    {
+      "action" : "now",
+      "age" : 120,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "action" : "reply",
+      "age" : 121,
+      "ask" : false,
+      "command" : {
+        "kind" : "now",
+        "value" : [
+          "hi"
+        ]
+      },
+      "host" : "vm",
+      "phase" : "done",
+      "terminal" : true,
+      "topic_open" : true,
+      "value" : "stale"
     }
   ],
   "keys" : {
@@ -3936,6 +4736,309 @@
       "tmux" : "Up"
     }
   },
+  "now_boxes" : [
+    {
+      "busy" : true,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "busy",
+      "name" : "busy-empty",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  esc to interrupt"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : true,
+      "cursor" : {
+        "row" : 1,
+        "x" : 7
+      },
+      "kind" : "draft",
+      "kind_without_busy" : "busy",
+      "name" : "busy-draft",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ hello"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  esc to interrupt"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : true,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "busy",
+      "name" : "busy-suggestion",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "text" : "❯ Try \"fix\""
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  esc to interrupt"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "empty",
+      "kind_without_busy" : "empty",
+      "name" : "idle-empty",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : " ? for shortcuts"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "draft",
+      "kind_without_busy" : "draft",
+      "name" : "placeholder",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ Try \"npm test\""
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 0,
+        "x" : 0
+      },
+      "kind" : "dialog",
+      "kind_without_busy" : "dialog",
+      "name" : "dialog",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ 1. Yes"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  2. No"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "unknown",
+      "kind_without_busy" : "unknown",
+      "name" : "again-to-exit",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  Press again to exit"
+        }
+      ],
+      "vim" : false
+    },
+    {
+      "busy" : false,
+      "cursor" : {
+        "row" : 1,
+        "x" : 2
+      },
+      "kind" : "normal",
+      "kind_without_busy" : "normal",
+      "name" : "vim-normal",
+      "rows" : [
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "❯ "
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "──────────"
+        },
+        {
+          "faint" : [
+
+          ],
+          "text" : "  -- NORMAL --"
+        }
+      ],
+      "vim" : true
+    }
+  ],
+  "now_keys" : {
+    "submit_busy" : {
+      "bytes" : "\u0018\u0013",
+      "tmux" : [
+        "C-x",
+        "C-s"
+      ]
+    },
+    "submit_idle" : {
+      "bytes" : "\r",
+      "tmux" : [
+        "Enter"
+      ]
+    }
+  },
   "parses" : [
     {
       "args" : "ignored",
@@ -4009,6 +5112,69 @@
       "kind" : "general",
       "name" : "new",
       "value" : "new"
+    },
+    {
+      "args" : "",
+      "kind" : "usage",
+      "name" : "now",
+      "value" : "now_usage"
+    },
+    {
+      "args" : "   ",
+      "kind" : "usage",
+      "name" : "now",
+      "value" : "now_usage"
+    },
+    {
+      "args" : "\n\nhi",
+      "kind" : "now",
+      "name" : "now",
+      "value" : [
+        "hi"
+      ]
+    },
+    {
+      "args" : "a\nb",
+      "kind" : "now",
+      "name" : "now",
+      "value" : [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "args" : "/compact",
+      "kind" : "usage",
+      "name" : "now",
+      "value" : "now_command"
+    },
+    {
+      "args" : "  !ls",
+      "kind" : "usage",
+      "name" : "now",
+      "value" : "now_command"
+    },
+    {
+      "args" : "a\u0007",
+      "kind" : "usage",
+      "name" : "now",
+      "value" : "now_control"
+    },
+    {
+      "args" : "ends\\",
+      "kind" : "now",
+      "name" : "now",
+      "value" : [
+        "ends\\ "
+      ]
+    },
+    {
+      "args" : "émoji 👨‍👩‍👧",
+      "kind" : "now",
+      "name" : "now",
+      "value" : [
+        "émoji 👨‍👩‍👧"
+      ]
     },
     {
       "args" : "enter",
@@ -5029,6 +6195,38 @@
         "name" : "new"
       },
       "text" : "/new host ~/x"
+    },
+    {
+      "result" : {
+        "args" : "hi",
+        "kind" : "command",
+        "name" : "now"
+      },
+      "text" : "/now hi"
+    },
+    {
+      "result" : {
+        "args" : "two\nlines",
+        "kind" : "command",
+        "name" : "now"
+      },
+      "text" : "/now\ttwo\nlines"
+    },
+    {
+      "result" : {
+        "args" : "hi",
+        "kind" : "command",
+        "name" : "now"
+      },
+      "text" : "/now@vjbot hi"
+    },
+    {
+      "result" : {
+        "args" : "",
+        "kind" : "command",
+        "name" : "now"
+      },
+      "text" : "/now"
     }
   ]
 }

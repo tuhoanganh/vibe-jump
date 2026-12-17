@@ -33,7 +33,8 @@ from model import (AgentTicks, AnswerDone, AnswerJob, AnswerPress, AnswerRefused
                    Drop, DropReason, EditAgentList,
                    EditAsk, EditOpening, EditStatus, Ended, EventKind, HandsJob, KeyDone, KeyJob, KillConfirm,
                    KillDone, KillJob, Live, MessagePost, MetaSeen,
-                   NeedsPermission, NotModified, Ok, OpeningAwaitingFill, OpeningOwed, OpResult, PaneAnswer, PaneId,
+                   NeedsPermission, NotModified, NowDone, NowJob, Ok, OpeningAwaitingFill, OpeningOwed, OpResult,
+                   PaneAnswer, PaneId,
                    PanesSeen, Pinned, PostAgentList, PostAsk, PostAskPrompt, PostMessage, PostOpening, PostStatus,
                    Press, Priority, ProbeDone, ProbeTopic, PromptDone, PromptJob, QuestionJob, RecordKind, Refused,
                    ReopenTopic,
@@ -280,6 +281,9 @@ class Core:
                 probes.append(msg)
             elif isinstance(msg, PromptDone):
                 self._on_prompt_done(msg, now)
+            elif isinstance(msg, NowDone):
+                self._on_now_done(msg, now)
+                changed = True
             elif isinstance(msg, ScreenDone):
                 self._on_screen_done(msg)
                 changed = True
@@ -865,6 +869,38 @@ class Core:
         elif action.kind == "status":
             text = topics.status_text(session.live, session.meta, session.pane is None, now)
             self._add_note(str(session_id), html.escape(text), True, Priority.NOTICE, item.message_id)
+        elif action.kind == "now":
+            lines = tuple(action.value)
+            self.echoes.remember("\n".join(lines), session_id, now, item.message_id)
+            self._jobs.append(NowJob(session_id, session.pane, item.message_id, lines))
+            self._log("tg command now", sid=_sid8(session_id), msg=item.message_id, lines=len(lines))
+
+    def _on_now_done(self, done: NowDone, now: float) -> None:
+        job = done.job
+        outcome = done.outcome
+        self._log("tg command done", sid=_sid8(job.session_id), msg=job.message_id, outcome=outcome.value,
+                  busy=outcome is commands.NowOutcome.DELIVERED_BUSY)
+        if outcome is commands.NowOutcome.DELIVERED_BUSY:
+            self.turn_prompts[job.session_id] = job.message_id
+            self._command_react(job.session_id, job.message_id)
+            return
+        if outcome is commands.NowOutcome.DELIVERED_IDLE:
+            self._command_react(job.session_id, job.message_id)
+            queue = self.prompts.setdefault(job.session_id, prompts.PromptQueue())
+            queue.observe(self._gate_state(job.session_id))
+            queue.typed_now(now)
+            return
+        self.echoes.forget(job.session_id, job.message_id)
+        reply = {
+            commands.NowOutcome.DIALOG: commands.CommandReply.NOW_DIALOG,
+            commands.NowOutcome.DRAFT: commands.CommandReply.NOW_DRAFT,
+            commands.NowOutcome.UNKNOWN: commands.CommandReply.NOW_UNKNOWN,
+            commands.NowOutcome.NORMAL: commands.CommandReply.NOW_NORMAL,
+            commands.NowOutcome.ANSWER_BUSY: commands.CommandReply.ANSWER_BUSY,
+            commands.NowOutcome.FAILED: commands.CommandReply.TERMINAL_FAILED,
+            commands.NowOutcome.PARTIAL: commands.CommandReply.NOW_PARTIAL,
+        }[outcome]
+        self._command_reply(job.session_id, job.message_id, reply)
 
     def _command_reply(self, session_id: SessionId, message_id: int, reply: commands.CommandReply) -> None:
         self._add_note(str(session_id), asks.escape(reply.text), reply.silent, Priority.NOTICE, message_id)
