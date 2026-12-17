@@ -1,6 +1,6 @@
 #!/bin/sh
 VJ_VERSION=36
-# vibe-jump remote setup. Run on the VM:  ssh <opts> user@host 'sh -s' < remote-setup.sh
+# vibe-jump remote setup. Run on the Remote Machine:  ssh <opts> user@host 'sh -s' < remote-setup.sh
 # Idempotent. Installs (1) a claude() wrapper block in ~/.bashrc (and ~/.zshrc if present),
 # (2) a tmux.conf block, (3) VibeJump command hooks in ~/.claude/settings.json (needs python3;
 # they stay silent unless the VibeJump tunnel has written ~/.config/vibe-jump/hook.curlrc),
@@ -1175,7 +1175,7 @@ if [ "${1:-}" = "--uninstall-hooks" ]; then
   exit 1
 fi
 
-# --uninstall-bridge: remove one VM's bridge (service, bridge hook groups, bridge dir); the panel hooks,
+# --uninstall-bridge: remove one Remote Machine's bridge (service, bridge hook groups, bridge dir); the panel hooks,
 # statusLine wrapper, rc/tmux blocks and ~/.config/vibe-jump stay. Idempotent.
 if [ "${1:-}" = "--uninstall-bridge" ]; then
   # stop the service before its program disappears

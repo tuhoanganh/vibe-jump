@@ -3,8 +3,8 @@
 Makes clicks in Vibe Island jump to the right iTerm2 tab.
 
 - Local session: focuses the iTerm2 tab (or the tmux client tab).
-- Remote VM session running in tmux: focuses the existing `ssh ... tmux attach` tab, or opens a new tab that attaches.
-- Remote session not in tmux: opens a tab with a shell on the VM in the session's directory, and says so.
+- Remote Machine session running in tmux: focuses the existing `ssh ... tmux attach` tab, or opens a new tab that attaches.
+- Remote session not in tmux: opens a tab with a shell on the Remote Machine in the session's directory, and says so.
 
 Vibe Island calls `vibejump://focus?...`; the `VibeJump.app` applet hands the URL to `~/.local/bin/vibe-jump`.
 
@@ -13,9 +13,9 @@ Vibe Island calls `vibejump://focus?...`; the `VibeJump.app` applet hands the UR
     ./install.sh        # once; local only
 
 It builds and registers the applet, installs `vibe-jump` and `remote-setup.sh`, copies the Vibe Island
-integration (`iterm2.json`), then runs `vibe-jump --sync --force` to set up every VM. Restart Vibe Island afterwards.
+integration (`iterm2.json`), then runs `vibe-jump --sync --force` to set up every Remote Machine. Restart Vibe Island afterwards.
 
-## How hosts are found (no per-VM step)
+## How hosts are found (no per-Remote Machine step)
 
 In order, deduplicated by `user@host`:
 
@@ -24,9 +24,9 @@ In order, deduplicated by `user@host`:
 
 `vibe-jump --hosts` prints the resolved list with options, and `connect=no` for a disconnected host.
 
-## What gets changed on a VM
+## What gets changed on a Remote Machine
 
-`vibe-jump --sync` (also started in the background after each click, throttled) runs `remote-setup.sh` on any VM whose
+`vibe-jump --sync` (also started in the background after each click, throttled) runs `remote-setup.sh` on any Remote Machine whose
 `~/.config/vibe-jump/version` is older than the current version:
 
 - `~/.bashrc` (and `~/.zshrc` if present): a `# >>> vibe-jump >>>` block with a `claude()` wrapper that starts Claude Code in a new tmux session (`claude-<dir>`, then `-2`, `-3`, ...). Old `vibe-jump cct` blocks are removed.
@@ -34,11 +34,11 @@ In order, deduplicated by `user@host`:
 - `~/.config/vibe-jump/version`.
 - Backups, made once: `~/.bashrc.vibe-jump.bak` (also `.zshrc` / `.tmux.conf` equivalents if they existed).
 
-VMs set up by `vibe-jump --sync` also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `remote-setup.sh --uninstall`, which `./uninstall.sh` runs on every VM. `--uninstall-hooks` removes only the hooks and the statusLine wrapper. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
+Remote Machines set up by `vibe-jump --sync` also get VibeJump hooks in `~/.claude/settings.json` (backup `settings.json.vibejump-<time>.bak` next to it before any change). They stay silent unless the VibeJump tunnel is up, because the tunnel writes the `~/.config/vibe-jump/hook.curlrc` they need. Remove them with `remote-setup.sh --uninstall`, which `./uninstall.sh` runs on every Remote Machine. `--uninstall-hooks` removes only the hooks and the statusLine wrapper. The `PermissionRequest` hook passes the reply through and waits up to a day, so a VibeJump card can answer Allow or Deny; the other hooks still discard the reply.
 
 ## Find sessions Vibe Island has hidden
 
-Vibe Island removes a remote session from its list after 2 hours without hook events (log: `cleanup: session ... remote idle 7202s > 7200s -> removing`). Claude keeps running in tmux on the VM; only the list entry is gone.
+Vibe Island removes a remote session from its list after 2 hours without hook events (log: `cleanup: session ... remote idle 7202s > 7200s -> removing`). Claude keeps running in tmux on the Remote Machine; only the list entry is gone.
 
 - `vibe-jump --list` queries every host in parallel (read-only) and prints a table of Claude tmux sessions: host, session, pane, attached, idle time, folder. Unreachable hosts are listed as `host: unreachable`.
 - Launching `VibeJump.app` (Spotlight, Raycast: "VibeJump") runs `vibe-jump --pick`: a chooser lists those sessions, and your choice focuses the existing iTerm2 tab or opens a new one that attaches.
@@ -51,13 +51,13 @@ Vibe Island removes a remote session from its list after 2 hours without hook ev
 
 - `vibe-jump --list --json` prints one JSON object (`version`, `generatedAt`, `hosts`, `sessions`) with each session's host, tmux session, pane, attached flag, activity epoch, cwd, pane title and `status` (`idle`, `working`, `unknown`; inferred from the Claude Code terminal title).
 - `vibe-jump --attach <host> <session> <pane>` focuses the existing iTerm2 tab or opens a new one, like a click.
-- `vibe-jump --new <host> <dir>` opens an iTerm2 tab that starts Claude in `<dir>` (absolute, `~`, or `~/sub`) in a new tmux session. It first brings the VM's setup up to date.
-- `vibe-jump --shell <host> <dir>` opens an iTerm2 tab with a plain login shell on the VM in `<dir>` (absolute, `~`, or `~/sub`), with no Claude and no setup sync. The app's SSH option runs it with `~`.
-- `vibe-jump --kill <host> <pane>` kills a Claude pane on the VM (refused for non-Claude panes) and prints `{"ok":true}` or `{"ok":false,"error":"..."}`.
+- `vibe-jump --new <host> <dir>` opens an iTerm2 tab that starts Claude in `<dir>` (absolute, `~`, or `~/sub`) in a new tmux session. It first brings the Remote Machine's setup up to date.
+- `vibe-jump --shell <host> <dir>` opens an iTerm2 tab with a plain login shell on the Remote Machine in `<dir>` (absolute, `~`, or `~/sub`), with no Claude and no setup sync. The app's SSH option runs it with `~`.
+- `vibe-jump --kill <host> <pane>` kills a Claude pane on the Remote Machine (refused for non-Claude panes) and prints `{"ok":true}` or `{"ok":false,"error":"..."}`.
 
 ## Escape hatches
 
-On the VM: `command claude ...` or `VIBE_JUMP_NO_TMUX=1 claude ...` run Claude directly. The wrapper also skips
+On the Remote Machine: `command claude ...` or `VIBE_JUMP_NO_TMUX=1 claude ...` run Claude directly. The wrapper also skips
 non-interactive use (`-p`, `--version`, subcommands like `mcp`, ...) and when already inside tmux.
 
 ## Menu bar creature
@@ -72,9 +72,9 @@ The menu bar shows the same pixel creature as the session cards, for the most ur
 
 ## Uninstall
 
-Run `./uninstall.sh` from this repo. It removes what `install.sh`, the app and `vibe-jump --sync` added, on this Mac and on every VM. It keeps the settings backups.
+Run `./uninstall.sh` from this repo. It removes what `install.sh`, the app and `vibe-jump --sync` added, on this Local Machine and on every Remote Machine. It keeps the settings backups.
 
-On this Mac it runs these steps in order.
+On this Local Machine it runs these steps in order.
 
 1. Stop the running app and its tunnels.
 2. Remove the Claude Code hooks and statusLine wrapper.
@@ -92,15 +92,15 @@ On this Mac it runs these steps in order.
 14. Close the shared ssh connections.
 15. Delete the Vibe Island `iterm2.json`, only when it is VibeJump's.
 
-On each VM it removes the hooks, the statusLine wrapper, the rc and tmux blocks, and `~/.config/vibe-jump`.
+On each Remote Machine it removes the hooks, the statusLine wrapper, the rc and tmux blocks, and `~/.config/vibe-jump`.
 
-It keeps `~/.claude/settings.json.vibejump-*.bak` and, on the VMs, `*.vibe-jump.bak`.
+It keeps `~/.claude/settings.json.vibejump-*.bak` and, on the Remote Machines, `*.vibe-jump.bak`.
 
 `./uninstall.sh --list-targets` prints the processes it would stop. It stops none.
 
 The app does steps 2 to 5. If the installed app is older than this script, the script never runs it. It builds the app from this repo, uses that build, then deletes the build. Without `swift`, or if that build fails, it reports the hooks as failed and exits 1. It then keeps `VibeJump.app` and the support files, because `~/.claude/settings.json` still uses them. Run `./install.sh`, then `./uninstall.sh` again.
 
-If a VM is unreachable, the script keeps the engine and the host list, prints that VM's command, and exits 1. The command is `ssh <host> 'sh -s -- --uninstall' < remote-setup.sh`. Run `./uninstall.sh` again later.
+If a Remote Machine is unreachable, the script keeps the engine and the host list, prints that Remote Machine's command, and exits 1. The command is `ssh <host> 'sh -s -- --uninstall' < remote-setup.sh`. Run `./uninstall.sh` again later.
 
 `--uninstall-hooks` still removes only the hooks and the statusLine wrapper.
 
