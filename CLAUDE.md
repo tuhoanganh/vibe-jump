@@ -4,6 +4,6 @@ VibeJump is a macOS menu bar app plus a Python bridge on remote Linux machines. 
 
 - Swift app: `app/Sources/VibeJump`
 - Python bridge: `app/Bridge`
-- Tests: `app/Tests`. `zsh app/Tests/run-all.sh` runs every suite; `app/Tests/bridge-test.sh` runs on the VM.
+- Tests: `app/Tests`. `zsh app/Tests/run-all.sh` runs every suite; `app/Tests/bridge-test.sh` runs on the Remote Machine.
 
 Live Telegram checks: use the project skill `.claude/skills/live-test` (/live-test).
