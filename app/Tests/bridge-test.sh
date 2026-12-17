@@ -956,7 +956,8 @@ P8BEFORE="$(Q count createForumTopic)"
 tmux new-session -d -s vjprobe-s43 -c "$SCRATCH8" "$ROOT/app/Tests/stub-claude.sh $T8STUB"
 wait_for "tmux has-session -t =vjprobe-s43"
 PANE8="$(pane_of vjprobe-s43)"; N8="${PANE8#%}"
-tmux new-session -d -s claude-s43kill -c "$SCRATCH9" "$ROOT/app/Tests/stub-claude.sh $T9STUB"
+cp /bin/sleep "$T9STUB/claude"
+tmux new-session -d -s claude-s43kill -c "$SCRATCH9" "$T9STUB/claude" 600
 wait_for "tmux has-session -t =claude-s43kill"
 PANE9="$(pane_of claude-s43kill)"; N9="${PANE9#%}"
 hook8() { printf '%s\n' "$2" | TMUX_PANE="$PANE8" VJ_BRIDGE_DIR="$D" sh "$D/vj-bridge-ctl" hook; }
@@ -995,7 +996,7 @@ edits=[r.get("text_len") for r in rows if r.get("method")=="editMessageText" and
 print(edits[-1] if edits else next((s.get("text_len") for s in sends if s.get("message_id")==mid), 0))' "$T/calls.log" "$T8"
 }
 screen_len8() {
-  { tmux display-message -p -t "$PANE8" '#{pane_width} #{pane_height}'; tmux capture-pane -p -e -t "$PANE8" -S -60; } |
+  { tmux display-message -p -t "$PANE8" '#{pane_width} #{pane_height}'; tmux capture-pane -p -e -t "$PANE8"; } |
   python3 -I -c 'import sys
 sys.path.insert(0, sys.argv[1]); import prompts, commands
 data=sys.stdin.read(); head, _, screen = data.partition("\n")

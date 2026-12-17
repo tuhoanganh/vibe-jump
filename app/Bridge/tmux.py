@@ -174,9 +174,9 @@ class Hands:
             return ProbeDone(job, None) if isinstance(job, ProbeJob) else AnswerDone(job, AnswerUnknown())
 
     def screen(self, job: ScreenJob) -> str | None:
-        """One tmux call reads the pane size and the styled screen, then renders it for Telegram."""
+        """One tmux call reads the pane size and the visible styled screen, then renders it for Telegram."""
         out = self._tmux("display-message", "-p", "-t", job.pane.value, "#{pane_width} #{pane_height}", ";",
-                         "capture-pane", "-p", "-e", "-t", job.pane.value, "-S", "-60")
+                         "capture-pane", "-p", "-e", "-t", job.pane.value)
         if out is None:
             return None
         head, _, screen = out.partition("\n")
@@ -201,12 +201,12 @@ class Hands:
             os.close(fd)
 
     def kill(self, job: KillJob) -> str:
-        """Kill only a Claude pane: the engine's do_kill rule (command claude, or a claude-* session)."""
+        """Kill only a pane whose current command is claude, whatever its tmux session name."""
         out = self._tmux("display-message", "-p", "-t", job.pane.value, "#{pane_current_command} #{session_name}")
         if out is None:
             return "failed"
-        command, _, session = out.strip().partition(" ")
-        if command != "claude" and not session.startswith("claude-"):
+        command = out.strip().partition(" ")[0]
+        if command != "claude":
             return "refused"
         return "killed" if self._tmux("kill-pane", "-t", job.pane.value) is not None else "failed"
 

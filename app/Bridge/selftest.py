@@ -4217,7 +4217,7 @@ def _check_hands_commands(tmp: Path) -> None:
     screen_job = model.ScreenJob(model.SessionId(SID), pane, 7)
     done = hands.do(screen_job)
     _eq(fake.calls, [("display-message", "-p", "-t", "%7", "#{pane_width} #{pane_height}", ";",
-                      "capture-pane", "-p", "-e", "-t", "%7", "-S", "-60")])
+                      "capture-pane", "-p", "-e", "-t", "%7")])
     rows = [prompts._cells(line) for line in fake.reply.split("\n", 1)[1].split("\n")]
     _eq(done, model.ScreenDone(screen_job, commands.render_screen(rows, 80, 24)))
     fake.calls.clear()
@@ -4246,7 +4246,7 @@ def _check_hands_commands(tmp: Path) -> None:
     _eq(kill_outcome("bash vjprobe-x "), ("refused", [("display-message", "-p", "-t", "%7",
                                                         "#{pane_current_command} #{session_name}")]))
     _eq(kill_outcome("claude x ")[0], "killed")
-    _eq(kill_outcome("bash claude-x ")[0], "killed")
+    _eq(kill_outcome("bash claude-x ")[0], "refused")
     _eq(kill_outcome(None), ("failed", [("display-message", "-p", "-t", "%7",
                                          "#{pane_current_command} #{session_name}")]))
     _eq(kill_outcome("claude x ", None)[0], "failed")
