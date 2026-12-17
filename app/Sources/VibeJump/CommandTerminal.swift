@@ -19,11 +19,19 @@ extension LocalCommandTerminalProtocol {
 /// Drives one Local Machine session's iTerm2 tab for topic commands: /screen reads the visible terminal and /esc,
 /// /interrupt, and /key type one key.
 @MainActor final class LocalCommandTerminal: LocalCommandTerminalProtocol {
+    /// Claude redraws its footer this soon after a key.
+    static let escSettle: TimeInterval = 0.3
+
     private let script: ITermScripting
     private let nowDelivery: LocalNowDelivery
+    private let vim: () -> Bool
+    private let pause: (TimeInterval) -> Void
 
-    init(script: ITermScripting) {
+    init(script: ITermScripting, vim: @escaping () -> Bool = { ClaudeSettings.vimMode() },
+         pause: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.script = script
+        self.vim = vim
+        self.pause = pause
         nowDelivery = LocalNowDelivery(script: script)
     }
 
@@ -50,9 +58,22 @@ extension LocalCommandTerminalProtocol {
     }
 
     func key(place: SessionPlace?, key: CommandKey) -> Bool {
-        guard let session = session(place) else { return false }
-        if case .sent = script.key(session: session, bytes: key.bytes) { return true }
-        return false
+        guard let session = session(place), case .sent = script.key(session: session, bytes: key.bytes) else { return false }
+        if key == .esc, vim() { insertAfterEscape(session) }
+        return true
+    }
+
+    /// In vim mode an Escape that leaves an idle box in normal mode is followed by `i`, as on the Remote Machine:
+    /// Telegram has no key to leave normal mode, and every prompt waits while the box is in it.
+    private func insertAfterEscape(_ session: String) {
+        pause(Self.escSettle)
+        guard case .text(let screen) = script.screen(session: session) else { return }
+        let read: BoxRead
+        switch script.styledScreen(session: session) {
+        case .success(let styled): read = PromptBox.classify(styled, vim: true)
+        case .failure: read = PromptBox.classifyPlain(screen, vim: true)
+        }
+        if read.kind == .normal { _ = script.key(session: session, bytes: "i") }
     }
 
     func now(place: SessionPlace?, lines: [String], sid8: String) async -> NowOutcome {

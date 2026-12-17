@@ -73,18 +73,27 @@ struct ITermUnavailable: ITermScripting {
 ///
 /// An Apple event that fails before anything is typed holds the prompt for the queue's retry, and only the
 /// `attempts`-th failure in a row for the same prompt fails it.
+///
+/// A draft the previous try also found, with the same text and cursor, is cleared with Ctrl-C as the Remote Machine
+/// clears one, at most once per `clearEvery` per session, and the prompt goes on the next try. The two tries, 10 s
+/// apart, stand in for the Remote Machine's two reads 1 s apart, since the main actor must not sleep.
 @MainActor final class LocalPromptDelivery {
     static let attempts = 3
+    static let clearEvery: TimeInterval = 10
 
     let script: ITermScripting
     let vim: () -> Bool
+    let clock: () -> Date
     let log: (String) -> Void
     private var failures: [String: (prompt: Int, count: Int)] = [:]
+    private var drafts: [String: String] = [:]
+    private var cleared: [String: Date] = [:]
 
     init(script: ITermScripting, vim: @escaping () -> Bool = { ClaudeSettings.vimMode() },
-         log: @escaping (String) -> Void = { AppLog.write($0) }) {
+         clock: @escaping () -> Date = Date.init, log: @escaping (String) -> Void = { AppLog.write($0) }) {
         self.script = script
         self.vim = vim
+        self.clock = clock
         self.log = log
     }
 
@@ -125,12 +134,20 @@ struct ITermUnavailable: ITermScripting {
             return .failedBeforeTyping(step: "read", code: code)
         }
         let box: BoxKind
+        var cursor = ""
         switch script.styledScreen(session: session) {
-        case .success(let styled): box = PromptBox.classify(styled, vim: vim()).kind
+        case .success(let styled):
+            box = PromptBox.classify(styled, vim: vim()).kind
+            cursor = "\(styled.cursor)"
         case .failure(let failure):
             log("tg prompt iterm \(sid8) api=\(failure.word)")
             box = PromptBox.classifyPlain(screen, vim: vim()).kind
         }
+        guard box != .draft else {
+            let draft = cursor + "\n" + (PromptBox.boxText(in: screen.components(separatedBy: "\n")) ?? screen)
+            return .settled(clear(session: session, draft: draft, sid8: sid8))
+        }
+        drafts[session] = nil
         if let held = PromptOutcome(holding: box) { return .settled(held) }
         switch script.type(session: session, expected: screen, text: lines.joined(separator: "\n")) {
         case .sent: return .settled(.delivered)
@@ -144,6 +161,22 @@ struct ITermUnavailable: ITermScripting {
             log("tg prompt iterm \(sid8) type-partial code=\(code)")
             return .settled(.failed)
         }
+    }
+}
+
+extension LocalPromptDelivery {
+    private func clear(session: String, draft: String, sid8: String) -> PromptOutcome {
+        let now = clock()
+        let due = cleared[session].map { now.timeIntervalSince($0) >= Self.clearEvery } ?? true
+        guard drafts[session] == draft, due else {
+            drafts[session] = draft
+            return .heldDraft
+        }
+        drafts[session] = nil
+        guard case .sent = script.key(session: session, bytes: CommandKey.ctrlC.bytes) else { return .heldUnknown }
+        cleared[session] = now
+        log("tg prompt iterm \(sid8) cleared")
+        return .heldCleared
     }
 }
 

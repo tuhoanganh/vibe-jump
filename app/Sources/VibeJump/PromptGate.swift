@@ -22,6 +22,11 @@ enum PromptPhase: String, CaseIterable, Sendable {
     }
 
     var deliverable: Bool { self == .done || self == .waiting || self == .starting }
+
+    /// A dialog phase outlives its ask when no hook follows the answer: a deny, or Escape in the terminal, leaves
+    /// Claude idle with the phase unchanged until the next prompt. With no ask pending the prompt may go, and the
+    /// delivery's box check holds it while a dialog or a turn still shows.
+    var dialog: Bool { self == .permission || self == .question }
 }
 
 enum PromptVerdict: Equatable, Sendable {
@@ -75,7 +80,7 @@ enum GateDecision: String, Sendable {
     static func decide(_ state: GateState) -> GateDecision {
         if !state.topicOpen || state.phase == .ended { return .ended }
         if !state.terminal { return .readOnly }
-        if state.phase.deliverable && !state.ask { return .deliver }
+        if (state.phase.deliverable || state.phase.dialog) && !state.ask { return .deliver }
         return .queue
     }
 }
@@ -262,8 +267,9 @@ struct PromptQueue: Sendable {
         items.append(QueuedPrompt(id: id, lines: lines))
         var out = drain(now: now)
         if !out.contains(where: { if case .dispatch(id, _) = $0 { true } else { false } }) {
-            out.append(.reply(id, .queued))
-            reactions[id] = PromptReply.queued.reaction
+            let waiting: PromptReply = state.ask ? .heldDialog : .queued
+            out.append(.reply(id, waiting))
+            reactions[id] = waiting.reaction
         }
         return out
     }

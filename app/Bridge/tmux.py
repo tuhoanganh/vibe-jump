@@ -46,6 +46,8 @@ LOCKS = store.BRIDGE_DIR.parent / "locks"
 QUIET_S = 2.0
 DRAFT_GAP_S = 1.0
 CLEAR_EVERY_S = 10.0
+# Claude redraws its footer this soon after a key.
+ESC_SETTLE_S = 0.3
 # The busy /now submit. False falls back to plain Enter, read at Claude's next tool boundary.
 NOW_SEND_NOW = True
 TMUX_TIMEOUT_S = 5
@@ -188,7 +190,8 @@ class Hands:
 
     def key(self, job: KeyJob) -> str:
         """One allowlisted key. quiet=False skips the 2 s quiet window; a held lock still means an answer
-        is being typed."""
+        is being typed. In vim mode an Escape that leaves an idle box in normal mode is followed by `i`: Telegram
+        has no key to leave normal mode, and every prompt waits while the box is in it."""
         fd = pane_lock(job.pane, self._locks, quiet=False)
         if fd is Locked.HELD:
             return "busy"
@@ -196,6 +199,12 @@ class Hands:
             sent = self._tmux("send-keys", "-t", job.pane.value, job.key.tmux) is not None
             if sent:
                 _stamp(fd)
+                if job.key is commands.CommandKey.ESC:
+                    self._sleep(ESC_SETTLE_S)
+                    if self._box(job.pane).kind is BoxKind.NORMAL \
+                            and self._tmux("send-keys", "-t", job.pane.value, "-l", "i") is not None:
+                        _stamp(fd)
+                        self._event("hands key insert")
             return "sent" if sent else "failed"
         finally:
             os.close(fd)

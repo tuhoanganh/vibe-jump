@@ -3345,7 +3345,7 @@ def _check_core_question_other(tmp: Path) -> None:
     again = _press(core, "tok01", 2, 103)
     _eq((_press_replies(again), [op for op in again.ops if isinstance(op, model.PostAskPrompt)]),
         ([asks.REPLY_PROMPT], []))
-    _eq(_notes(_reply(core, 699, "just a message", 104)), [prompts.Reply.QUEUED.reaction])
+    _eq(_notes(_reply(core, 699, "just a message", 104)), [prompts.Reply.HELD_DIALOG.reaction])
     _eq(_notes(_reply(core, 700, "  ", 105)), [asks.AS_TEXT])
     _eq(_notes(_reply(core, 700, "/compact", 106)), [asks.NO_COMMAND])
     _eq(_notes(_reply(core, 700, "x" * 501, 107)), [asks.TOO_LONG])
@@ -4291,6 +4291,22 @@ def _check_hands_commands(tmp: Path) -> None:
     fake.fail = ("send-keys", "-t", "%7", "Up")
     _eq(hands.do(model.KeyJob(model.SessionId(SID), pane, 6, commands.CommandKey.UP)).outcome, "failed")
     fake.fail = None
+
+    settings = tmp / "settings.json"
+    settings.write_text('{"editorMode": "vim"}')
+    hands._sleep = lambda seconds: None
+    rule = "\u2500" * 20
+    esc = model.KeyJob(model.SessionId(SID), pane, 9, commands.CommandKey.ESC)
+    for footer, keys in (("  ? for shortcuts", [("Escape",), ("-l", "i")]), ("  -- INSERT --", [("Escape",)]),
+                         ("  esc to interrupt", [("Escape",)])):
+        fake.calls.clear()
+        fake.reply = f"2 1\n{rule}\n\u276f \n{rule}\n{footer}\n"
+        _eq((footer, hands.do(esc).outcome, [call[3:] for call in fake.calls if call[0] == "send-keys"]),
+            (footer, "sent", keys))
+    settings.unlink()
+    fake.calls.clear()
+    fake.reply = f"2 1\n{rule}\n\u276f \n{rule}\n  ? for shortcuts\n"
+    _eq((hands.do(esc).outcome, [call[3:] for call in fake.calls if call[0] == "send-keys"]), ("sent", [("Escape",)]))
 
     fake.calls.clear()
     fake.reply = "80 24\n❯ \x1b[2mTry \"x\"\x1b[0m\n"

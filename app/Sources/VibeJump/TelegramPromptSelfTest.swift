@@ -106,6 +106,7 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
     private(set) var reads: [String] = []
     private(set) var typed: [Typed] = []
     private(set) var calls: [String] = []
+    private(set) var keys: [String] = []
 
     init(screen: ITermScreen, styled: Result<StyledScreen, ITermAPIFailure> = .failure(.cookie(-1743)),
          typing: ITermTyping) {
@@ -129,6 +130,12 @@ private final class PromptTransport: TopicTransport, @unchecked Sendable {
         typed.append(Typed(session: session, expected: expected, text: text))
         calls.append("type")
         return typing
+    }
+
+    func key(session: String, bytes: String) -> ITermTyping {
+        keys.append(bytes)
+        calls.append("key")
+        return .sent
     }
 }
 
@@ -459,6 +466,17 @@ extension SelfTest {
             .state(5, .done),
             .settle(5, 1902, .delivered),
         ]),
+        PromptScenario(name: "ask-ends-without-a-hook", steps: [
+            .state(0, .working),
+            .prompt(1, 2001, "behind the turn"),
+            .state(2, .permission, ask: true),
+            .prompt(3, 2002, "while the ask waits"),
+            .state(4, .permission),
+            .settle(4, 2001, .delivered),
+            .state(5, .working),
+            .state(6, .done),
+            .settle(6, 2002, .delivered),
+        ]),
         PromptScenario(name: "interrupt-then-move", steps: [
             .state(0, .working),
             .prompt(1, 1911, "after a phase change"),
@@ -636,6 +654,49 @@ extension SelfTest {
             check("local delivery: \(what) holds the prompt and types nothing",
                   !screen.isEmpty && outcome == want && fake.typed.isEmpty, "\(outcome)")
         }
+        var clock = Date(timeIntervalSince1970: 0)
+        let draftFake = FakeITerm(screen: .text(localFixture(samplesDir, "draft-multi")), typing: .sent)
+        var draftLog: [String] = []
+        let clearing = LocalPromptDelivery(script: draftFake, vim: { true }, clock: { clock }, log: { draftLog.append($0) })
+        func tryDraft(at seconds: TimeInterval) -> PromptOutcome {
+            clock = Date(timeIntervalSince1970: seconds)
+            return clearing.deliver(prompt: 90, place: place, lines: ["PROMPT-SENTINEL"], sid8: "b6f2544e")
+        }
+        let seen = tryDraft(at: 0)
+        let keysBefore = draftFake.keys
+        let stable = tryDraft(at: 10)
+        check("local delivery: a draft unchanged since the last try is cleared with Ctrl-C, as on the Remote Machine",
+              seen == .heldDraft && keysBefore.isEmpty && stable == .heldCleared && draftFake.keys == ["\u{3}"]
+                  && draftFake.typed.isEmpty && draftLog.filter { !$0.contains("api=") } == ["tg prompt iterm b6f2544e cleared"],
+              "\(seen) \(stable) \(draftFake.keys) \(draftLog)")
+        let soon = [tryDraft(at: 11), tryDraft(at: 19.9)]
+        let later = tryDraft(at: 20)
+        check("local delivery: a draft is cleared at most once per 10 s",
+              soon == [.heldDraft, .heldDraft] && later == .heldCleared && draftFake.keys.count == 2,
+              "\(soon) \(later) \(draftFake.keys)")
+        draftFake.answer = .text(localFixture(samplesDir, "draft-multi").replacingOccurrences(of: "alpha", with: "alphabet"))
+        let edited = tryDraft(at: 40)
+        draftFake.answer = .text(localFixture(samplesDir, "draft-multi"))
+        let editedAgain = tryDraft(at: 50)
+        check("local delivery: a draft still being edited is never cleared",
+              edited == .heldDraft && editedAgain == .heldDraft && draftFake.keys.count == 2, "\(edited) \(editedAgain)")
+
+        for (what, name, want) in [("an Escape that leaves the box in vim normal mode is followed by i", "normal-mode",
+                                    ["\u{1b}", "i"]),
+                                   ("an Escape that leaves the box in insert mode is sent alone", "after-turn", ["\u{1b}"])] {
+            let fake = FakeITerm(screen: .text(localFixture(samplesDir, name)), typing: .sent)
+            var paused: [TimeInterval] = []
+            let sent = LocalCommandTerminal(script: fake, vim: { true }, pause: { paused.append($0) }).key(place: place, key: .esc)
+            check("local terminal: \(what)", sent && fake.keys == want && paused == [0.3], "\(fake.keys) \(paused)")
+        }
+        let plainFake = FakeITerm(screen: .text(localFixture(samplesDir, "normal-mode")), typing: .sent)
+        let plainSent = LocalCommandTerminal(script: plainFake, vim: { false }, pause: { _ in }).key(place: place, key: .esc)
+        let downFake = FakeITerm(screen: .text(localFixture(samplesDir, "normal-mode")), typing: .sent)
+        let downSent = LocalCommandTerminal(script: downFake, vim: { true }, pause: { _ in }).key(place: place, key: .down)
+        check("local terminal: without vim mode, or for any other key, nothing follows and the screen is not read",
+              plainSent && plainFake.keys == ["\u{1b}"] && plainFake.reads.isEmpty
+                  && downSent && downFake.keys.count == 1 && downFake.reads.isEmpty, "\(plainFake.keys) \(downFake.keys)")
+
         check("local delivery: with vim off, a box with no INSERT word is not normal mode",
               run(.text(localFixture(samplesDir, "normal-mode")), vim: false).0 == .delivered)
 
@@ -755,7 +816,8 @@ extension SelfTest {
         for phase in PromptPhase.allCases {
             let free = GateDecision.decide(GateState(phase: phase))
             let asked = GateDecision.decide(GateState(phase: phase, ask: true))
-            let want: GateDecision = phase == .ended ? .ended : (phase.deliverable ? .deliver : .queue)
+            let opens: [PromptPhase] = [.done, .waiting, .starting, .permission, .question]
+            let want: GateDecision = phase == .ended ? .ended : (opens.contains(phase) ? .deliver : .queue)
             check("gate: \(phase.rawValue) with no ask is \(want.rawValue)", free == want, free.rawValue)
             check("gate: \(phase.rawValue) with an ask pending never delivers",
                   asked == (phase == .ended ? .ended : .queue), asked.rawValue)
@@ -864,8 +926,16 @@ extension SelfTest {
         check("queue: a failed delivery tells the owner", move[8] == [.reply(902, .failed)])
         check("queue: an end clears the wait for a move, so a resumed session takes its first prompt",
               scenario("ended-resets-wait-move")[5] == [.dispatch(912, lines: ["first after a resume"])])
-        check("queue: a pending ask holds even a done session",
-              move[10] == [.reply(903, .queued)] && move[11] == [.dispatch(903, lines: ["behind an ask"])], "\(move)")
+        check("queue: a pending ask holds even a done session, with the dialog reaction",
+              move[10] == [.reply(903, .heldDialog)] && move[11] == [.dispatch(903, lines: ["behind an ask"])], "\(move)")
+        let cancelled = scenario("ask-ends-without-a-hook")
+        check("queue: a prompt sent while an ask waits gets the dialog reaction, and one queued before keeps its own",
+              cancelled[1] == [.reply(2001, .queued)] && cancelled[3] == [.reply(2002, .heldDialog)], "\(cancelled)")
+        check("queue: an ask that ends with the phase still reading permission frees the queue, one prompt per move",
+              cancelled[4] == [.dispatch(2001, lines: ["behind the turn"])] && cancelled[6].isEmpty
+                  && cancelled[7] == [.dispatch(2002, lines: ["while the ask waits"])]
+                  && replies(cancelled) == ["2001 queued", "2002 held_dialog", "2001 delivered", "2002 delivered"],
+              "\(cancelled)")
 
         let lag = scenario("lag-after-turn")
         check("queue: a box still drawn busy right after Stop holds the prompt 1 s, not 10",

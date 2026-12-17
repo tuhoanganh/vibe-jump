@@ -18,6 +18,10 @@ RETRY_S = 10.0
 LAG_RETRY_S = 1.0
 MOVE_WAIT_S = 15.0
 DELIVERABLE = frozenset(("done", "waiting", "starting"))
+# A dialog phase outlives its ask when no hook follows the answer: a deny, or Escape in the terminal, leaves Claude
+# idle with the phase unchanged until the next prompt. With no ask pending the prompt may go, and the delivery's box
+# check holds it while a dialog or a turn still shows.
+DIALOG = frozenset(("permission", "question"))
 
 
 _LEADING_BLANK = frozenset(("Zs", "Zl", "Zp", "Cf"))
@@ -67,7 +71,7 @@ def decide(state: GateState) -> Decision:
         return Decision.ENDED
     if not state.terminal:
         return Decision.READ_ONLY
-    if state.phase in DELIVERABLE and not state.ask:
+    if (state.phase in DELIVERABLE or state.phase in DIALOG) and not state.ask:
         return Decision.DELIVER
     return Decision.QUEUE
 
@@ -266,8 +270,9 @@ class PromptQueue:
         self.items.append(Dispatch(message_id, lines))
         out = self.drain(now)
         if not any(isinstance(action, Dispatch) and action.message_id == message_id for action in out):
-            out.append(Respond(message_id, Reply.QUEUED))
-            self.reactions[message_id] = Reply.QUEUED.reaction
+            waiting = Reply.HELD_DIALOG if self.state.ask else Reply.QUEUED
+            out.append(Respond(message_id, waiting))
+            self.reactions[message_id] = waiting.reaction
         return out
 
     def settle(self, message_id: int, outcome: Outcome, now: float) -> list[Action]:

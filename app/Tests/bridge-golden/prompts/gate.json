@@ -87,7 +87,7 @@
     },
     {
       "ask" : false,
-      "decision" : "queue",
+      "decision" : "deliver",
       "phase" : "permission",
       "terminal" : true,
       "topic_open" : true
@@ -101,7 +101,7 @@
     },
     {
       "ask" : false,
-      "decision" : "queue",
+      "decision" : "deliver",
       "phase" : "question",
       "terminal" : true,
       "topic_open" : true
@@ -2304,7 +2304,7 @@
             [
               "reply",
               903,
-              "queued"
+              "held_dialog"
             ]
           ],
           "id" : 903,
@@ -3962,6 +3962,159 @@
           ],
           "id" : 1902,
           "now" : 5,
+          "outcome" : "delivered",
+          "refs" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "name" : "ask-ends-without-a-hook",
+      "steps" : [
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 0,
+          "phase" : "working",
+          "refs" : [
+
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              2001,
+              "queued"
+            ]
+          ],
+          "id" : 2001,
+          "now" : 1,
+          "refs" : [
+            2001
+          ],
+          "text" : "behind the turn"
+        },
+        {
+          "ask" : true,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 2,
+          "phase" : "permission",
+          "refs" : [
+            2001
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "prompt",
+          "expect" : [
+            [
+              "reply",
+              2002,
+              "held_dialog"
+            ]
+          ],
+          "id" : 2002,
+          "now" : 3,
+          "refs" : [
+            2001,
+            2002
+          ],
+          "text" : "while the ask waits"
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              2001,
+              [
+                "behind the turn"
+              ]
+            ]
+          ],
+          "now" : 4,
+          "phase" : "permission",
+          "refs" : [
+            2001,
+            2002
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              2001,
+              "delivered"
+            ]
+          ],
+          "id" : 2001,
+          "now" : 4,
+          "outcome" : "delivered",
+          "refs" : [
+            2002
+          ]
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+
+          ],
+          "now" : 5,
+          "phase" : "working",
+          "refs" : [
+            2002
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "ask" : false,
+          "do" : "state",
+          "expect" : [
+            [
+              "dispatch",
+              2002,
+              [
+                "while the ask waits"
+              ]
+            ]
+          ],
+          "now" : 6,
+          "phase" : "done",
+          "refs" : [
+            2002
+          ],
+          "terminal" : true,
+          "topic_open" : true
+        },
+        {
+          "do" : "settle",
+          "expect" : [
+            [
+              "reply",
+              2002,
+              "delivered"
+            ]
+          ],
+          "id" : 2002,
+          "now" : 6,
           "outcome" : "delivered",
           "refs" : [
 
