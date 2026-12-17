@@ -957,18 +957,18 @@ ck "and leaves no prompt, no key, and no buffer" \
 rm -f "$T/fail-paste"
 
 sleep 2
-say 6113 "this turn ends in an error"
-ck "a prompt after a failed paste is typed and marked" eval 'wait_for "marked_last 6113 delivered" && wait_for "typed7 8 7 \"this turn ends in an error\""'
+say 6112 "this turn ends in an error"
+ck "a prompt after a failed paste is typed and marked" eval 'wait_for "marked_last 6112 delivered" && wait_for "typed7 8 7 \"this turn ends in an error\""'
 hook7 UserPromptSubmit '{"prompt": "this turn ends in an error"}'
 hook7 StopFailure '{"error": "rate_limit"}'
 ck "an error reply replaces the eyes with a flame, not a party popper" \
-  eval 'wait_for "marked_last 6113 errored" && [ "$(Q reacted 7113 "$(reaction_of answered)")" = no ]'
+  eval 'wait_for "marked_last 6112 errored" && [ "$(Q reacted 7112 "$(reaction_of answered)")" = no ]'
 
 hook7 SessionEnd '{"reason": "exit"}'
 ck "the prompt topic closes" wait_long "[ \"\$(Q thread-op closeForumTopic $T7)\" = yes ]"
-say 6112 "too late"
+say 6114 "too late"
 ck "a prompt in a closed topic replies that the session has ended and reopens nothing" \
-  eval 'wait_for "replied 6112 ended" && [ "$(Q thread-op reopenForumTopic $T7)" = no ]'
+  eval 'wait_for "replied 6114 ended" && [ "$(Q thread-op reopenForumTopic $T7)" = no ]'
 ck "no prompt text reaches the bridge log" \
   [ -z "$(grep -F -e 'hello from the phone' -e 'quoted' -e 'first queued' -e 'half typed' -e 'after the draft' \
           -e 'queued across' -e 'PROMPT-FAIL' "$D/bridge.log")" ]
