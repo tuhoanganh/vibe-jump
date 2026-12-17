@@ -905,8 +905,9 @@ extension SelfTest {
         let before = (try? String(contentsOf: pendingFile, encoding: .utf8)) ?? ""
         await rig2.command("esc", messageId: 71)
         let after = (try? String(contentsOf: pendingFile, encoding: .utf8)) ?? ""
-        check("bridge: a queued prompt stays queued after /esc",
-              before.contains("\"messageId\":70") && before == after && rig2.terminal.keys.last?.1 == .esc,
+        check("bridge: /esc interrupting a turn sends the queued prompt and drops its saved ref",
+              before.contains("\"messageId\":70") && !after.contains("\"messageId\":70")
+                  && rig2.terminal.keys.last?.1 == .esc && rig2.deliveries.ids == [70],
               "\(before) | \(after)")
 
         let nowRig = CommandRig(dir: commandDir("now-busy"))

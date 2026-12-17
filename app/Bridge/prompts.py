@@ -174,6 +174,15 @@ class PromptQueue:
     # LAG_RETRY_S, up to RETRY_S.
     lags: int = 0
     told: set[int] = field(default_factory=set)
+    # The busy phase an interrupt key found. No Stop hook follows an interrupt, so while the session still reads
+    # that phase the head prompt may go, and the delivery's box check holds it until Claude is idle.
+    interrupted_in: str | None = None
+
+    def _decision(self) -> Decision:
+        decision = decide(self.state)
+        if decision is Decision.QUEUE and not self.state.ask and self.state.phase == self.interrupted_in:
+            return Decision.DELIVER
+        return decision
 
     def refs(self) -> list[int]:
         return ([self.inflight.message_id] if self.inflight else []) + [item.message_id for item in self.items]
@@ -185,7 +194,7 @@ class PromptQueue:
             return []
         if self.retry_at is not None and now < self.retry_at:
             return []
-        if decide(self.state) is not Decision.DELIVER:
+        if self._decision() is not Decision.DELIVER:
             return []
         self.inflight = self.items.pop(0)
         self.moved_in_flight = False
@@ -193,8 +202,8 @@ class PromptQueue:
         return [self.inflight]
 
     def set_state(self, state: GateState, now: float) -> list[Action]:
-        self.state = state
-        decision = decide(state)
+        self._see(state)
+        decision = self._decision()
         if decision in (Decision.ENDED, Decision.READ_ONLY):
             reply = Reply(decision.value)
             out: list[Action] = [Respond(item.message_id, reply) for item in self.items]
@@ -211,9 +220,14 @@ class PromptQueue:
     def observe(self, state: GateState) -> None:
         """A state seen between drains, such as one hook in a batch. A fast turn's working phase still counts
         as the move a delivered prompt waits for."""
-        self.state = state
-        if decide(state) is Decision.QUEUE:
+        self._see(state)
+        if self._decision() is Decision.QUEUE:
             self._moved()
+
+    def _see(self, state: GateState) -> None:
+        if state.phase != self.interrupted_in:
+            self.interrupted_in = None
+        self.state = state
 
     def _moved(self) -> None:
         self.move_deadline = None
@@ -247,6 +261,7 @@ class PromptQueue:
         lags, self.lags = self.lags, 0
         out: list[Action] = []
         if outcome is Outcome.DELIVERED:
+            self.interrupted_in = None
             # A move seen while the prompt was typed is the one to wait for: still under way, or already over.
             moved = self.moved_in_flight or decide(self.state) is not Decision.DELIVER
             self.move_deadline = None if moved else now + MOVE_WAIT_S
@@ -277,7 +292,10 @@ class PromptQueue:
         return self.drain(now)
 
     def interrupted(self, now: float) -> list[Action]:
-        return []
+        """An interrupt key reached the session's terminal."""
+        if self.state.phase in ("working", "thinking"):
+            self.interrupted_in = self.state.phase
+        return self.drain(now)
 
     def typed_now(self, now: float) -> list[Action]:
         """An idle /now took the session's turn. The queued head waits for that turn as it would after a

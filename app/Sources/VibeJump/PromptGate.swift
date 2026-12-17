@@ -195,13 +195,23 @@ struct PromptQueue: Sendable {
     /// `lagRetry`, up to `retry`.
     private var lags = 0
     private var told: Set<Int> = []
+    /// The busy phase an interrupt key found. No Stop hook follows an interrupt, so while the session still reads
+    /// that phase the head prompt may go, and the delivery's box check holds it until Claude is idle.
+    private var interruptedIn: PromptPhase?
+
+    /// The gate's decision for a state, with the hold of the phase an interrupt found lifted.
+    func decision(for state: GateState) -> GateDecision {
+        let decision = GateDecision.decide(state)
+        return decision == .queue && !state.ask && state.phase == interruptedIn ? .deliver : decision
+    }
 
     /// What persists, with no text: the prompt being delivered, then the waiting ones in order.
     var refs: [Int] { (inflight.map { [$0.id] } ?? []) + items.map(\.id) }
 
     mutating func setState(_ state: GateState, now: TimeInterval) -> [PromptAction] {
+        if state.phase != interruptedIn { interruptedIn = nil }
         self.state = state
-        let decision = GateDecision.decide(state)
+        let decision = self.decision(for: state)
         if decision == .ended || decision == .readOnly {
             let reply: PromptReply = decision == .ended ? .ended : .readOnly
             let out = items.map { PromptAction.reply($0.id, reply) }
@@ -250,6 +260,7 @@ struct PromptQueue: Sendable {
         var out: [PromptAction] = []
         switch outcome {
         case .delivered:
+            interruptedIn = nil
             // A move seen while the prompt was typed is the one to wait for: still under way, or already over.
             moveDeadline = GateDecision.decide(state) == .deliver && !movedInFlight ? now + Self.moveWait : nil
             told.remove(id)
@@ -291,13 +302,17 @@ struct PromptQueue: Sendable {
         return []
     }
 
-    mutating func interrupted(now: TimeInterval) -> [PromptAction] { [] }
+    /// An interrupt key reached the session's terminal.
+    mutating func interrupted(now: TimeInterval) -> [PromptAction] {
+        if state.phase == .working || state.phase == .thinking { interruptedIn = state.phase }
+        return drain(now: now)
+    }
 
     private mutating func drain(now: TimeInterval) -> [PromptAction] {
         if let moveDeadline, now >= moveDeadline { self.moveDeadline = nil }
         guard inflight == nil, moveDeadline == nil, !items.isEmpty else { return [] }
         if let retryAt, now < retryAt { return [] }
-        guard GateDecision.decide(state) == .deliver else { return [] }
+        guard decision(for: state) == .deliver else { return [] }
         let head = items.removeFirst()
         inflight = head
         movedInFlight = false

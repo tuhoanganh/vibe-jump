@@ -290,7 +290,7 @@ class Core:
                 self._on_screen_done(msg)
                 changed = True
             elif isinstance(msg, KeyDone):
-                self._on_key_done(msg)
+                self._on_key_done(msg, now)
                 changed = True
             elif isinstance(msg, KillDone):
                 self._on_kill_done(msg)
@@ -925,10 +925,13 @@ class Core:
             return
         self._add_note(str(job.session_id), done.html, True, Priority.NOTICE, job.message_id)
 
-    def _on_key_done(self, done: KeyDone) -> None:
+    def _on_key_done(self, done: KeyDone, now: float) -> None:
         job = done.job
         if done.outcome == "sent":
             self._command_react(job.session_id, job.message_id)
+            queue = self.prompts.get(job.session_id)
+            if queue is not None and job.key in (commands.CommandKey.CTRL_C, commands.CommandKey.ESC):
+                self._prompt_actions(job.session_id, queue.interrupted(now), now)
         else:
             if job.key is commands.CommandKey.CTRL_C:
                 self.ctrl_c_sent.pop(job.session_id, None)

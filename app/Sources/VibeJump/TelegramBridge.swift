@@ -921,6 +921,10 @@ final class TelegramBridge {
             }
             if commandKey == .ctrlC { ctrlCSent[key] = gate.phase }
             notice(key, replyTo: messageId, .delivered)
+            if commandKey == .ctrlC || commandKey == .esc, prompts[key] != nil {
+                let stamp = now.timeIntervalSince1970
+                step(key) { $0.interrupted(now: stamp) }
+            }
         case .rename(let newName):
             store.renameSession(key, to: newName)
             notice(key, replyTo: messageId, .delivered)
@@ -1034,7 +1038,7 @@ final class TelegramBridge {
                 echoes.remember(lines.joined(separator: "\n"), message: id, for: key, at: clock())
                 if promptRefs() != savedPromptRefs { savePending() }
                 let gate = gateState(key)
-                let free = GateDecision.decide(gate) == .deliver
+                let free = (prompts[key]?.decision(for: gate) ?? GateDecision.decide(gate)) == .deliver
                 let outcome: PromptOutcome = free ? delivery(key, id, lines) : (gate.ask ? .heldDialog : .heldBusy)
                 log("tg prompt deliver \(sid8(key)) message=\(id) lines=\(lines.count) \(outcome.rawValue)")
                 if outcome != .delivered { echoes.forget(message: id, for: key) }
