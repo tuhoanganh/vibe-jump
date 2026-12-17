@@ -1027,8 +1027,13 @@ KEY_USAGE_LEN="$(cmd_len key_usage)"
 KILL_MAC_LEN="$(cmd_len kill_mac)"
 NOW_USAGE_LEN="$(cmd_len now_usage)"
 NOW_COMMAND_LEN="$(cmd_len now_command)"
+# The Stop's earlier status edit (before the iTerm2 place was known) can still be queued behind the
+# prompt replies, and /status reads the live status text, so wait for the pinned status to catch up.
+DONE_STATUS=$'done\nXHigh'
 sleep 1
+for (( i=0; i<240; i++ )); do [[ "$(status_len "$BUSY_THREAD")" == "${#DONE_STATUS}" ]] && break; sleep 0.05; done
 STATUS_LEN="$(status_len "$BUSY_THREAD")"
+same "the pinned status settles on the done phase before /status" "$STATUS_LEN" "${#DONE_STATUS}"
 cmd_update 910010 "$BUSY_THREAD" 34 "/rename S43 name"
 until_yes 'reacted_on 34' && pass "/rename reacts with eyes on the command" || fail "/rename reacts with eyes on the command"
 until_yes 'renamed_to S43 name' && pass "/rename makes one editForumTopic whose name ends with the new name" || fail "/rename makes one editForumTopic whose name ends with the new name"
